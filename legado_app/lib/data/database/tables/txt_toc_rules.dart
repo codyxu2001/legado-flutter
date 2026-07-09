@@ -3,10 +3,7 @@ import 'package:drift/drift.dart';
 import '../database_type_converters.dart';
 
 @TableIndex(name: 'idx_txt_toc_rules_enable', columns: <Object>{#enable})
-@TableIndex(
-  name: 'idx_txt_toc_rules_serial',
-  columns: <Object>{#serialNumber},
-)
+@TableIndex(name: 'idx_txt_toc_rules_serial', columns: <Object>{#serialNumber})
 class TxtTocRules extends Table {
   @override
   String get tableName => 'txtTocRules';

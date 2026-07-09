@@ -39,21 +39,18 @@ class SearchBooks extends Table {
 
   TextColumn get tocUrl => text().withDefault(const Constant<String>(''))();
 
-  IntColumn get time =>
-      integer().map(const DateTimeMillisecondsConverter())();
+  IntColumn get time => integer().map(const DateTimeMillisecondsConverter())();
 
   TextColumn get variable => text().nullable()();
 
-  IntColumn get originOrder =>
-      integer().withDefault(const Constant<int>(0))();
+  IntColumn get originOrder => integer().withDefault(const Constant<int>(0))();
 
   TextColumn get chapterWordCountText => text().nullable()();
 
   IntColumn get chapterWordCount =>
       integer().withDefault(const Constant<int>(-1))();
 
-  IntColumn get respondTime =>
-      integer().withDefault(const Constant<int>(-1))();
+  IntColumn get respondTime => integer().withDefault(const Constant<int>(-1))();
 
   IntColumn get createdAt =>
       integer().map(const DateTimeMillisecondsConverter())();

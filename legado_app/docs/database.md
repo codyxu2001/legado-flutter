@@ -3,7 +3,7 @@
 > 范围 v2：找书 → 管理书 → 文本阅读。目标平台：Android、iOS、Windows、macOS、Linux/Ubuntu。
 
 ## 当前边界
-C1 建立 Flutter 侧 drift 数据库骨架，C2 新增文本阅读主链路核心表 schema，C3 新增剩余实体表 schema（含 out-of-scope 兼容表）。当前仍不迁移 Room v89 全量表结构，不实现业务 DAO，不实现 Repository，不读取旧 Android 数据库，不执行 LegacyDbImporter，不写入真实业务数据。
+C1 建立 Flutter 侧 drift 数据库骨架，C2 新增文本阅读主链路核心表 schema，C3 新增文本阅读链路剩余表 schema。当前仍不迁移 Room v89 全量表结构，不实现业务 DAO，不实现 Repository，不读取旧 Android 数据库，不执行 LegacyDbImporter，不写入真实业务数据。
 
 ## 文件与路径
 - 数据库文件名：`legado_flutter.sqlite`
@@ -17,7 +17,7 @@ Flutter 新库的 drift `schemaVersion` 从 `1` 起步。C2 提升为 `2`，C3 �
 Room v89 不等于 drift schemaVersion。Room v89 是原 Android 旧库和后续 LegacyDbImporter / 兼容映射问题，不通过 drift migration 直接升级。
 
 ## AppDatabase
-`AppDatabase` 位于 `lib/data/database/app_database.dart`，当前包含 25 张表 + 1 个 DAO：
+`AppDatabase` 位于 `lib/data/database/app_database.dart`，当前包含 16 张表 + 1 个 DAO：
 
 ### C1 表（1）
 - `AppMetadata`
@@ -33,26 +33,24 @@ Room v89 不等于 drift schemaVersion。Room v89 是原 Android 旧库和后续
 - `ReadingProgress`：阅读进度 schema。
 - `SearchHistory`：找书搜索关键词历史。
 
-### C3 剩余表（15）
-- `ReplaceRules`：文本替换规则。
-- `Cookies`：按域名持久化 cookie。
+### C3 剩余表（6，文本阅读链路）
+- `ReplaceRules`：文本替换规则（正文内容替换）。
+- `Cookies`：按域名持久化 cookie（书源请求状态）。
 - `CacheEntries`：通用 KV 缓存。
 - `TxtTocRules`：TXT 本地书籍目录识别规则。
 - `SearchBooks`：搜索结果暂存（FK → BookSources，级联删除）。
 - `ReadRecords`：阅读时长记录（composite PK: deviceId + bookName）。
-- `HttpTTS`：HTTP TTS 源（保留兼容，UI 不暴露）。
-- `Servers`：WebDav 服务器配置。
-- `DictRules`：字典规则（out-of-scope，保留 schema 兼容）。
-- `KeyboardAssists`：桌面键盘辅助映射（composite PK: type + key）。
-- `RuleSubs`：规则订阅源。
-- `RssArticles`：RSS 文章（out-of-scope，保留 schema 兼容）。
-- `RssReadRecords`：RSS 阅读记录（out-of-scope）。
-- `RssSources`：RSS 源（out-of-scope）。
-- `RssStars`：RSS 收藏（out-of-scope）。
+
+### C3 移除的 out-of-scope 表（9 张）
+以下表因超出范围 v2 而被移除：
+- `HttpTTS`（TTS）、`DictRules`（字典）、`RuleSubs`（规则订阅）
+- `RssArticles`/`RssReadRecords`/`RssSources`/`RssStars`（RSS）
+- `Servers`（WebDav，移至 C11/I13）
+- `KeyboardAssists`（桌面键盘辅助，移至 I10/G9）
 
 ## MigrationStrategy
 当前策略：
-- `onCreate`：创建当前 schema（全部 25 张表）。
+- `onCreate`：创建当前 schema（全部 16 张表）。
 - `onUpgrade`：C1→C2 创建核心表；C2→C3 创建剩余表。
 - `beforeOpen`：启用 `PRAGMA foreign_keys = ON`；新库创建时写入 `schema_version` metadata。
 
@@ -85,6 +83,7 @@ Room v89 不等于 drift schemaVersion。Room v89 是原 Android 旧库和后续
 - 备份恢复（C11）
 - 网络 / JS / 规则引擎 / 阅读器
 - 漫画、音频、视频、TTS、弹幕、歌词相关业务逻辑
+- HttpTTS、字典、规则订阅、RSS 相关表
 
 ## 测试
 新增测试覆盖：
@@ -102,4 +101,4 @@ Room v89 不等于 drift schemaVersion。Room v89 是原 Android 旧库和后续
 - 关键唯一约束与外键级联（含 SearchBooks → BookSources cascade）
 - converter-backed 字段 round-trip
 - out-of-scope 字段未进入 schema
-- 总表数 25 = C1(1) + C2(9) + C3(15)
+- 总表数 16 = C1(1) + C2(9) + C3(6)

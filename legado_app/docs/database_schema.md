@@ -1,6 +1,6 @@
 # 数据库表映射（C2+C3 schema）
 
-> 范围 v2：找书 → 管理书 → 文本阅读。C2 建立核心表，C3 建立剩余表。drift schema 不实现业务 DAO、Repository、旧库导入、网络、JS、规则解析或阅读器。
+> 范围 v2：找书 → 管理书 → 文本阅读。C2 建立核心表，C3 建立文本阅读链路剩余表。drift schema 不实现业务 DAO、Repository、旧库导入、网络、JS、规则解析或阅读器。
 
 ## 版本策略
 - 当前 drift `schemaVersion = 3`，来自 `DatabaseConstants.currentSchemaVersion`。
@@ -29,24 +29,29 @@
 | `reading_progress` | Flutter 扩展 | 阅读进度 | `book_url` | — |
 | `search_history` | Android `SearchKeyword` | 搜索历史 | `keyword` | — |
 
-### C3 剩余表
+### C3 剩余表（文本阅读链路）
 | 表 | 来源 | 用途 | 主键 | 索引 | 备注 |
 |---|---|---|---|---|---|
-| `replace_rules` | Android `ReplaceRule` | 替换规则 | `id` autoincrement | enabled, group, sort_order | — |
-| `cookies` | Android `Cookie` | 域名 cookie | `url` | — | — |
-| `cache_entries` | Android `Cache` | KV 缓存 | `key` | — | — |
-| `txtTocRules` | Android `TxtTocRule` | TXT 目录规则 | `id` (Int64) | enable, serial_number | — |
+| `replace_rules` | Android `ReplaceRule` | 文本替换规则 | `id` autoincrement | enabled, group, sort_order | 正文替换 |
+| `cookies` | Android `Cookie` | 域名 cookie | `url` | — | 书源请求状态 |
+| `cache_entries` | Android `Cache` | KV 缓存 | `key` | — | 通用缓存 |
+| `txtTocRules` | Android `TxtTocRule` | TXT 目录规则 | `id` (Int64) | enable, serial_number | 本地书目录识别 |
 | `searchBooks` | Android `SearchBook` | 搜索结果暂存 | `book_url` | book_url(unique), origin, time | FK → book_sources ON DELETE CASCADE |
 | `readRecord` | Android `ReadRecord` | 阅读时长记录 | `(device_id, book_name)` | book_name | — |
-| `httpTTS` | Android `HttpTTS` | HTTP TTS 源 | `id` (Int64) | — | 兼容保留，UI 不暴露 |
-| `servers` | Android `Server` | WebDav 服务器 | `id` (Int64) | — | — |
-| `dictRules` | Android `DictRule` | 字典规则 | `name` | — | out-of-scope，schema 兼容 |
-| `keyboardAssists` | Android `KeyboardAssist` | 键盘辅助 | `(type, key)` | — | — |
-| `ruleSubs` | Android `RuleSub` | 规则订阅 | `id` (Int64) | type, auto_update | — |
-| `rssArticles` | Android `RssArticle` | RSS 文章 | `(origin, link, sort)` | origin | out-of-scope |
-| `rssReadRecords` | Android `RssReadRecord` | RSS 阅读记录 | `record` | origin | out-of-scope |
-| `rssSources` | Android `RssSource` | RSS 源 | `source_url` | source_url, enabled | out-of-scope |
-| `rssStars` | Android `RssStar` | RSS 收藏 | `(origin, link)` | — | out-of-scope |
+
+### C3 移除的 out-of-scope 表
+以下表因超出当前迁移范围（找书→管理书→文本阅读）而被移除，将在对应功能批次中按需重建：
+| 表 | 移除原因 | 预计批次 |
+|---|---|---|
+| `httpTTS` | TTS/朗读不迁移 | skipped |
+| `dictRules` | 字典不迁移 | skipped |
+| `ruleSubs` | 规则订阅不迁移 | skipped |
+| `rssArticles` | RSS 阅读不迁移 | skipped |
+| `rssReadRecords` | RSS 阅读不迁移 | skipped |
+| `rssSources` | RSS 阅读不迁移 | skipped |
+| `rssStars` | RSS 阅读不迁移 | skipped |
+| `servers` | WebDav 服务器配置 | C11/I13 |
+| `keyboardAssists` | 桌面键盘辅助 | I10/G9 |
 
 ## 字段映射说明
 - 时间字段统一使用 `DateTimeMillisecondsConverter`。
@@ -62,12 +67,10 @@
 - `BookChapter.imgUrl`、`lyric`、`danmaku` 未进入 schema：漫画/歌词/弹幕 out-of-scope。
 - `BookChapter.resourceUrl` 保留为可空文本字段，仅作兼容占位。
 - `BookSource.bookSourceType` 保留为 `source_type`，后续仅处理文本源。
-- `HttpTTS` 表保留兼容定义，UI 不暴露。
-- `DictRule`、`Rss*` 表保留 schema 兼容，本轮 UI 不暴露，不建 Repository 入口。
 
 ## 后续批次边界
 - C4/C5：DAO batch，不在 C2/C3 实现。
 - C6：复杂业务 TypeConverter / 嵌套 model。
 - C7-C9：Room v1-v89 迁移映射、schema diff、LegacyDbImporter。
 - C10：SharedPreferences / settings。
-- C11：备份恢复数据兼容。
+- C11：备份恢复数据兼容（含 servers 表）。

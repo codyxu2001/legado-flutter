@@ -27,15 +27,6 @@ MigrationStrategy createDatabaseMigrationStrategy(AppDatabase database) {
         await migrator.createTable(database.txtTocRules);
         await migrator.createTable(database.searchBooks);
         await migrator.createTable(database.readRecords);
-        await migrator.createTable(database.httpTTS);
-        await migrator.createTable(database.servers);
-        await migrator.createTable(database.dictRules);
-        await migrator.createTable(database.keyboardAssists);
-        await migrator.createTable(database.ruleSubs);
-        await migrator.createTable(database.rssArticles);
-        await migrator.createTable(database.rssReadRecords);
-        await migrator.createTable(database.rssSources);
-        await migrator.createTable(database.rssStars);
       }
     },
     beforeOpen: (OpeningDetails details) async {

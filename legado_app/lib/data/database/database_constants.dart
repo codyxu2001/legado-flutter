@@ -19,13 +19,4 @@ abstract final class DatabaseConstants {
   static const String txtTocRulesTableName = 'txtTocRules';
   static const String searchBooksTableName = 'searchBooks';
   static const String readRecordsTableName = 'readRecord';
-  static const String httpTTSTableName = 'httpTTS';
-  static const String serversTableName = 'servers';
-  static const String dictRulesTableName = 'dictRules';
-  static const String keyboardAssistsTableName = 'keyboardAssists';
-  static const String ruleSubsTableName = 'ruleSubs';
-  static const String rssArticlesTableName = 'rssArticles';
-  static const String rssReadRecordsTableName = 'rssReadRecords';
-  static const String rssSourcesTableName = 'rssSources';
-  static const String rssStarsTableName = 'rssStars';
 }

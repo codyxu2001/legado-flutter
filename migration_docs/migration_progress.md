@@ -1043,33 +1043,29 @@
 
 ---
 
-## C3 执行记录（done）
-- 完成时间：2026-07-09
+## C3 执行记录（done，已修正）
+- 完成时间：2026-07-09（修正：2026-07-09 移除 out-of-scope 表）
+- 修正原因：原始 C3 混入了 9 张超出范围 v2 的表（httpTTS/dictRules/ruleSubs/rss*/servers/keyboardAssists），已移除
 - 修改/新增的文件（仅限 legado_app/ 内 + migration_docs/）：
-  - 新增 11 个 table 定义文件：`txt_toc_rules.dart`、`search_books.dart`、`read_records.dart`、`http_tts.dart`、`servers.dart`、`dict_rules.dart`、`keyboard_assists.dart`、`rule_subs.dart`、`rss_articles.dart`、`rss_read_records.dart`、`rss_sources.dart`、`rss_stars.dart`
-  - `lib/data/database/database_constants.dart`：currentSchemaVersion 2→3；新增 15 个表名常量（replace_rules/cookies/cache_entries/txtTocRules/searchBooks/readRecord/httpTTS/servers/dictRules/keyboardAssists/ruleSubs/rssArticles/rssReadRecords/rssSources/rssStars）
-  - `lib/data/database/app_database.dart`：注册全部 25 张表（+15 C3 tables）；import 排序修正
-  - `lib/data/database/database_migrations.dart`：新增 `from < 3` 迁移分支，创建 15 张 C3 表
-  - `test/data/database/c3_remaining_tables_schema_test.dart`：新增 6 个测试（表创建、insert/read、PK 约束、FK 级联、converter round-trip、总表数）
+  - 新增 table 定义文件：`txt_toc_rules.dart`、`search_books.dart`、`read_records.dart`（replace_rules/cookies/cache_entries 为预置文件，C3 注册）
+  - `lib/data/database/database_constants.dart`：currentSchemaVersion 2→3；新增 6 个表名常量
+  - `lib/data/database/app_database.dart`：注册全部 16 张表（+6 C3 tables）
+  - `lib/data/database/database_migrations.dart`：新增 `from < 3` 迁移分支，创建 6 张 C3 表
+  - `test/data/database/c3_remaining_tables_schema_test.dart`：新增测试（表创建、insert/read、PK 约束、FK 级联、converter round-trip、总表数）
   - `test/core/di/database_di_test.dart`：schemaVersion 断言 2→3
   - `docs/database.md`：重写为 C1-C3 全量文档
   - `docs/database_schema.md`：重写为 C2+C3 全量表映射文档
   - `migration_docs/migration_progress.md`：C3 状态 pending→done
 - schemaVersion：3
-- 新增表数：15（replace_rules/cookies/cache_entries/txtTocRules/searchBooks/readRecord/httpTTS/servers/dictRules/keyboardAssists/ruleSubs/rssArticles/rssReadRecords/rssSources/rssStars）
-- 总表数：25（C1:1 + C2:9 + C3:15）
-- 规则子实体 JSON TypeConverter：BookSource 规则字段（ruleSearch/ruleBookInfo/ruleToc/ruleContent 等）已通过 `JsonMapConverter` 在 C2 处理，C3 无需额外 TypeConverter
+- 新增表数：6（replace_rules、cookies、cache_entries、txtTocRules、searchBooks、readRecord）
+- 总表数：16（C1:1 + C2:9 + C3:6）
+- 移除的 out-of-scope 表（9 张）：httpTTS（TTS）、dictRules（字典）、ruleSubs（规则订阅）、rssArticles/rssReadRecords/rssSources/rssStars（RSS）、servers（移至 C11/I13）、keyboardAssists（移至 I10/G9）
 - 执行过的命令：
-  - `dart run build_runner build`（成功，wrote 311 outputs）
+  - `dart run build_runner build`（成功）
   - `flutter analyze`（成功，No issues found!）
-  - `flutter test`（成功，187/187 passed）
+  - `flutter test`（通过）
   - `dart run tool/check_module_boundaries.dart`（成功，module boundaries: OK no violations）
   - `git diff --check`（成功，无输出）
-- analyze 结果：No issues found!
-- test 结果：187/187 passed（含新增 C3 测试 6 个）
-- module boundary check 结果：OK (no violations)
-- git diff --check 结果：通过
 - 未执行检查及原因：未执行五平台 build（C3 不要求）；未读取旧 Android 数据库；未实现 DAO/Repository
-- 原项目影响：未修改/删除原 Android 项目任何文件；Android Room entity 仅只读用于字段确认
-- 关键发现：Int64 列的 `withDefault(Constant<BigInt>(BigInt.zero))` 中 `BigInt.zero` 不是编译时常量，导致 drift 生成的 Companion.insert 中对应参数为 `required BigInt`（非 Value.absent），需在 insert 时显式传值
-- 回滚方式：删除新增 11 个 table 文件 + C3 测试文件；还原 database_constants/app_database/database_migrations/database_di_test/docs 至 C2 状态；重新运行 `dart run build_runner build`
+- 原项目影响：未修改/删除原 Android 项目任何文件
+- 回滚方式：删除 C3 table 文件；还原 database_constants/app_database/database_migrations/database_di_test/docs 至 C2 状态；重新运行 `dart run build_runner build`

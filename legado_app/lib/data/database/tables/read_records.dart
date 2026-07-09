@@ -1,9 +1,6 @@
 import 'package:drift/drift.dart';
 
-@TableIndex(
-  name: 'idx_read_records_book_name',
-  columns: <Object>{#bookName},
-)
+@TableIndex(name: 'idx_read_records_book_name', columns: <Object>{#bookName})
 class ReadRecords extends Table {
   @override
   String get tableName => 'readRecord';
