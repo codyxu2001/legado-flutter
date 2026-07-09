@@ -1,7 +1,9 @@
+import 'package:dio/dio.dart';
 import 'package:get_it/get_it.dart';
 
 import '../../data/database/app_database.dart';
 import '../../data/database/database_connection.dart';
+import '../../network/dio_client.dart';
 import '../platform/impl/clipboard/clipboard_service_impl.dart';
 import '../platform/impl/file/file_service_impl.dart';
 import '../platform/impl/path/path_service_impl.dart';
@@ -61,6 +63,9 @@ Future<void> configureDependencies() async {
         getIt<DatabaseConnectionFactory>().openAppDatabaseConnection(),
       ),
     );
+  }
+  if (!getIt.isRegistered<Dio>()) {
+    getIt.registerLazySingleton<Dio>(() => createDio());
   }
   if (!getIt.isRegistered<FileService>()) {
     getIt.registerSingleton<FileService>(FileServiceImpl(getIt<PathService>()));

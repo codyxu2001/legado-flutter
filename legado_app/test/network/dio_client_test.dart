@@ -1,0 +1,143 @@
+import 'package:dio/dio.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:get_it/get_it.dart';
+import 'package:legado_app/core/di/app_providers.dart';
+import 'package:legado_app/network/network.dart';
+
+void main() {
+  late GetIt getIt;
+
+  setUp(() async {
+    getIt = GetIt.instance;
+    await getIt.reset();
+  });
+
+  tearDown(() async {
+    await getIt.reset();
+  });
+
+  group('createDio', () {
+    test('returns a Dio instance with default options', () {
+      final dio = createDio();
+
+      expect(dio.options.connectTimeout, kDefaultConnectTimeout);
+      expect(dio.options.sendTimeout, kDefaultSendTimeout);
+      expect(dio.options.receiveTimeout, kDefaultReceiveTimeout);
+      expect(dio.options.headers['User-Agent'], kDefaultUserAgent);
+      expect(dio.options.followRedirects, true);
+    });
+
+    test('accepts custom user agent', () {
+      final dio = createDio(userAgent: 'CustomAgent/1.0');
+
+      expect(dio.options.headers['User-Agent'], 'CustomAgent/1.0');
+    });
+
+    test('registers RetryInterceptor', () {
+      final dio = createDio();
+
+      expect(
+        dio.interceptors.whereType<RetryInterceptor>(),
+        hasLength(1),
+      );
+    });
+
+    test('default max retries is 1', () {
+      final dio = createDio();
+      final retry = dio.interceptors.whereType<RetryInterceptor>().single;
+
+      expect(retry.maxRetries, kDefaultMaxRetries);
+      expect(retry.maxRetries, 1);
+    });
+
+    test('accepts custom max retries', () {
+      final dio = createDio(maxRetries: 3);
+      final retry = dio.interceptors.whereType<RetryInterceptor>().single;
+
+      expect(retry.maxRetries, 3);
+    });
+  });
+
+  group('RetryInterceptor.isRetryable', () {
+    test('returns true for connection timeout', () {
+      expect(
+        RetryInterceptor.isRetryable(DioExceptionType.connectionTimeout),
+        true,
+      );
+    });
+
+    test('returns true for receive timeout', () {
+      expect(
+        RetryInterceptor.isRetryable(DioExceptionType.receiveTimeout),
+        true,
+      );
+    });
+
+    test('returns true for send timeout', () {
+      expect(
+        RetryInterceptor.isRetryable(DioExceptionType.sendTimeout),
+        true,
+      );
+    });
+
+    test('returns true for connection error', () {
+      expect(
+        RetryInterceptor.isRetryable(DioExceptionType.connectionError),
+        true,
+      );
+    });
+
+    test('returns false for bad response', () {
+      expect(
+        RetryInterceptor.isRetryable(DioExceptionType.badResponse),
+        false,
+      );
+    });
+
+    test('returns false for cancel', () {
+      expect(
+        RetryInterceptor.isRetryable(DioExceptionType.cancel),
+        false,
+      );
+    });
+
+    test('returns false for bad certificate', () {
+      expect(
+        RetryInterceptor.isRetryable(DioExceptionType.badCertificate),
+        false,
+      );
+    });
+  });
+
+  group('DI registration', () {
+    test('GetIt and Riverpod can resolve Dio', () {
+      getIt.registerLazySingleton<Dio>(() => createDio());
+
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+
+      expect(getIt<Dio>(), isA<Dio>());
+      expect(container.read(dioProvider), isA<Dio>());
+      expect(getIt<Dio>(), same(container.read(dioProvider)));
+    });
+  });
+
+  group('network.dart barrel export', () {
+    test('exports createDio, constants, and RetryInterceptor', () {
+      final dio = createDio();
+      const connect = kDefaultConnectTimeout;
+      const send = kDefaultSendTimeout;
+      const receive = kDefaultReceiveTimeout;
+      const ua = kDefaultUserAgent;
+      const retries = kDefaultMaxRetries;
+
+      expect(dio, isA<Dio>());
+      expect(connect, const Duration(seconds: 15));
+      expect(send, const Duration(seconds: 15));
+      expect(receive, const Duration(seconds: 60));
+      expect(ua, contains('Chrome'));
+      expect(retries, 1);
+    });
+  });
+}
