@@ -46,6 +46,7 @@ dependencies:
   shared_preferences: ^2.5.5
   file_picker: ^11.0.2
   crypto: ^3.0.7
+  pointycastle: ^3.9.1
   collection: ^1.19.1
   async: ^2.13.1
   rxdart: ^0.28.0
