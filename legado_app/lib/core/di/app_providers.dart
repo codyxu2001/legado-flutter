@@ -1,3 +1,4 @@
+import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:get_it/get_it.dart';
 
@@ -32,6 +33,11 @@ final Provider<DatabaseConnectionFactory> databaseConnectionFactoryProvider =
 /// AppDatabase provider.
 final Provider<AppDatabase> appDatabaseProvider = Provider<AppDatabase>(
   (ref) => ref.read(getItProvider)<AppDatabase>(),
+);
+
+/// Dio HTTP 客户端 provider。
+final Provider<Dio> dioProvider = Provider<Dio>(
+  (ref) => ref.read(getItProvider)<Dio>(),
 );
 
 /// TrayService 抽象 provider。
