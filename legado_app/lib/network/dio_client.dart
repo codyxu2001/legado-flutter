@@ -21,10 +21,7 @@ const int kDefaultMaxRetries = 1;
 ///
 /// 超时、UA 等默认值对齐 Android 端 OkHttp 配置（HttpHelper.kt）。
 /// 重试由 [RetryInterceptor] 处理；后续 batch D2 扩展拦截器链。
-Dio createDio({
-  String? userAgent,
-  int maxRetries = kDefaultMaxRetries,
-}) {
+Dio createDio({String? userAgent, int maxRetries = kDefaultMaxRetries}) {
   final dio = Dio(
     BaseOptions(
       connectTimeout: kDefaultConnectTimeout,
@@ -41,9 +38,7 @@ Dio createDio({
     ),
   );
 
-  dio.interceptors.addAll([
-    RetryInterceptor(dio: dio, maxRetries: maxRetries),
-  ]);
+  dio.interceptors.addAll([RetryInterceptor(dio: dio, maxRetries: maxRetries)]);
 
   return dio;
 }
@@ -63,10 +58,9 @@ class RetryInterceptor extends Interceptor {
     final retries = err.requestOptions.extra['retryCount'] as int? ?? 0;
     if (retries < maxRetries && _isRetryable(err)) {
       err.requestOptions.extra['retryCount'] = retries + 1;
-      dio.fetch<dynamic>(err.requestOptions).then(
-        handler.resolve,
-        onError: handler.next,
-      );
+      dio
+          .fetch<dynamic>(err.requestOptions)
+          .then(handler.resolve, onError: handler.next);
     } else {
       handler.next(err);
     }

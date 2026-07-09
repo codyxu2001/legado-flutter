@@ -58,8 +58,9 @@ class ScriptResult {
   bool get isFailure => error != null;
 
   @override
-  String toString() =>
-      isSuccess ? 'ScriptResult.success($value)' : 'ScriptResult.failure($error)';
+  String toString() => isSuccess
+      ? 'ScriptResult.success($value)'
+      : 'ScriptResult.failure($error)';
 }
 
 /// ScriptEngine 操作异常。
@@ -83,10 +84,4 @@ class ScriptEngineException implements Exception {
 }
 
 /// ScriptEngine 错误码。
-enum ScriptErrorCode {
-  syntax,
-  runtime,
-  timeout,
-  compilation,
-  unknown,
-}
+enum ScriptErrorCode { syntax, runtime, timeout, compilation, unknown }

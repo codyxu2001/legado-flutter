@@ -162,8 +162,10 @@ void main() {
       final key = utf8.encode('123456789012345612345678'); // 24 bytes
       const data = '3DES test';
 
-      final crypto =
-          SymmetricCrypto('DESede/ECB/PKCS7', Uint8List.fromList(key));
+      final crypto = SymmetricCrypto(
+        'DESede/ECB/PKCS7',
+        Uint8List.fromList(key),
+      );
       final encrypted = crypto.encryptToBase64Str(data);
       final decrypted = crypto.decryptToString(encrypted);
       expect(decrypted, data);
@@ -244,7 +246,12 @@ void main() {
       final crypto = utils.createSymmetricCryptoStr('AES/CBC/PKCS7', key, iv);
       final encrypted = crypto.encryptToBase64Str('legacy test');
 
-      final result = utils.aesDecodeToString(encrypted, key, 'AES/CBC/PKCS7', iv);
+      final result = utils.aesDecodeToString(
+        encrypted,
+        key,
+        'AES/CBC/PKCS7',
+        iv,
+      );
       expect(result, 'legacy test');
     });
 

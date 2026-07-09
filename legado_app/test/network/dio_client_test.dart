@@ -37,10 +37,7 @@ void main() {
     test('registers RetryInterceptor', () {
       final dio = createDio();
 
-      expect(
-        dio.interceptors.whereType<RetryInterceptor>(),
-        hasLength(1),
-      );
+      expect(dio.interceptors.whereType<RetryInterceptor>(), hasLength(1));
     });
 
     test('default max retries is 1', () {
@@ -75,10 +72,7 @@ void main() {
     });
 
     test('returns true for send timeout', () {
-      expect(
-        RetryInterceptor.isRetryable(DioExceptionType.sendTimeout),
-        true,
-      );
+      expect(RetryInterceptor.isRetryable(DioExceptionType.sendTimeout), true);
     });
 
     test('returns true for connection error', () {
@@ -89,17 +83,11 @@ void main() {
     });
 
     test('returns false for bad response', () {
-      expect(
-        RetryInterceptor.isRetryable(DioExceptionType.badResponse),
-        false,
-      );
+      expect(RetryInterceptor.isRetryable(DioExceptionType.badResponse), false);
     });
 
     test('returns false for cancel', () {
-      expect(
-        RetryInterceptor.isRetryable(DioExceptionType.cancel),
-        false,
-      );
+      expect(RetryInterceptor.isRetryable(DioExceptionType.cancel), false);
     });
 
     test('returns false for bad certificate', () {

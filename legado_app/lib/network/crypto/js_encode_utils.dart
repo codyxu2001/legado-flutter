@@ -75,8 +75,11 @@ class JsEncodeUtils {
     String transformation,
     String iv,
   ) {
-    return createSymmetricCryptoStr(transformation, key, iv)
-        .decryptToString(str);
+    return createSymmetricCryptoStr(
+      transformation,
+      key,
+      iv,
+    ).decryptToString(str);
   }
 
   /// AES 解码，算法参数 Base64 编码。
@@ -101,8 +104,11 @@ class JsEncodeUtils {
     String transformation,
     String iv,
   ) {
-    return createSymmetricCryptoStr(transformation, key, iv)
-        .decryptToString(str);
+    return createSymmetricCryptoStr(
+      transformation,
+      key,
+      iv,
+    ).decryptToString(str);
   }
 
   /// AES 加密为字符串。
@@ -112,8 +118,11 @@ class JsEncodeUtils {
     String transformation,
     String iv,
   ) {
-    return createSymmetricCryptoStr(transformation, key, iv)
-        .encryptToBase64Str(data);
+    return createSymmetricCryptoStr(
+      transformation,
+      key,
+      iv,
+    ).encryptToBase64Str(data);
   }
 
   /// AES 加密为 Base64 字符串。
@@ -123,8 +132,11 @@ class JsEncodeUtils {
     String transformation,
     String iv,
   ) {
-    return createSymmetricCryptoStr(transformation, key, iv)
-        .encryptToBase64Str(data);
+    return createSymmetricCryptoStr(
+      transformation,
+      key,
+      iv,
+    ).encryptToBase64Str(data);
   }
 
   /// AES 加密并转 Base64，算法参数 Base64 编码。
@@ -151,8 +163,11 @@ class JsEncodeUtils {
     String transformation,
     String iv,
   ) {
-    return createSymmetricCryptoStr(transformation, key, iv)
-        .decryptToString(data);
+    return createSymmetricCryptoStr(
+      transformation,
+      key,
+      iv,
+    ).decryptToString(data);
   }
 
   /// DES Base64 解码为字符串。
@@ -162,8 +177,11 @@ class JsEncodeUtils {
     String transformation,
     String iv,
   ) {
-    return createSymmetricCryptoStr(transformation, key, iv)
-        .decryptToString(data);
+    return createSymmetricCryptoStr(
+      transformation,
+      key,
+      iv,
+    ).decryptToString(data);
   }
 
   /// DES 加密为字符串。
@@ -173,8 +191,11 @@ class JsEncodeUtils {
     String transformation,
     String iv,
   ) {
-    return createSymmetricCryptoStr(transformation, key, iv)
-        .encryptToBase64Str(data);
+    return createSymmetricCryptoStr(
+      transformation,
+      key,
+      iv,
+    ).encryptToBase64Str(data);
   }
 
   /// DES 加密为 Base64 字符串。
@@ -184,8 +205,11 @@ class JsEncodeUtils {
     String transformation,
     String iv,
   ) {
-    return createSymmetricCryptoStr(transformation, key, iv)
-        .encryptToBase64Str(data);
+    return createSymmetricCryptoStr(
+      transformation,
+      key,
+      iv,
+    ).encryptToBase64Str(data);
   }
 
   // --- 3DES 旧接口 ---
@@ -198,8 +222,11 @@ class JsEncodeUtils {
     String padding,
     String iv,
   ) {
-    return createSymmetricCryptoStr('DESede/$mode/$padding', key, iv)
-        .decryptToString(data);
+    return createSymmetricCryptoStr(
+      'DESede/$mode/$padding',
+      key,
+      iv,
+    ).decryptToString(data);
   }
 
   /// 3DES 解码，算法参数 Base64 编码。
@@ -225,8 +252,11 @@ class JsEncodeUtils {
     String padding,
     String iv,
   ) {
-    return createSymmetricCryptoStr('DESede/$mode/$padding', key, iv)
-        .encryptToBase64Str(data);
+    return createSymmetricCryptoStr(
+      'DESede/$mode/$padding',
+      key,
+      iv,
+    ).encryptToBase64Str(data);
   }
 
   /// 3DES 加密为 Base64，算法参数 Base64 编码。
@@ -390,8 +420,8 @@ class JsEncodeUtils {
       final prefix = char < 16
           ? '%0'
           : char < 256
-              ? '%'
-              : '%u';
+          ? '%'
+          : '%u';
       sb.write('$prefix${char.toRadixString(16)}');
     }
     return sb.toString();

@@ -104,7 +104,9 @@ void main() {
   group('onLog', () {
     test('日志回调被调用', () {
       final collected = <({String level, String message})>[];
-      engine.onLog((level, message) => collected.add((level: level, message: message)));
+      engine.onLog(
+        (level, message) => collected.add((level: level, message: message)),
+      );
       engine.simulateLog('info', 'hello');
       engine.simulateLog('error', 'fail');
       expect(collected, hasLength(2));
@@ -129,9 +131,7 @@ void main() {
     });
 
     test('failure 构造', () {
-      const r = ScriptResult.failure(
-        ScriptEngineException('err'),
-      );
+      const r = ScriptResult.failure(ScriptEngineException('err'));
       expect(r.isFailure, isTrue);
       expect(r.isSuccess, isFalse);
       expect(r.value, isNull);

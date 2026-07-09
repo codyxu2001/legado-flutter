@@ -106,10 +106,7 @@ class SymmetricCrypto {
       final iv = _iv;
       if (iv == null) throw StateError('IV is required for CBC mode');
       final cbc = pc.CBCBlockCipher(engine);
-      cbc.init(
-        forEncryption,
-        pc.ParametersWithIV(pc.KeyParameter(_key!), iv),
-      );
+      cbc.init(forEncryption, pc.ParametersWithIV(pc.KeyParameter(_key!), iv));
       return cbc;
     }
 
