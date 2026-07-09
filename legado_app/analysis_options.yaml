@@ -1,0 +1,52 @@
+# 静态分析配置 — legado_app
+# 基线：package:flutter_lints/flutter.yaml，叠加更严格但合理的规则。
+# 不引入业务依赖；不针对原 Android 项目。
+
+include: package:flutter_lints/flutter.yaml
+
+analyzer:
+  exclude:
+    - "**/*.g.dart"
+    - "**/*.freezed.dart"
+    - "**/*.mocks.dart"
+    - "build/**"
+    - ".dart_tool/**"
+  language:
+    strict-casts: true
+    strict-inference: true
+    strict-raw-types: true
+  errors:
+    # 将常见隐患升级为 error，确保基线严格
+    missing_return: error
+    dead_code: warning
+    todo: ignore
+
+linter:
+  rules:
+    # 风格
+    prefer_single_quotes: true
+    always_declare_return_types: true
+    prefer_final_locals: true
+    prefer_final_fields: true
+    prefer_const_constructors: true
+    prefer_const_constructors_in_immutables: true
+    prefer_const_declarations: true
+    prefer_const_literals_to_create_immutables: true
+    # 代码质量
+    avoid_print: true
+    avoid_dynamic_calls: true
+    avoid_unnecessary_containers: true
+    avoid_unused_constructor_parameters: true
+    prefer_typing_uninitialized_variables: true
+    require_trailing_commas: true
+    unawaited_futures: true
+    unnecessary_await_in_return: true
+    # 命名
+    non_constant_identifier_names: true
+    constant_identifier_names: true
+    # 导入
+    always_use_package_imports: false
+    directives_ordering: true
+    # 安全
+    use_build_context_synchronously: true
+    empty_statements: true

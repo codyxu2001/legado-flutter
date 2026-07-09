@@ -1,0 +1,196 @@
+# 风险登记表 — Android 到 Flutter 全平台迁移
+
+> 阶段：第一阶段（android-source-inventory）
+> 评级：极高 / 高 / 中 / 低。所有项来源为实际源码勘察；无证据项标“待确认”。
+
+## 极高风险
+
+### R1. JS 书源引擎（Mozilla Rhino）迁移
+- 描述：书源/订阅源/HttpTTS 的核心逻辑用 JavaScript 编写，由 Mozilla Rhino（JVM）执行。`help/JsExtensions.kt` 向 JS 暴露大量宿主 API（HTTP 请求、加解密、cookie、html/json/regex 解析、源操作、文件、缓存、base64、时间、编码转换等），`RhinoWrapFactory` 把 Java 对象桥为 JS 对象，`NativeBaseSource` 提供源上下文，且支持协程桥。
+- 影响：迁移后若 JS 执行行为或 JsExtensions API 不一比一对齐，**全部现有书源 JS 规则失效**，这是 legado 的核心资产。
+- 五平台：Rhino 纯 Java 仅 JVM；Dart 侧需选 JS 运行时（flutter_js/QuickJS、JavaScriptCore、V8），各平台运行时行为差异大。
+- 缓解：在第五阶段（flutter-platform-bridge）专项设计 JS 引擎桥，逐方法对齐 JsExtensions；建立 JS 规则兼容性测试集。
+- 状态：待确认（JsExtensions 完整方法清单、RhinoWrapFactory 语义细节需进一步提取）。
+
+### R2. Cronet 网络栈
+- 描述：使用 Chromium Cronet（预编译 so，Android 专有打包）作为 OkHttp 拦截器，提供 HTTP/2、QUIC、TLS 行为。
+- 影响：桌面（Windows/macOS/Linux）无官方 Cronet；部分书源可能依赖其 TLS 指纹/QUIC 行为才能访问。
+- 五平台：Android ✅；iOS ⚠️；Windows/macOS/Linux ❌。
+- 缓解：评估书源是否真正依赖 Cronet 特性；若否，整体退化为 dio（HTTP/2 由各平台原生提供）；若是，桌面需 TLS 指纹模拟或保留差异。写入 known_differences。
+- 状态：待确认（书源对 Cronet 的实际依赖度）。
+
+### R3. Room 34 条数据库迁移
+- 描述：AppDatabase 含 27 实体、21 DAO、约 34 条迁移函数、TypeConverters、嵌套规则实体。
+- 影响：迁移逻辑错一条即导致老用户数据丢失/崩溃；TypeConverters（JSON/枚举/嵌套）语义需重建。
+- 五平台：drift + sqflite_common_ffi 全平台可，但迁移逻辑移植量大。
+- 缓解：以 app/schemas JSON 为校验基线；逐条移植迁移；建立数据库升级集成测试。
+- 状态：待确认（每条迁移细节需逐个核对）。
+
+### R4. 桌面端音视频与 MediaSession
+- 描述：音频用 media3 ExoPlayer + MediaSession + 音频焦点 + WIFI 锁 + 前台服务；视频用 GSYVideoPlayer + 弹幕 + 悬浮播放器。
+- 影响：just_audio/audioplers/video_player 桌面支持成熟度不一；锁屏/系统媒体控制（MPRIS/SMTC/NowPlaying）、悬浮窗（iOS 受限）需各平台 bridge。
+- 五平台：移动 ✅；桌面 ⚠️。
+- 缓解：视频统一用 media_kit（libmpv，桌面支持好）；音频用 just_audio + audio_service + 平台 MediaSession bridge；悬浮播放器移动端 PiP、桌面多窗口。
+- 状态：待确认（各 plugin 桌面实测）。
+
+### R5. WebView 桌面端
+- 描述：WebView 用于 RSS 阅读、书源登录、BackstageWebView（无头抓取/验证码/登录）、SourceLoginActivity。
+- 影响：webview_flutter 桌面 backend 不成熟；无头 WebView 抓取在桌面需 WebView2/WKWebKit/WebKitGTK 自研。
+- 五平台：移动 ✅；桌面 ⚠️。
+- 缓解：移动端 webview_flutter；桌面端 platform view 自研（WebView2/WKWebView/WebKitGTK）+ JS 桥/cookie/请求拦截 bridge。
+- 状态：待确认。
+
+## 高风险
+
+### R6. 前台服务 / 后台执行 / 保活
+- 描述：10 个前台 Service（缓存/导出/校验/Web/朗读/音频/视频/下载），依赖 Android 前台服务类型、电池白名单、WIFI 锁。
+- 影响：iOS 后台受限严重；桌面无前台服务概念（常驻进程+托盘）。朗读/缓存/下载在后台被杀风险。
+- 五平台：差异极大。
+- 缓解：抽象 BackgroundService；移动端用后台任务 plugin + 通知；桌面用托盘常驻进程。写入 known_differences。
+- 状态：待确认（各 Service 内部行为与保活策略）。
+
+### R7. 文件存储路径模型差异
+- 描述：Android 用 MANAGE_EXTERNAL_STORAGE / SAF / DocumentFile / requestLegacyExternalStorage；书籍缓存、下载、导出、备份目录均依赖外部存储。
+- 影响：iOS 沙盒、macOS Application Support、Windows AppData、Linux XDG 路径模型完全不同；SAF/DocumentFile 桌面无对应。
+- 五平台：路径与权限差异大。
+- 缓解：抽象 FileService；各平台路径策略；权限流程平台化。
+- 状态：待确认（具体目录与清理逻辑）。
+
+### R8. ContentProvider 对外 API
+- 描述：ReaderProvider（exported）暴露书籍/书源/订阅源/替换规则 API 供其他应用调用。
+- 影响：桌面无 ContentProvider 等价；跨应用 IPC 需重新设计。
+- 五平台：仅 Android 原生模型。
+- 缓解：抽象 ProviderApiService；Android 保留 ContentProvider，其他平台 URL scheme/DBus/协议。写入 known_differences。
+- 状态：待确认（对外 API 调用方有哪些）。
+
+### R9. Firebase 埋点/性能
+- 描述：Firebase Analytics + Performance（google-services）。
+- 影响：官方不支持 Windows/macOS/Linux。
+- 五平台：仅 Android/iOS。
+- 缓解：抽象 AnalyticsService；移动 Firebase，桌面自研/Sentry/Matomo。写入 known_differences。
+- 状态：待确认（埋点事件清单与上报字段）。
+
+### R10. 本地书籍格式解析（mobi/azw3/pdf）
+- 描述：mobi/azw3 用自研 lib/mobi（KF8/KF6/PDB）；pdf 用 Android PdfRenderer。
+- 影响：mobi 解析需 Java→Dart 移植；pdf 渲染桌面需 pdfium plugin。
+- 五平台：pdf 桌面需 plugin。
+- 缓解：mobi 移植；pdf 用 pdfrx/pdf_render（pdfium 桌面支持）。
+- 状态：待确认（lib/mobi 解析完整性与边界）。
+
+### R11. 自定义阅读排版/翻页引擎
+- 描述：文本阅读的自研排版（中文断行/避头尾/标点压缩/分页）+ 翻页动画（仿真/覆盖/滑动）+ PaintPool。
+- 影响：工作量大，需 Dart Canvas 自研；字体度量/分页一致性影响阅读体验。
+- 五平台：纯 Dart 可，但工作量大。
+- 缓解：作为独立大模块专项设计；建立排版回归测试。
+- 状态：待确认（ui/widget 控件全集与翻页参数）。
+
+## 中风险
+
+### R12. HTML/XPath/JsonPath/Regex 解析对齐
+- 描述：jsoup CSS、JsoupXpath 方言、json-path、Java Pattern 正则。
+- 影响：部分书源规则依赖方言特性，Dart 库可能不兼容。
+- 缓解：html+csslib+json_path 包 + 不兼容项走 JS 引擎兜底。
+- 状态：待确认（JsoupXpath 方言使用范围）。
+
+### R13. 加解密 API 对齐（hutool-crypto）
+- 描述：JS 书源通过 JsExtensions 调 hutool-crypto 加解密。
+- 影响：算法/签名一比一对齐，否则加密书源失效。
+- 缓解：pointycastle/encrypt 封装同名 API。
+- 状态：待确认（JsExtensions 暴露的加解密方法全集）。
+
+### R14. 代码编辑器（sora-editor）
+- 描述：书源/规则编辑用 sora-editor（textmate 高亮/补全/折叠）。
+- 影响：Flutter 无等价编辑器。
+- 缓解：re_editor + 自研 textmate 主题加载；或降级为简化高亮。
+- 状态：待确认（编辑功能实际使用范围）。
+
+### R15. 二维码桌面端
+- 描述：zxing-lite 扫码 + 生成。
+- 影响：桌面摄像头扫码 plugin 支持不全。
+- 缓解：mobile_scanner（查桌面）；生成用 qr_flutter；桌面可降级文件导入。
+- 状态：待确认。
+
+### R16. AVIF 解码
+- 描述：Glide + AVIF 集成。
+- 影响：AVIF 桌面解码支持待确认。
+- 缓解：评估 avif 平台支持；不支持则标记 known_differences。
+- 状态：待确认。
+
+### R17. 简繁转换与字符集识别移植
+- 描述：quick-chinese-transfer（词典 + fixT2sDict）、icu4j 移植（CharsetDetector）。
+- 影响：词典/识别逻辑需移植。
+- 缓解：移植词典与算法到 Dart。
+- 状态：待确认（词典数据量与修正表）。
+
+### R18. 多图标 / QS 磁贴 / S Pen 等平台增强
+- 描述：LauncherIconHelp、WebTileService、spen_remote_actions。
+- 影响：仅特定平台支持，桌面/iOS 无等价。
+- 缓解：平台 bridge；不支持平台标记 known_differences（非核心）。
+- 状态：待确认。
+
+### R19. 悬浮播放器（SYSTEM_ALERT_WINDOW）
+- 描述：FloatingPlayer 悬浮视频。
+- 影响：iOS 受限；桌面需置顶窗口。
+- 缓解：移动 PiP；桌面 desktop_multi_window 置顶。
+- 状态：待确认。
+
+### R20. 自更新机制
+- 描述：AppUpdate（GitHub/Gitee）+ REQUEST_INSTALL_PACKAGES。
+- 影响：iOS 不可自更新；桌面自更新方案各异。
+- 缓解：平台化更新方案；iOS 走 App Store。
+- 状态：待确认。
+
+## 低风险
+
+### R21. 事件总线 / DI / 协程
+- LiveEventBus→Stream/状态管理；全局单例→get_it/riverpod；协程→Future/Stream。五平台纯 Dart。
+### R22. Markdown / 颜色选择 / 模糊 / 静音
+- flutter_markdown、自建 colorpicker、ImageFilter.blur、asset。五平台纯 Dart。
+### R23. 内置 Web 服务
+- NanoHTTPD→shelf + web_socket_channel；Vue 前端复用。五平台纯 Dart。
+### R24. WebDav / 阿里云盘
+- 自研 HTTP 客户端重写。五平台纯 Dart。
+### R25. 崩溃收集
+- 自研 CrashHandler→Flutter onError + 写文件。五平台纯 Dart。
+
+## 待确认项汇总（需后续阶段补证）
+
+- JsExtensions 完整方法清单与 JS 桥语义。
+- RhinoWrapFactory / NativeBaseSource 协程桥细节。
+- Fragment 全量清单（25 个路径）。
+- ui/widget 自定义控件全集（阅读排版/翻页引擎参数）。
+- 34 条 Room 迁移逐条逻辑。
+- res/anim 动画资源。
+- 远程书籍是否计划 FTP/SFTP/SMB（现仅 WebDav）。
+- lib/aliyun 完整能力与鉴权。
+- 各 Service 后台执行/保活策略细节。
+- 书源对 Cronet 的实际依赖度。
+- 桌面端 plugin（audio/video/webview/qr/avif/pdf）实测支持情况（留待第二/五阶段验证）。
+
+---
+
+# 范围变更 v2 风险重评（仅「找书 → 管理书 → 文本阅读」链路）
+
+> 2026/07 范围缩减：移除漫画/音频/视频/TTS/弹幕/歌词。下方为风险重评。历史风险保留，仅标注关闭/降级。
+
+## 关闭/降级的风险（Closed by scope reduction）
+| 风险 | 原评级 | 新状态 | 原因 |
+|---|---|---|---|
+| R4 桌面音视频与 MediaSession | 极高 | **Closed** | 音视频不迁移 |
+| R5 WebView 桌面 | 极高 | **降级为高** | 仅书源登录/调试场景需要，非全功能 |
+| D11/D12/D15/D27/D28/D31(朗读部分) 对应风险 | 高 | Closed | 漫画/音视频/TTS 不迁移 |
+| 漫画缓存/预加载、音视频缓存、独立朗读后台 | — | Closed | 不迁移 |
+
+## 新 P0 高风险（聚焦新范围）
+1. **R1 JS 书源引擎（Rhino→flutter_js/原生桥）+ JsExtensions 102 方法**——最高优先。新范围只保留找书/解析/网络/文件/加解密/编码/日志/规则调试/WebView登录相关宿主方法；`openVideoPlayer` 标记 out-of-scope。
+2. **reader_engine 自绘文本阅读器**——最高工作量。仅文本阅读：排版/分页/翻页/滚动/章节/进度/亮度/字体/字号/行距/段距/背景/夜间/选区/书签/搜索定位高亮/桌面键鼠/窗口缩放重排。**TTS 联动与朗读高亮移除**；选区/书签/搜索定位高亮保留。
+3. **R3 Room v89 / drift migration / LegacyDbImporter**——27 实体/21 DAO/~34 迁移。HttpTTS（纯 TTS）表保留兼容但不暴露 UI；Book.ReadConfig 的 ttsEngine/openCredits/closeCredits/splitLongChapter 字段保留兼容不暴露 UI。LegacyDbImporter：导入旧库时跳过/忽略纯漫画/音视频数据（按表过滤），HttpTTS 表可选只读兼容，避免迁移失败。
+4. **WebView / BackstageWebView（仅书源登录/调试）**——flutter_inappwebview 桌面 headless 待实测。
+5. **FileService / PathService**——SAF/sandbox/AppData/XDG + legacyDbPath。
+6. **BackgroundTaskService（仅下载/缓存/Web 服务/导入导出）**——非音视频/TTS 任务。
+7. **Web 服务 / ExternalApi**——书源编辑/调试/导入导出。
+8. **书源编辑器 / 代码编辑器**——sora→re_editor + textmate。
+9. **网络兼容性**——cookie/proxy/TLS/cleartext/ATS + AnalyzeUrl + crypto 对齐。
+
+## 仍有效风险（保留）
+R2 Cronet（待确认书源依赖度，默认退化 dio）、R6 前台服务/保活（仅下载/缓存/Web）、R7 文件路径、R8 ContentProvider、R9 Firebase 桌面、R10 本地书格式(txt/epub/pdf/mobi/azw3)、R11 阅读排版(=reader_engine)、R12-R20 中网络/解析/加解密/编辑器/二维码/AVIF封面/简繁/字符集/平台增强/悬浮(移除)/自更新/R21-R25。

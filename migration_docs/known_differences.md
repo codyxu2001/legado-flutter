@@ -1,0 +1,394 @@
+# 已知差异记录 — Android → Flutter 全平台迁移
+
+> 阶段：第二阶段（flutter-cross-platform-targets）首版；后续每发现差异即更新本文件（总控规则 11）。
+> 目标平台：Android、iOS、Windows、macOS、Linux/Ubuntu
+> 原则：差异必须明示，不得用“近似实现”冒充一比一；每个差异记录差异点、影响平台、影响、降级/替代方案。
+
+## 差异格式
+```
+### [D编号] 差异标题
+- 差异点：
+- 影响平台：
+- 影响：
+- 降级/替代方案：
+- 状态：
+```
+
+---
+
+### [D01] Cronet 网络栈桌面缺失
+- 差异点：原 Android 用 Chromium Cronet（HTTP/2、QUIC、TLS 指纹）。官方仅 Android/iOS 可用，Windows/macOS/Linux 无。
+- 影响平台：Windows / macOS / Linux（Android/iOS 可选保留）
+- 影响：若书源依赖 Cronet 的 TLS 指纹/QUIC 行为，桌面端可能无法访问部分源。
+- 降级/替代方案：默认全平台退化为 dio（HTTP/2 由平台原生提供）；Android/iOS 可选 cronet_http。若实测发现硬依赖，则桌面降级并保留差异。
+- 状态：待确认（书源对 Cronet 实际依赖度，第五阶段实测）。
+
+### [D02] Firebase Analytics/Performance 桌面不可用
+- 差异点：Firebase 官方仅支持 Android/iOS/Web，不支持 Windows/macOS/Linux。
+- 影响平台：Windows / macOS / Linux
+- 影响：桌面端无 Firebase 埋点与性能监控。
+- 降级/替代方案：抽象 AnalyticsService；移动用 firebase_analytics，桌面用 sentry_flutter（性能）+ 自研/无埋点。
+- 状态：待确认（埋点事件清单）。
+
+### [D03] QS 磁贴（WebTileService）仅 Android
+- 差异点：Android 快捷设置磁贴切换 Web 服务。
+- 影响平台：iOS / Windows / macOS / Linux
+- 影响：其他平台无磁贴入口。
+- 降级/替代方案：桌面用系统托盘菜单项替代；iOS 用应用内入口。非核心功能。
+- 状态：规划定。
+
+### [D04] S Pen 远程动作仅三星 Android
+- 差异点：ReadBookActivity/ReadMangaActivity 的三星 S Pen 远程动作。
+- 影响平台：iOS / Windows / macOS / Linux（及非三星 Android）
+- 影响：无 S Pen 翻页/控制。
+- 降级/替代方案：仅三星 Android 保留（原生 bridge）；其他平台用键盘/手势。非核心。
+- 状态：规划定。
+
+### [D05] 电池优化白名单仅 Android
+- 差异点：REQUEST_IGNORE_BATTERY_OPTIMIZATIONS。
+- 影响平台：iOS / Windows / macOS / Linux
+- 影响：其他平台无电池白名单概念。
+- 降级/替代方案：仅 Android bridge；iOS 后台受限用 BGTask + audio 后台模式；桌面常驻进程无此问题。差异保留。
+- 状态：规划定。
+
+### [D06] iOS 不可应用内自更新
+- 差异点：AppUpdate（GitHub/Gitee）+ REQUEST_INSTALL_PACKAGES。
+- 影响平台：iOS
+- 影响：iOS 无法下载安装新版本。
+- 降级/替代方案：iOS 仅检查并提示跳转 App Store；Android/桌面保留自更新。
+- 状态：规划定。
+
+### [D07] rar/7z 解压可能不支持
+- 差异点：原用 libarchive（支持 rar/7z）；Dart archive 包对 rar/7z 支持有限。
+- 影响平台：五平台（若纯 Dart archive 不支持）
+- 影响：rar/7z 格式本地书无法解压。
+- 降级/替代方案：评估 archive 包；不支持则调用平台原生（unrar/7z）或标记不支持，写入差异。
+- 状态：待确认。
+
+### [D08] AVIF 桌面解码待确认
+- 差异点：原 Glide + AVIF；Dart 侧 AVIF 桌面解码支持待确认。
+- 影响平台：Windows / macOS / Linux（待确认）
+- 影响：AVIF 封面/图片可能无法显示。
+- 降级/替代方案：flutter_avif 或平台原生解码；不支持则差异。
+- 状态：待确认。
+
+### [D09] BackstageWebView 无头抓取桌面降级
+- 差异点：原 Android 用无头 WebView（BackstageWebView）做书源登录/抓取/验证码。桌面 WebView 自研 PV 无头模式支持不一。
+- 影响平台：Windows / macOS / Linux（移动可用 webview_flutter）
+- 影响：桌面端书源登录/动态抓取可能受限。
+- 降级/替代方案：移动 webview_flutter；桌面优先 dio+JS 引擎抓取，需 WebView 的登录流程用可见 WebView 窗口；无头抓取桌面降级。
+- 状态：待确认。
+
+### [D10] ContentProvider 对外 API 桌面 IPC 差异
+- 差异点：ReaderProvider（exported ContentProvider）供其他应用调用。桌面无 ContentProvider。
+- 影响平台：iOS / Windows / macOS / Linux
+- 影响：桌面/其他平台的外部应用无法用原 ContentProvider URI 调用。
+- 降级/替代方案：Android 保留 ContentProvider；其他平台用 URL scheme / 本地 HTTP（Web 服务）/ DBus(Linux) 暴露等价 API；调用方需适配。差异保留。
+- 状态：待确认（外部调用方有哪些）。
+
+### [D11] 系统 TTS 行为差异
+- 差异点：Android TextToSpeech vs iOS AVSpeech vs Windows SAPI vs macOS NSSpeech vs Linux speech-dispatcher。语速/音调/语言/分段回调行为不一。
+- 影响平台：五平台
+- 影响：朗读体验（语音库、断句、语速映射）不一致。
+- 降级/替代方案：flutter_tts + 抽象 TtsService，语速/音调用归一化映射；不支持的语言降级 HTTP TTS。
+- 状态：待确认（各平台 TTS 引擎可用性）。
+
+### [D12] MediaSession 桌面实现差异
+- 差异点：Android MediaSession vs iOS remoteControl vs Windows SMTC vs macOS MPNowPlaying vs Linux MPRIS。
+- 影响平台：Windows / macOS / Linux（移动 audio_service）
+- 影响：桌面锁屏/系统媒体控制行为不一。
+- 降级/替代方案：自研 media_session bridge（每平台原生）经 EventChannel；audio_service 待确认桌面支持，不支持则全自研。
+- 状态：待确认（audio_service 桌面）。
+
+### [D13] 文件存储路径与权限模型差异
+- 差异点：Android MANAGE_EXTERNAL_STORAGE/SAF/DocumentFile vs iOS 沙盒 vs Windows AppData vs macOS Application Support vs Linux XDG。
+- 影响平台：五平台
+- 影响：书籍缓存/下载/导出/备份目录与权限流程不同。
+- 降级/替代方案：抽象 FileService，各平台路径策略（见 desktop_behavior_spec.md §6）。Android 保留 SAF/外部存储选项。
+- 状态：规划定（细节第四阶段）。
+
+### [D14] 前台服务 / 后台保活模型差异
+- 差异点：Android 前台服务（mediaPlayback/dataSync）+ 保活 vs iOS 后台模式受限 vs 桌面常驻进程。
+- 影响平台：五平台
+- 影响：朗读/缓存/下载/Web 服务在后台被杀风险（尤其 iOS）。
+- 降级/替代方案：抽象 BackgroundService；Android 前台服务+通知，iOS BGTask+audio 后台，桌面托盘常驻进程。差异保留。
+- 状态：待确认（各 Service 行为）。
+
+### [D15] 悬浮播放器 iOS 受限
+- 差异点：SYSTEM_ALERT_WINDOW 悬浮视频；iOS 不支持任意悬浮窗。
+- 影响平台：iOS
+- 影响：iOS 无法悬浮播放视频。
+- 降级/替代方案：iOS 用 PiP（画中画）；桌面用置顶窗口；Android 保留悬浮窗。
+- 状态：规划定。
+
+### [D16] 多图标平台差异
+- 差异点：Android activity-alias 动态多图标 vs iOS alternateIconName vs 桌面 .desktop 多入口。
+- 影响平台：iOS / Windows / macOS / Linux
+- 影响：动态切换图标能力不一（iOS 切换有系统弹窗）。
+- 降级/替代方案：Android 全功能；iOS alternateIcon；桌面 .desktop 多入口（静态）。差异保留。
+- 状态：待确认。
+
+### [D17] cleartext / ATS 差异
+- 差异点：Android 全局 cleartext 允许；iOS 需 ATS 例外；桌面无限制。
+- 影响平台：iOS
+- 影响：iOS 访问 http 书源需 ATS 配置。
+- 降级/替代方案：iOS Info.plist NSAllowsArbitraryLoads（或精细例外）；其他平台保持。
+- 状态：规划定。
+
+### [D18] 桌面代理环境变量
+- 差异点：dio 默认不读系统 HTTP_PROXY；桌面用户常依赖系统代理。
+- 影响平台：Windows / macOS / Linux
+- 影响：桌面端走代理的书源可能不通。
+- 降级/替代方案：启动时读取 http_proxy/https_proxy 并注入 dio proxy；移动端忽略。
+- 状态：规划定。
+
+### [D19] JS 引擎运行时行为差异（Rhino → flutter_js/原生）
+- 差异点：Rhino（JVM）与 QuickJS/JavaScriptCore/V8 在 ES 版本、对象桥、定时器、协程桥语义上有差异。
+- 影响平台：五平台
+- 影响：部分书源 JS 可能行为不一致或报错。
+- 降级/替代方案：统一 JS 引擎 API + JsExtensions 一比一注入；建立 JS 规则兼容性测试集；不兼容项优先 QuickJS 全平台统一。
+- 状态：待确认（最大风险，第五阶段专项）。
+
+### [D20] JsoupXpath / Java Pattern 方言差异
+- 差异点：JsoupXpath 专有方言、Java 正则特性（命名组等）在 Dart 库可能不兼容。
+- 影响平台：五平台
+- 影响：依赖方言的书源规则解析失败。
+- 降级/替代方案：html+csslib+json_path 对齐；不兼容项走 JS 引擎兜底（用 jsoup 等价 JS 库或正则）。
+- 状态：待确认。
+
+### [D21] 内置 Web 服务局域网访问/防火墙
+- 差异点：NanoHTTPD → shelf；桌面绑定 0.0.0.0 可能触发防火墙提示。
+- 影响平台：Windows / macOS / Linux
+- 影响：桌面 Web 服务局域网访问需放行防火墙。
+- 降级/替代方案：默认 127.0.0.1；局域网模式提示用户放行。
+- 状态：规划定。
+
+### [D22] Linux 桌面环境差异（Wayland/托盘/依赖）
+- 差异点：Wayland 下托盘/X11 特性差异；发行版 libmpv/webkit2gtk 版本差异。
+- 影响平台：Linux
+- 影响：托盘/WebView/视频在某些桌面环境异常。
+- 降级/替代方案：AppImage 携带依赖；托盘降级；Wayland 兼容测试。
+- 状态：待确认。
+
+---
+
+## 汇总
+
+| 差异类型 | 数量 | 处理 |
+|---|---|---|
+| 仅 Android 能力在其他平台缺失 | D03/D04/D05/D16 | 桌面/移动替代或保留差异 |
+| iOS 受限 | D06/D15 | 平台方案或 App Store 约束 |
+| 桌面生态缺失 | D01/D02/D07/D08/D09/D12 | 替代 plugin/自研 bridge/降级 |
+| 跨平台行为不一致 | D11/D13/D14/D17/D18/D19/D20/D21/D22 | 抽象层归一化 + 平台实现 |
+| 待第五阶段实测确认 | D01/D02/D07/D08/D09/D10/D11/D12/D16/D19/D20/D22 | platform_bridge 阶段验证 |
+
+> 本文件为活文档；第三~八阶段每发现新差异追加 [Dxx]。
+
+---
+
+## 第三阶段补充：UI 一比一迁移差异
+
+### [D23] 阅读排版引擎须自研（无 Flutter 等价）
+- 差异点：原 ReadView/PageView + ZhLayout(中文避头尾/标点压缩) + 6 PageDelegate(仿真/覆盖/滑动/滚动/无动画/平移) + TextMeasure 度量，依赖 Android Canvas/Paint。
+- 影响平台：五平台（均需自研）
+- 影响：Flutter 无现成中文排版+多翻页模式阅读库；不实现则阅读体验不可一比一。
+- 降级/替代方案：自建 `reader_engine` 包，dart:ui Canvas + Paragraph + 自定义断行/度量 + 6 PageDelegate 自绘；仿真翻页用贝塞尔曲线+阴影着色器。
+- 状态：待确认（仿真翻页曲线参数、字号/行距默认值需截图确认）。
+
+### [D24] sora-editor → Flutter 编辑器降级
+- 差异点：原 sora-editor(textmate 高亮/补全/折叠/搜索替换) 无 Flutter 等价。
+- 影响平台：五平台
+- 影响：书源编辑/代码编辑(CodeEditActivity/CodeDialog) 功能弱化。
+- 降级/替代方案：re_editor + 自研 textmate 主题加载(assets/textmate 复用) + 搜索替换；补全/折叠降级或后续自研。
+- 状态：待确认（re_editor 能力边界）。
+
+### [D25] VectorDrawable → SVG/IconFont 转换
+- 差异点：原 188 drawable 多为 VectorDrawable；Flutter 不直接支持 VectorDrawable XML。
+- 影响平台：五平台
+- 影响：图标需逐个转换为 SVG/IconFont/PNG。
+- 降级/替代方案：批量转 SVG → flutter_svg；或构建 IconFont。
+- 状态：待确认（逐图标转换工作量）。
+
+### [D26] Preference XML → Flutter 设置页
+- 差异点：原 res/xml/pref_*.xml(androidx.preference) 在 Flutter 无对应。
+- 影响平台：五平台
+- 影响：设置页需用 Flutter 组件重建。
+- 降级/替代方案：自建 Preference 组件(view_preference*) + shared_preferences；expanded 双栏。
+- 状态：规划定。
+
+### [D27] 漫画 WebtoonRecyclerView → Flutter 自定义滚动
+- 差异点：原 WebtoonRecyclerView + MangaLayoutManager + ScrollTimer + GestureDetectorWithLongTap + Grayscale/Epaper Transformation。
+- 影响平台：五平台
+- 影响：条漫连续滚动/变换需自研。
+- 降级/替代方案：CustomScrollView + Sliver + 自定义手势 + 图片变换(ColorFiltered)。
+- 状态：待确认（滚动性能与变换细节）。
+
+### [D28] GSYVideoPlayer 控制器 → media_kit
+- 差异点：原 GSY 控制器(video_layout_controller*/floating/switch_*) 含倍速/选集/悬浮/弹幕集成。
+- 影响平台：五平台
+- 影响：视频控制器 UI 需重做适配 media_kit。
+- 降级/替代方案：media_kit_video + 自建控制器 + 弹幕层(DanmakuWidget) + 悬浮窗口。
+- 状态：待确认（GSY 特性对齐度）。
+
+### [D29] 阅读菜单/搜索菜单浮层布局
+- 差异点：ReadMenu/SearchMenu 浮层依赖 Android FrameLayout 叠加 + 自定义动画。
+- 影响平台：五平台
+- 影响：浮层交互需 Flutter 重建。
+- 降级/替代方案：Stack + AnimatedPositioned/Overlay + 自定义动画。
+- 状态：待确认（动画参数需截图）。
+
+### [D30] TitleBar / SelectActionBar / FastScrollRecyclerView 等自定义控件
+- 差异点：原大量自定义 widget(TitleBar/SelectActionBar/FastScrollRecyclerView/ShadowLayout/DetailSeekBar/ReaderInfoBarView 等)。
+- 影响平台：五平台
+- 影响：需逐一用 Flutter 组件重建。
+- 降级/替代方案：组件化重写（见 page_mapping_table §4.4）。
+- 状态：规划定。
+
+### [D31] 朗读高亮与文本选中光标
+- 差异点：原 cursor_left/right 选择光标 + 朗读句高亮(highlight)依赖自绘 PageView。
+- 影响平台：五平台
+- 影响：选中/朗读高亮需自绘引擎支持。
+- 降级/替代方案：自研阅读引擎内支持选区与高亮绘制。
+- 状态：待确认（与 D23 同期实现）。
+
+---
+
+## 第四阶段补充：架构层差异
+
+### [D32] JsExtensions 宿主 API 规模（102 方法）
+- 差异点：原 `JsExtensions` 向 JS 暴露 102 个宿主方法（ajax/ajaxAll/connect/webView*/get/post/head/base64*/hex*/cookie/cacheFile/downloadFile/t2s/s2t/htmlFormat/encodeURI/timeFormat/getVerificationCode/importScript/openVideoPlayer/startBrowser 等）。Rhino 经 RhinoWrapFactory 桥接 Java 对象 + 协程桥。
+- 影响平台：五平台
+- 影响：Dart 侧须一比一重写 102 方法签名与语义，否则书源 JS 失效；其中 webView*/getVerificationCode/openVideoPlayer 依赖 UI/WebView，桌面降级。
+- 降级/替代方案：`JsExtensions` 接口（pure Dart 可测）+ impl 注入 ScriptEngine 与各 service；webView* 桌面降级（见 D09）；不兼容写差异。
+- 状态：待确认（102 方法逐个对齐 + 桌面降级子集）。
+
+### [D33] Room 版本 v89 迁移规模
+- 差异点：原 Room version=89，~34 迁移函数；非此前估计的 34 版本。
+- 影响平台：五平台（迁移逻辑）
+- 影响：drift 须翻译全部 v1..v89 迁移；老用户数据导入复杂。
+- 降级/替代方案：drift Migration 逐条翻译 + schema 校验（app/schemas JSON）+ LegacyDbImporter 导入原 .db。
+- 状态：待确认（每条迁移 SQL 逐条核对）。
+
+### [D34] 协程结构化并发取消语义
+- 差异点：Kotlin 结构化并发（Coroutine 作用域自动取消子任务）在 Dart 无直接等价。
+- 影响平台：五平台
+- 影响：搜索/预下载/章节加载的取消传播需显式实现。
+- 降级/替代方案：CancelableToken/Future + Controller dispose 显式取消；Isolate 隔离 CPU 任务。
+- 状态：待确认（取消边界细节）。
+
+### [D35] Int64 在 JS 引擎边界精度
+- 差异点：Book.group(Long 位标记)、时间戳 Int64 在 JS（number）边界可能丢精度。
+- 影响平台：五平台（JS 引擎）
+- 影响：位标记分组/大时间戳经 JS 可能错误。
+- 降级/替代方案：JS 边界用字符串/BigInt 传递；宿主侧再转 Int64。
+- 状态：待确认。
+
+### [D36] 状态管理迁移（LiveEventBus + 全局单例 → Riverpod）
+- 差异点：原 LiveEventBus 跨页事件 + 全局单例（App/AppConfig）→ Riverpod provider/Stream。
+- 影响平台：五平台
+- 影响：事件时序、生命周期（autoDispose）需对齐；桌面多窗口 provider 隔离。
+- 降级/替代方案：eventBusProvider（Stream 广播）+ get_it 引擎单例；多窗口独立 ProviderContainer。
+- 状态：待确认（事件清单与多窗口隔离）。
+
+### [D37] 阅读器引擎须纯 Dart 自绘（无第三方库）
+- 差异点：原 ReadView/PageView/ZhLayout/TextMeasure/6 PageDelegate 依赖 Android Canvas/Paint；Flutter 无等价阅读库。
+- 影响平台：五平台
+- 影响：阅读引擎为最大自研工作量。
+- 降级/替代方案：reader_engine 包，dart:ui Canvas + Paragraph + 自定义断行/度量/6 delegate 自绘（D23 同）。
+- 状态：待确认（仿真翻页参数、排版默认值）。
+
+---
+
+## 第五阶段补充：平台桥接差异
+
+### [D38] flutter_js 桌面成熟度待实测
+- 差异点：flutter_js 基于 QuickJS FFI，知识支持五平台，但桌面（W/m/L）稳定性/FFI 库成熟度未实测。
+- 影响平台：Windows / macOS / Linux
+- 影响：若桌面不可用，须 fallback 自研 `legado/js_engine` 原生 JS 桥，增加工作量。
+- 降级/替代方案：首选 flutter_js；桌面 fallback 自研桥（JavaScriptCore on macOS/iOS、QuickJS on Windows/Linux），Dart 侧 ScriptEngine 接口不变。
+- 状态：待实测。
+
+### [D39] 桌面 WebView 首选 flutter_inappwebview（含 headless）
+- 差异点：第二阶段初判桌面 WebView 须自研 PV；第五阶段实测发现 flutter_inappwebview 支持 Windows/macOS/Linux + headless（利于 BackstageWebView），优于 webview_flutter。
+- 影响平台：Windows / macOS / Linux
+- 影响：若 flutter_inappwebview 桌面稳定，可减少自研 PV 工作量并恢复 BackstageWebView 桌面能力。
+- 降级/替代方案：首选 flutter_inappwebview 五平台；桌面不稳定→自研 PV（WebView2/WKWebView/WebKitGTK）。
+- 状态：待实测。
+
+### [D40] BackstageWebView 桌面 headless 待实测
+- 差异点：BackstageWebView 无头抓取桌面依赖 flutter_inappwebview headless 或自研无头 WebView。
+- 影响平台：Windows / macOS / Linux
+- 影响：书源登录/动态抓取桌面可能受限。
+- 降级/替代方案：flutter_inappwebview headless；不可用→`headlessLoad` 返回 `WV_NOT_SUPPORTED`，Dart 降级 dio+JS 或可见 WebView 窗口（D09）。
+- 状态：待实测。
+
+### [D41] audio_service 桌面 MediaSession 待实测
+- 差异点：audio_service 桌面 MediaSession 支持待确认；不支持则全自研 `legado/media_session`（SMTC/NowPlaying/MPRIS）。
+- 影响平台：Windows / macOS / Linux
+- 影响：桌面锁屏/系统媒体控制实现路径未定。
+- 降级/替代方案：audio_service 桌面不可用→自研 MC+EC（setMetadata/setPlaybackState/onMediaKey）。
+- 状态：待实测。
+
+### [D42] 桌面 ExternalApi 经 WebService HTTP 替代 ContentProvider
+- 差异点：Android ContentProvider 对外 API 在桌面无等价；第五阶段定案桌面复用 WebService（shelf）暴露等价 HTTP API。
+- 影响平台：Windows / macOS / Linux（iOS 受限）
+- 影响：外部应用调用方式变化（ContentProvider URI → HTTP/URL scheme）。
+- 降级/替代方案：Android 保留 ContentProvider；桌面 shelf HTTP API（/api/book 等）+ URL scheme；iOS URL scheme 受限。
+- 状态：待确认（外部调用方适配）。
+
+### [D43] Linux MPRIS/DBus 与 Wayland 托盘
+- 差异点：Linux MediaSession 经 MPRIS（DBus）；Wayland 下托盘 StatusNotifier 不稳。
+- 影响平台：Linux
+- 影响：Linux 媒体控制/托盘在某些桌面环境异常。
+- 降级/替代方案：MPRIS 经 DBus；托盘 Wayland 降级（仅窗口/快捷键）。
+- 状态：待实测。
+
+### [D44] PROCESS_TEXT 桌面无等价
+- 差异点：Android PROCESS_TEXT（选中文字分享到应用）桌面无等价。
+- 影响平台：Windows / macOS / Linux（iOS 无）
+- 影响：桌面无法接收系统级选中文本。
+- 降级/替代方案：桌面经剪贴板/URL scheme/文件分享降级；移动 receive_sharing_intent。
+- 状态：规划定（差异保留）。
+
+### [D45] 旧 Android 数据库导入仅 Android
+- 差异点：LegacyDbImporter 仅 Android 需要（原 io.legado.app .db）；桌面/新装跳过。
+- 影响平台：Android（仅）
+- 影响：Android 老用户首次启动需导入旧库。
+- 降级/替代方案：FileService+PathService(legacyDbPath)+PermissionService 支持；读原 .db→字段映射→写 drift 最新 schema（不走迁移链）。
+- 状态：待确认（跨版本字段映射）。
+
+
+
+
+---
+
+# 范围变更 v2（仅「找书 → 管理书 → 文本阅读」链路）
+
+> 变更时间：2026/07。本轮 Flutter 全平台版本**只保留**：书架、书源管理/编辑、书源规则解析、JS 书源兼容、搜索、书籍详情、目录、正文获取、文本阅读、阅读设置、本地文本/epub/pdf 导入、备份恢复、WebView 登录/调试（书源必需）、Web 服务（书源编辑/调试/导入导出必需）。
+> **不迁移**：漫画、音频、视频、TTS/听书/朗读、歌词、弹幕、独立音视频后台、完整 MediaSession、漫画/音视频缓存、与上述强绑定的页面/组件/Service/Receiver/通知/快捷入口。
+> 历史差异不删除，仅标记关闭原因。
+
+## 新增范围变更记录
+### [D46] 范围缩减：仅找书/管理书/文本阅读
+- 差异点：本轮 Flutter 版本范围缩减，移除漫画/音频/视频/TTS/弹幕/歌词。
+- 影响平台：五平台
+- 影响：大幅缩减工作量与依赖；产品主线 = 找书→加书架/管理→目录/正文→文本阅读。
+- 降级/替代方案：见各文档「范围变更 v2」节。
+- 状态：规划定。
+
+## 归档差异（Closed by scope reduction）
+> 保留记录，标注关闭原因；不删除。
+
+| 差异 | 关闭原因 |
+|---|---|
+| D11 系统 TTS 行为差异 | Closed by scope reduction（TTS/朗读不迁移） |
+| D12 MediaSession 桌面实现差异 | Closed by scope reduction（MediaSession 仅服务音视频/TTS，不迁移） |
+| D15 悬浮播放器 iOS 受限 | Closed by scope reduction（视频悬浮不迁移） |
+| D27 漫画 WebtoonRecyclerView 自研 | Closed by scope reduction（漫画不迁移） |
+| D28 GSYVideoPlayer→media_kit | Closed by scope reduction（视频不迁移） |
+| D31 朗读高亮与文本选中光标 | 部分关闭：朗读高亮 Closed by scope reduction；选区/书签/搜索定位高亮保留（非 TTS） |
+| D40 BackstageWebView 桌面 headless | 保留（书源登录/调试必需） |
+| D43 Linux MPRIS/DBus/Wayland 托盘 | 部分关闭：MPRIS(MediaSession) Closed by scope reduction；托盘保留（Web 服务/后台） |
+
+## 仍然有效（新范围内保留）的差异
+D01 Cronet、D02 Firebase 桌面、D03 QS 磁贴、D04 S Pen、D05 电池白名单、D06 iOS 不可自更新、D07 rar/7z、D08 AVIF（仅阅读封面，非漫画）、D09 BackstageWebView 桌面（书源登录/调试）、D10 ContentProvider 桌面 IPC、D13 文件路径/权限、D14 前台服务/保活（仅下载/缓存/Web 服务/导入导出）、D16 多图标、D17 cleartext/ATS、D18 桌面代理、D19 JS 引擎行为、D20 XPath/正则方言、D21 Web 服务防火墙、D22 Linux 桌面环境（托盘/依赖）、D23 阅读器自研、D24 sora→Flutter 编辑器、D25 VectorDrawable、D26 Preference XML、D29 阅读菜单浮层、D30 自定义控件、D32 JsExtensions 102 方法、D33 Room v89、D34 协程取消、D35 Int64 精度、D36 状态管理、D37 阅读器纯 Dart 自绘、D38 flutter_js 桌面、D39 桌面 WebView、D41 audio_service 桌面(Closed)、D42 桌面 ExternalApi HTTP、D44 PROCESS_TEXT 桌面、D45 旧库导入。
