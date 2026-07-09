@@ -2,6 +2,8 @@ import 'package:get_it/get_it.dart';
 
 import '../../data/database/app_database.dart';
 import '../../data/database/database_connection.dart';
+import '../../js_engine/impl/mock_script_engine.dart';
+import '../../js_engine/script_engine.dart';
 import '../platform/impl/clipboard/clipboard_service_impl.dart';
 import '../platform/impl/file/file_service_impl.dart';
 import '../platform/impl/path/path_service_impl.dart';
@@ -98,5 +100,8 @@ Future<void> configureDependencies() async {
   }
   if (!getIt.isRegistered<ProcessTextService>()) {
     getIt.registerSingleton<ProcessTextService>(createProcessTextService());
+  }
+  if (!getIt.isRegistered<ScriptEngine>()) {
+    getIt.registerFactory<ScriptEngine>(() => MockScriptEngine());
   }
 }
