@@ -15,9 +15,9 @@ void main() {
     await database.close();
   });
 
-  test('AppDatabase opens in memory with schemaVersion 2', () {
+  test('AppDatabase opens in memory with schemaVersion 3', () {
     expect(database.schemaVersion, DatabaseConstants.currentSchemaVersion);
-    expect(database.schemaVersion, 2);
+    expect(database.schemaVersion, 3);
   });
 
   test('migration strategy can be constructed', () {

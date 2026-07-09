@@ -20,6 +20,23 @@ MigrationStrategy createDatabaseMigrationStrategy(AppDatabase database) {
         await migrator.createTable(database.readingProgress);
         await migrator.createTable(database.searchHistory);
       }
+      if (from < 3) {
+        await migrator.createTable(database.replaceRules);
+        await migrator.createTable(database.cookies);
+        await migrator.createTable(database.cacheEntries);
+        await migrator.createTable(database.txtTocRules);
+        await migrator.createTable(database.searchBooks);
+        await migrator.createTable(database.readRecords);
+        await migrator.createTable(database.httpTTS);
+        await migrator.createTable(database.servers);
+        await migrator.createTable(database.dictRules);
+        await migrator.createTable(database.keyboardAssists);
+        await migrator.createTable(database.ruleSubs);
+        await migrator.createTable(database.rssArticles);
+        await migrator.createTable(database.rssReadRecords);
+        await migrator.createTable(database.rssSources);
+        await migrator.createTable(database.rssStars);
+      }
     },
     beforeOpen: (OpeningDetails details) async {
       await database.customStatement('PRAGMA foreign_keys = ON');

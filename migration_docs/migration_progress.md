@@ -38,7 +38,7 @@
 |---|---|---|---|---|---|---|---|
 | C1 | drift 数据库骨架 | P0 | done | B1 | C2-C11 | migration_progress | 完成 2026-07-09；Flutter schemaVersion=1，不等于 Room v89 |
 | C2 | 核心表 schema | P0 | done | C1 | C3,C4,C6 | migration_progress,model_map | 完成 2026-07-09；schemaVersion=2；核心表 schema |
-| C3 | 剩余表 schema | P1 | pending | C2 | C5 | migration_progress,model_map | HttpTTS 兼容 |
+| C3 | 剩余表 schema | P1 | done | C2 | C5 | migration_progress,model_map | 完成 2026-07-09；schemaVersion=3；15 张表；HttpTTS/Rss/Dict 兼容 |
 | C4 | DAO batch 1 | P0 | pending | C2 | F/I阶段 | migration_progress | |
 | C5 | DAO batch 2 | P1 | pending | C3 | I阶段 | migration_progress | |
 | C6 | TypeConverter | P0 | pending | C2 | C7 | migration_progress | |
@@ -1040,3 +1040,36 @@
 - 未执行检查及原因：未执行五平台 build（交接明确不要执行）；未读取旧 Android 数据库；未执行 LegacyDbImporter；未做业务 DAO/Repository/页面/网络/JS/规则引擎/阅读器。
 - 原项目影响：未修改/删除原 Android 项目任何文件；Android Room entity 仅只读用于字段确认。
 - 回滚方式：还原上述 C2 修改文件，删除新增 C2 table/test/docs 文件，重新运行 `dart run build_runner build` 恢复 generated 文件，并将 `migration_progress.md` 的 C2 状态退回 pending。
+
+---
+
+## C3 执行记录（done）
+- 完成时间：2026-07-09
+- 修改/新增的文件（仅限 legado_app/ 内 + migration_docs/）：
+  - 新增 11 个 table 定义文件：`txt_toc_rules.dart`、`search_books.dart`、`read_records.dart`、`http_tts.dart`、`servers.dart`、`dict_rules.dart`、`keyboard_assists.dart`、`rule_subs.dart`、`rss_articles.dart`、`rss_read_records.dart`、`rss_sources.dart`、`rss_stars.dart`
+  - `lib/data/database/database_constants.dart`：currentSchemaVersion 2→3；新增 15 个表名常量（replace_rules/cookies/cache_entries/txtTocRules/searchBooks/readRecord/httpTTS/servers/dictRules/keyboardAssists/ruleSubs/rssArticles/rssReadRecords/rssSources/rssStars）
+  - `lib/data/database/app_database.dart`：注册全部 25 张表（+15 C3 tables）；import 排序修正
+  - `lib/data/database/database_migrations.dart`：新增 `from < 3` 迁移分支，创建 15 张 C3 表
+  - `test/data/database/c3_remaining_tables_schema_test.dart`：新增 6 个测试（表创建、insert/read、PK 约束、FK 级联、converter round-trip、总表数）
+  - `test/core/di/database_di_test.dart`：schemaVersion 断言 2→3
+  - `docs/database.md`：重写为 C1-C3 全量文档
+  - `docs/database_schema.md`：重写为 C2+C3 全量表映射文档
+  - `migration_docs/migration_progress.md`：C3 状态 pending→done
+- schemaVersion：3
+- 新增表数：15（replace_rules/cookies/cache_entries/txtTocRules/searchBooks/readRecord/httpTTS/servers/dictRules/keyboardAssists/ruleSubs/rssArticles/rssReadRecords/rssSources/rssStars）
+- 总表数：25（C1:1 + C2:9 + C3:15）
+- 规则子实体 JSON TypeConverter：BookSource 规则字段（ruleSearch/ruleBookInfo/ruleToc/ruleContent 等）已通过 `JsonMapConverter` 在 C2 处理，C3 无需额外 TypeConverter
+- 执行过的命令：
+  - `dart run build_runner build`（成功，wrote 311 outputs）
+  - `flutter analyze`（成功，No issues found!）
+  - `flutter test`（成功，187/187 passed）
+  - `dart run tool/check_module_boundaries.dart`（成功，module boundaries: OK no violations）
+  - `git diff --check`（成功，无输出）
+- analyze 结果：No issues found!
+- test 结果：187/187 passed（含新增 C3 测试 6 个）
+- module boundary check 结果：OK (no violations)
+- git diff --check 结果：通过
+- 未执行检查及原因：未执行五平台 build（C3 不要求）；未读取旧 Android 数据库；未实现 DAO/Repository
+- 原项目影响：未修改/删除原 Android 项目任何文件；Android Room entity 仅只读用于字段确认
+- 关键发现：Int64 列的 `withDefault(Constant<BigInt>(BigInt.zero))` 中 `BigInt.zero` 不是编译时常量，导致 drift 生成的 Companion.insert 中对应参数为 `required BigInt`（非 Value.absent），需在 insert 时显式传值
+- 回滚方式：删除新增 11 个 table 文件 + C3 测试文件；还原 database_constants/app_database/database_migrations/database_di_test/docs 至 C2 状态；重新运行 `dart run build_runner build`

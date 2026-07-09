@@ -56,7 +56,7 @@ void main() {
 
     expect(appDatabase, isNull);
     expect(factory, isNull);
-    expect(schemaVersion, 2);
+    expect(schemaVersion, 3);
     expect(converter.toSql(DateTime.utc(2026)), isA<int>());
   });
 }

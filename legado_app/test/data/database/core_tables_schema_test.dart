@@ -20,7 +20,7 @@ void main() {
     final tables = await _sqliteTables(database);
 
     expect(database.schemaVersion, DatabaseConstants.currentSchemaVersion);
-    expect(database.schemaVersion, 2);
+    expect(database.schemaVersion, 3);
     expect(
       tables,
       containsAll(<String>{

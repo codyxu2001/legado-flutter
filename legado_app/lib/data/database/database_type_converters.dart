@@ -60,3 +60,27 @@ class BoolIntConverter extends TypeConverter<bool, int> {
   @override
   int toSql(bool value) => value ? 1 : 0;
 }
+
+/// Stores a rule sub-entity (BookInfoRule, ContentRule, ExploreRule,
+/// SearchRule, TocRule, ReviewRule) as a JSON text blob.
+///
+/// All rule sub-entity fields are nullable strings, matching the Android
+/// Gson serialization format.
+class RuleJsonConverter extends TypeConverter<Map<String, String?>, String> {
+  const RuleJsonConverter();
+
+  @override
+  Map<String, String?> fromSql(String fromDb) {
+    final Object? decoded = jsonDecode(fromDb);
+    if (decoded is! Map) {
+      return const <String, String?>{};
+    }
+    return decoded.map(
+      (Object? key, Object? value) =>
+          MapEntry(key.toString(), value as String?),
+    );
+  }
+
+  @override
+  String toSql(Map<String, String?> value) => jsonEncode(value);
+}
