@@ -113,6 +113,7 @@
 - 影响：朗读/缓存/下载/Web 服务在后台被杀风险（尤其 iOS）。
 - 降级/替代方案：抽象 BackgroundService；Android 前台服务+通知，iOS BGTask+audio 后台，桌面托盘常驻进程。差异保留。
 - 状态：待确认（各 Service 行为）。
+- B7 记录：当前 `BackgroundTaskService` 仅实现 app 内任务状态机、进度流和通知映射；不接 WorkManager/background_fetch/flutter_background_service，不提供系统级后台保活，app 关闭后任务不保证继续运行。音频/视频/TTS/MediaSession 后台能力已按范围 v2 排除。
 
 ### [D15] 悬浮播放器 iOS 受限
 - 差异点：SYSTEM_ALERT_WINDOW 悬浮视频；iOS 不支持任意悬浮窗。
@@ -268,6 +269,7 @@
 - 影响：drift 须翻译全部 v1..v89 迁移；老用户数据导入复杂。
 - 降级/替代方案：drift Migration 逐条翻译 + schema 校验（app/schemas JSON）+ LegacyDbImporter 导入原 .db。
 - 状态：待确认（每条迁移 SQL 逐条核对）。
+- C1 记录：Flutter 新库 drift `schemaVersion` 从 1 起步；Room v89 不作为 C1 的 drift schemaVersion。C1 只建立 `app_metadata` 内部表和 migration strategy 占位，Room v89 兼容、旧库读取和 LegacyDbImporter 留后续 C batch。
 
 ### [D34] 协程结构化并发取消语义
 - 差异点：Kotlin 结构化并发（Coroutine 作用域自动取消子任务）在 Dart 无直接等价。
@@ -356,6 +358,13 @@
 - 影响：Android 老用户首次启动需导入旧库。
 - 降级/替代方案：FileService+PathService(legacyDbPath)+PermissionService 支持；读原 .db→字段映射→写 drift 最新 schema（不走迁移链）。
 - 状态：待确认（跨版本字段映射）。
+
+### [D47] Flutter C2 核心表不是 Room v89 全量表
+- 差异点：C2 只建立文本阅读主链路核心 drift schema，表名和边界按 Flutter 新库稳定性调整；例如原 Android `chapters` 在 Flutter 中为 `book_chapters`，正文缓存新增 `book_chapter_contents`，并未复刻 Room v89 全量表。
+- 影响平台：五平台
+- 影响：新装 Flutter 库可使用 C2 schema；旧 Android 数据库不能通过 schemaVersion=2 直接升级或读取。
+- 降级/替代方案：Room v89 兼容、字段过滤、旧库读取与导入留给 C7-C9 / LegacyDbImporter；C2 文档记录字段忽略和 out-of-scope 范围。
+- 状态：规划定（C2 记录）。
 
 
 

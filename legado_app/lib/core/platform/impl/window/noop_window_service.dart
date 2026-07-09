@@ -1,5 +1,6 @@
 import 'dart:ui';
 
+import '../../services/tray_service.dart';
 import '../../services/window_service.dart';
 
 /// 移动端 / 无 dart:io 环境的 no-op 实现。
@@ -39,6 +40,21 @@ class NoopWindowService implements WindowService {
 
   @override
   void setCloseHandler(Future<bool> Function()? handler) {}
+
+  @override
+  void setTrayService(TrayService? trayService) {}
+
+  @override
+  Future<void> minimizeToTray() async {}
+
+  @override
+  Future<void> restoreFromTray() async {}
+
+  @override
+  Future<bool> isCloseToTrayEnabled() async => false;
+
+  @override
+  Future<void> setCloseToTrayEnabled(bool enabled) async {}
 }
 
 /// conditional import 工厂（fallback）。

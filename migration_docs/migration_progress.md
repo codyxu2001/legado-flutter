@@ -28,16 +28,16 @@
 | B1 | PlatformInfo/PathService | P0 | done | A3 | B2,C1,C9,C10 | migration_progress | 完成 2026-07-09 |
 | B2 | FileService/PermissionService | P0 | done | B1 | C9,I9,I12,I13 | migration_progress,known_diff | 完成 2026-07-09；SAF 原生 channel 留 C9 |
 | B3 | Clipboard/ShareService | P1 | done | B1 | I12 | migration_progress | 完成 2026-07-09 |
-| B4 | Window/TrayService | P1 | pending | A7 | H8,I桌面 | migration_progress,known_diff | Wayland 托盘 D22 |
-| B5 | DeepLink/FileAssoc/ProcessText | P1 | pending | B1 | I12 | migration_progress,known_diff | PROCESS_TEXT D44 |
-| B6 | NotificationService(下载/Web) | P1 | pending | A3 | B7,I9 | migration_progress | 无朗读渠道 |
-| B7 | BackgroundTaskService(下载/缓存/Web/导入导出) | P0 | pending | B6 | I9,H8 | migration_progress,known_diff | 保活 D14 |
+| B4 | Window/TrayService | P1 | done | A7 | H8,I桌面 | migration_progress,known_diff | 完成 2026-07-09；Wayland 托盘 D22 |
+| B5 | DeepLink/FileAssoc/ProcessText | P1 | done | B1 | I12 | migration_progress,known_diff | 完成 2026-07-09；PROCESS_TEXT D44 |
+| B6 | NotificationService(下载/Web) | P1 | done | A3 | B7,I9 | migration_progress | 完成 2026-07-09；无朗读渠道 |
+| B7 | BackgroundTaskService(下载/缓存/Web/导入导出) | P0 | done | B6 | I9,H8 | migration_progress,known_diff | 完成 2026-07-09；保活 D14 |
 
 ## C. 数据层阶段
 | Batch | 名称 | 优先级 | 状态 | 依赖 | 阻塞项 | 产出文档 | 备注 |
 |---|---|---|---|---|---|---|---|
-| C1 | drift 数据库骨架 | P0 | pending | B1 | C2-C11 | migration_progress | v89 |
-| C2 | 核心表 schema | P0 | pending | C1 | C3,C4,C6 | migration_progress,model_map | 保留兼容字段 |
+| C1 | drift 数据库骨架 | P0 | done | B1 | C2-C11 | migration_progress | 完成 2026-07-09；Flutter schemaVersion=1，不等于 Room v89 |
+| C2 | 核心表 schema | P0 | done | C1 | C3,C4,C6 | migration_progress,model_map | 完成 2026-07-09；schemaVersion=2；核心表 schema |
 | C3 | 剩余表 schema | P1 | pending | C2 | C5 | migration_progress,model_map | HttpTTS 兼容 |
 | C4 | DAO batch 1 | P0 | pending | C2 | F/I阶段 | migration_progress | |
 | C5 | DAO batch 2 | P1 | pending | C3 | I阶段 | migration_progress | |
@@ -513,8 +513,530 @@
 - 回滚方式：`flutter pub remove share_plus`；删除 lib/core/platform/services/{clipboard_service,share_service}.dart、impl/{clipboard,share}/*、test/core/platform/{clipboard_service,share_service}_test.dart、test/core/di/clipboard_share_services_di_test.dart、docs/clipboard_share_services.md；还原 docs/platform_services.md、lib/core/di/service_locator.dart、lib/core/core.dart 至 B2 状态
 - 风险：无新增；记录：share_plus 12 API 为 SharePlus.instance.share(ShareParams)；桌面分享能力有限（文件分享优先 saveFileToUserSelectedLocation）
 
+---
 
+## B4 执行记录（done）
+- 完成时间：2026-07-09 21:46 +08:00
+- 新增依赖：tray_manager ^0.5.3（直接依赖）；随锁文件新增 menu_base 0.1.1、shortid 0.1.2（传递依赖）。未新增 flutter_js/flutter_inappwebview/media_kit/just_audio/audio_service/flutter_tts/video_player/photo_view/漫画音视频 TTS 相关依赖。
+- 修改/新增的文件（仅限 legado_app/、migration_docs/ 允许范围）：
+  - `legado_app/pubspec.yaml`
+  - `legado_app/pubspec.lock`
+  - `legado_app/lib/core/platform/services/tray_service.dart`
+  - `legado_app/lib/core/platform/impl/tray/tray_service_impl.dart`
+  - `legado_app/lib/core/platform/impl/tray/noop_tray_service.dart`
+  - `legado_app/lib/core/platform/impl/tray/fake_tray_service.dart`
+  - `legado_app/lib/core/platform/services/window_service.dart`
+  - `legado_app/lib/core/platform/impl/window/desktop_window_service.dart`
+  - `legado_app/lib/core/platform/impl/window/noop_window_service.dart`
+  - `legado_app/lib/core/di/service_locator.dart`
+  - `legado_app/lib/core/di/app_dependencies.dart`
+  - `legado_app/lib/core/di/app_providers.dart`
+  - `legado_app/lib/core/core.dart`
+  - `legado_app/docs/desktop_input.md`
+  - `legado_app/docs/platform_services.md`
+  - `legado_app/docs/tray_window_services.md`
+  - `legado_app/test/core/platform/tray_service_test.dart`
+  - `legado_app/test/core/platform/window_service_test.dart`
+  - `legado_app/test/core/di/tray_window_services_di_test.dart`
+  - `migration_docs/migration_progress.md`
+- TrayService 能力：
+  - `initializeTray`
+  - `disposeTray`
+  - `setIcon`
+  - `setToolTip`
+  - `setMenu`
+  - `showMenu`
+  - `destroyTray`
+  - `isSupported`
+  - `onTrayIconClicked`
+  - `onTrayIconRightClicked`
+  - `onTrayMenuItemClicked`
+  - `TrayMenuItem` 基础菜单模型（normal / checkbox / separator / submenu）
+- WindowService 新增能力：
+  - `setTrayService`
+  - `minimizeToTray`
+  - `restoreFromTray`
+  - `isCloseToTrayEnabled`
+  - `setCloseToTrayEnabled`
+  - desktop 实现接入 window_manager `setPreventClose(true)` + `WindowListener.onWindowClose`
+- 关闭到托盘策略：
+  - 桌面端初始化时启用关闭事件拦截。
+  - 关闭时先执行可选 close handler；handler 返回 false 时取消关闭。
+  - 启用关闭到托盘时保存窗口状态并 hide 窗口。
+  - 未启用关闭到托盘时保存窗口状态、关闭 prevent close 并允许退出。
+  - 托盘左键点击恢复窗口并 focus。
+  - 该策略只表示桌面窗口隐藏，不代表音频/视频/TTS 后台播放，也不代表 BackgroundTaskService。
+- Wayland / Linux 降级说明：
+  - Linux 托盘依赖桌面环境 StatusNotifier/AppIndicator 支持。
+  - Wayland 下托盘图标/右键菜单可能不可用或行为不一致。
+  - 降级为普通窗口 + 快捷键 + 应用内入口；真实桌面 smoke test 留到 J5。
+- 移动端 no-op：
+  - Android/iOS `TrayService` 与新增 `WindowService` 方法均可安全调用但不产生平台行为。
+  - app 启动时调用 `initializeTray()` 不创建托盘图标或业务菜单。
+- DI 接入：
+  - `service_locator.dart` 注册 `TrayService` 并将其挂接到 `WindowService`。
+  - `app_dependencies.dart` 启动时初始化 WindowService、TrayService、PathService。
+  - `app_providers.dart` 暴露 `windowServiceProvider` / `trayServiceProvider`。
+- Barrel export：
+  - `lib/core/core.dart` 导出 `core/platform/services/tray_service.dart` 与 `window_service.dart`。
+  - 未导出任何 `core/platform/impl/**`。
+- 新增测试：
+  - `test/core/platform/tray_service_test.dart`：TrayMenuItem 模型、FakeTrayService、NoopTrayService、托盘事件 stream。
+  - `test/core/platform/window_service_test.dart`：NoopWindowService 关闭到托盘相关方法可调用。
+  - `test/core/di/tray_window_services_di_test.dart`：DI 解析 TrayService / WindowService，core.dart 抽象可见。
+- 执行过的命令：
+  - `flutter pub add tray_manager`：依赖写入成功；首次命令末尾因 Windows Developer Mode symlink 提示返回非零，但后续 `flutter pub get` 成功。
+  - `flutter pub get`：成功（Got dependencies）。
+  - `dart format lib test integration_test tool`：成功（Formatted 89 files）。
+  - `flutter analyze`：成功（No issues found）。
+  - `flutter test`：成功（96/96 passed）。
+  - `dart run tool/check_module_boundaries.dart`：成功（module boundaries: OK）。
+  - `git diff --check`：成功。
+  - `git status --short`：确认原 Android 项目文件未修改。
+  - `git ls-files --eol | Select-String -Pattern 'crlf|w/crlf|i/crlf'`：发现大量既有旧项目工作区 CRLF；未进行全仓库 renormalize，本批修改/新增文本文件保持 LF。
+- flutter pub get 结果：通过。
+- flutter analyze 结果：通过。
+- flutter test 结果：通过，96/96 passed。
+- module boundary check 结果：通过，OK no violations。
+- git diff --check 结果：通过。
+- CRLF 处理：
+  - `.gitattributes` 已存在并覆盖 Dart/YAML/lock/Markdown 等文本文件 LF。
+  - 既有旧 Android/仓库文件存在 w/crlf，不属于本批修改范围，未进行换行重写。
+  - 本批修改/新增的文本文件未发现 CRLF 问题。
+- 未执行检查及原因：
+  - 未执行五平台 build（交接明确不要执行）。
+  - 未执行真实系统托盘 smoke test（需要真实 Windows/macOS/Linux 桌面环境；留 J5 五平台 smoke）。
+  - 未实现业务托盘菜单、页面路由、后台任务、Web 服务、音频/视频/TTS/MediaSession。
+  - Flutter 工具在 pub get 期间自动生成的桌面 plugin registrant diff 未保留，因为本批允许文件清单未包含 `linux/`、`macos/`、`windows/` generated plugin 文件；后续若执行真实桌面 build，需要按项目规范允许或重新生成这些文件。
+- 原项目影响：未修改/删除原 Android 项目任何文件。
+- 回滚方式：
+  - `flutter pub remove tray_manager`
+  - 删除 `lib/core/platform/services/tray_service.dart`
+  - 删除 `lib/core/platform/impl/tray/`
+  - 删除 `test/core/platform/tray_service_test.dart`
+  - 删除 `test/core/di/tray_window_services_di_test.dart`
+  - 删除 `docs/tray_window_services.md`
+  - 还原 `WindowService`、window impl、DI、core.dart、desktop_input.md、platform_services.md、window_service_test.dart、pubspec.yaml、pubspec.lock、migration_progress.md 至 B3 状态
+- 风险：无新增业务风险；记录：Linux/Wayland 托盘仍需真实桌面 smoke；generated plugin registrant 文件是否纳入允许修改范围需在后续桌面 build/smoke 前确认。
 
+---
 
+## B5 执行记录（done）
+- 完成时间：2026-07-09 22:03 +08:00
+- 新增依赖：app_links ^7.2.1（直接依赖）；随锁文件新增 app_links_linux 1.0.3、app_links_platform_interface 2.0.4、app_links_web 1.0.4、gtk 2.2.0（传递依赖）。未新增 flutter_js/flutter_inappwebview/media_kit/just_audio/audio_service/flutter_tts/video_player/photo_view/漫画音视频 TTS 相关依赖。
+- 修改/新增的文件：
+  - `legado_app/pubspec.yaml`
+  - `legado_app/pubspec.lock`
+  - `legado_app/lib/core/platform/services/deep_link_service.dart`
+  - `legado_app/lib/core/platform/impl/deep_link/deep_link_service_impl.dart`
+  - `legado_app/lib/core/platform/impl/deep_link/noop_deep_link_service.dart`
+  - `legado_app/lib/core/platform/impl/deep_link/fake_deep_link_service.dart`
+  - `legado_app/lib/core/platform/services/file_association_service.dart`
+  - `legado_app/lib/core/platform/impl/file_association/file_association_service_impl.dart`
+  - `legado_app/lib/core/platform/impl/file_association/noop_file_association_service.dart`
+  - `legado_app/lib/core/platform/impl/file_association/fake_file_association_service.dart`
+  - `legado_app/lib/core/platform/services/process_text_service.dart`
+  - `legado_app/lib/core/platform/impl/process_text/process_text_service_impl.dart`
+  - `legado_app/lib/core/platform/impl/process_text/noop_process_text_service.dart`
+  - `legado_app/lib/core/platform/impl/process_text/fake_process_text_service.dart`
+  - `legado_app/lib/core/platform/channels/platform_channels.dart`
+  - `legado_app/lib/core/di/service_locator.dart`
+  - `legado_app/lib/core/di/app_dependencies.dart`
+  - `legado_app/lib/core/di/app_providers.dart`
+  - `legado_app/lib/core/core.dart`
+  - `legado_app/android/app/src/main/AndroidManifest.xml`
+  - `legado_app/android/app/src/main/kotlin/io/legado/legado_app/MainActivity.kt`
+  - `legado_app/ios/Runner/Info.plist`
+  - `legado_app/macos/Runner/Info.plist`
+  - `legado_app/linux/flutter/generated_plugin_registrant.cc`
+  - `legado_app/linux/flutter/generated_plugins.cmake`
+  - `legado_app/macos/Flutter/GeneratedPluginRegistrant.swift`
+  - `legado_app/windows/flutter/generated_plugin_registrant.cc`
+  - `legado_app/windows/flutter/generated_plugins.cmake`
+  - `legado_app/docs/platform_services.md`
+  - `legado_app/docs/deep_link_file_association_process_text.md`
+  - `legado_app/test/core/platform/deep_link_service_test.dart`
+  - `legado_app/test/core/platform/file_association_service_test.dart`
+  - `legado_app/test/core/platform/process_text_service_test.dart`
+  - `legado_app/test/core/di/link_file_process_services_di_test.dart`
+  - `migration_docs/migration_progress.md`
+- DeepLinkService 能力：
+  - `getInitialUri()`
+  - `uriStream`
+  - `isSupported`
+  - `parse(Uri)`
+  - `AppDeepLink` 模型：rawUri、scheme、host、path、queryParameters、type
+  - 基于 app_links 接收 URI；只解析和分发事件，不做业务跳转或导入
+- FileAssociationService 能力：
+  - `getInitialFileOpenRequest()`
+  - `fileOpenRequests`
+  - `isSupported`
+  - `parseUriOrPath(String)`
+  - `FileOpenRequest` 模型：rawValue、path、uri、extension、mimeType、type
+  - 基于 app_links + `legado/app_link` 预留事件接收文件打开请求；只分类，不复制、不导入、不解析
+- ProcessTextService 能力：
+  - `getInitialProcessTextRequest()`
+  - `processTextRequests`
+  - `isSupported`
+  - `ProcessTextRequest` 模型：text、readOnly、sourcePackage、timestamp
+  - Android 经 `legado/app_link` 事件接收 ACTION_PROCESS_TEXT / ACTION_SEND 文本；其他平台 no-op
+- 平台配置修改：
+  - Android Manifest 增加 legado/yuedu ACTION_VIEW scheme、主链路文件 ACTION_VIEW mime、ACTION_PROCESS_TEXT text/plain。
+  - Android MainActivity 增加 MethodChannel `legado/app_link` 与 EventChannel `legado/app_link/events`，输出 link/file/text 事件。
+  - iOS Info.plist 增加 legado/yuedu URL scheme 与基础 document types。
+  - macOS Info.plist 增加 legado/yuedu URL scheme 与基础 document types。
+  - Windows/Linux 运行期由 app_links/generated plugin 接入；文件关联安装期配置留 J11。
+- generated plugin registrant 是否变化：有。Flutter 工具自动更新：
+  - Linux registrant/cmake：新增 gtk（app_links_linux 传递）与 tray_manager 注册。
+  - macOS GeneratedPluginRegistrant.swift：新增 app_links 与 tray_manager 注册。
+  - Windows registrant/cmake：新增 app_links 与 tray_manager 注册。
+  - 这些变更为 Flutter 自动生成，未手写无关 generated 内容。
+- 支持的 link 类型：unknown、bookSource、book、search、backup、webService。
+- 支持的文件类型：
+  - txt/mobi/azw3/azw/umd → bookText
+  - epub → bookEpub
+  - pdf → bookPdf
+  - zip → bookArchive
+  - json → bookSourceJson
+  - backup/bak → backup
+  - db/sqlite/sqlite3 → legacyDatabase
+- out-of-scope 类型：漫画图片包、音频、视频、歌词、弹幕、TTS 文件、RSS/字典/规则订阅专用文件；分类为 unknown 或不建立专用入口。
+- DI 接入：
+  - `service_locator.dart` 注册 DeepLinkService、FileAssociationService、ProcessTextService。
+  - `app_providers.dart` 暴露 deepLinkServiceProvider、fileAssociationServiceProvider、processTextServiceProvider。
+  - `app_dependencies.dart` 仅注册 service，不消费事件或执行业务。
+- Barrel export：
+  - `core.dart` 导出三个 service 抽象。
+  - 未导出任何 `core/platform/impl/**`。
+- 新增测试：
+  - `test/core/platform/deep_link_service_test.dart`
+  - `test/core/platform/file_association_service_test.dart`
+  - `test/core/platform/process_text_service_test.dart`
+  - `test/core/di/link_file_process_services_di_test.dart`
+- 执行过的命令：
+  - `git status --short`
+  - `git diff --check`
+  - `flutter pub add app_links`：依赖写入成功；首次命令末尾因 Windows Developer Mode symlink 提示返回非零，但后续 `flutter pub get` 成功。
+  - `flutter pub get`
+  - `dart format lib test integration_test tool`
+  - `flutter analyze`
+  - `flutter test`
+  - `dart run tool/check_module_boundaries.dart`
+  - `git diff --check`
+  - `git ls-files --eol ...`（本批代表文件）
+- flutter pub get 结果：通过（Got dependencies）。
+- flutter analyze 结果：通过（No issues found）。
+- flutter test 结果：通过，129/129 passed。
+- module boundary check 结果：通过，OK no violations。
+- git diff --check 结果：通过。
+- CRLF 检查结果：
+  - `.gitattributes` 已存在并覆盖 Dart/YAML/lock/Markdown/XML/Kotlin/Swift 等文本文件 LF。
+  - 本批代表文件未发现 CRLF。
+  - 未对既有旧 Android 项目做全仓库 renormalize。
+- 未执行检查及原因：
+  - 未执行五平台 build（交接明确不要执行）。
+  - 未执行真实 deep link / 文件关联 / ACTION_PROCESS_TEXT 平台 smoke（留 I12/J5，当前以 fake/no-op 单测覆盖）。
+  - 未实现真实路由跳转、书源导入、书籍导入、备份恢复、LegacyDbImporter、epub/pdf 解析、数据库、网络请求、JS/规则引擎。
+  - Windows/Linux 文件关联安装期注册留 J11。
+- 原项目影响：未修改/删除原 Android 项目任何文件；仅修改 `legado_app/` Flutter 工程平台目录。
+- 回滚方式：
+  - `flutter pub remove app_links`
+  - 删除 `lib/core/platform/services/{deep_link_service,file_association_service,process_text_service}.dart`
+  - 删除 `lib/core/platform/impl/{deep_link,file_association,process_text}/`
+  - 删除 `test/core/platform/{deep_link_service,file_association_service,process_text_service}_test.dart`
+  - 删除 `test/core/di/link_file_process_services_di_test.dart`
+  - 删除 `docs/deep_link_file_association_process_text.md`
+  - 还原 Android Manifest/MainActivity、iOS/macOS Info.plist、generated registrant、DI、core.dart、platform_channels.dart、platform_services.md、pubspec.yaml、pubspec.lock、migration_progress.md 至 B4 状态
+- 风险：Android intent-filter 文件 mime 覆盖范围需真机 smoke；iOS/macOS document type 与 Windows/Linux 安装期关联需在 I12/J11 继续验证。
 
+---
 
+## B6 执行记录（done）
+- 完成时间：2026-07-09 22:33 +08:00
+- 新增依赖：`flutter_local_notifications ^22.0.1`；锁文件新增/更新其 Linux/Web/Windows 联邦实现与 `timezone` 等传递依赖。未新增 `audio_service`、`just_audio`、`media_kit`、`flutter_tts`、`video_player`、`flutter_js`、`flutter_inappwebview`、`photo_view`、漫画/弹幕/歌词相关依赖。
+- 修改/新增文件：
+  - `legado_app/pubspec.yaml`
+  - `legado_app/pubspec.lock`
+  - `legado_app/lib/core/platform/services/notification_service.dart`
+  - `legado_app/lib/core/platform/impl/notification/notification_service_impl.dart`
+  - `legado_app/lib/core/platform/impl/notification/noop_notification_service.dart`
+  - `legado_app/lib/core/platform/impl/notification/fake_notification_service.dart`
+  - `legado_app/lib/core/di/service_locator.dart`
+  - `legado_app/lib/core/di/app_dependencies.dart`
+  - `legado_app/lib/core/di/app_providers.dart`
+  - `legado_app/lib/core/core.dart`
+  - `legado_app/android/app/src/main/AndroidManifest.xml`
+  - `legado_app/linux/flutter/generated_plugin_registrant.cc`
+  - `legado_app/linux/flutter/generated_plugins.cmake`
+  - `legado_app/macos/Flutter/GeneratedPluginRegistrant.swift`
+  - `legado_app/windows/flutter/generated_plugin_registrant.cc`
+  - `legado_app/windows/flutter/generated_plugins.cmake`
+  - `legado_app/docs/platform_services.md`
+  - `legado_app/docs/notification_service.md`
+  - `legado_app/test/core/platform/notification_service_test.dart`
+  - `legado_app/test/core/di/notification_service_di_test.dart`
+  - `migration_docs/migration_progress.md`
+- NotificationService 能力：
+  - `initialize`
+  - `requestPermission`
+  - `areNotificationsEnabled`
+  - `showDownloadProgress`
+  - `showDownloadComplete`
+  - `showDownloadFailed`
+  - `showWebServiceRunning`
+  - `showWebServiceStopped`
+  - `showWebServiceError`
+  - `showTaskStatus`
+  - `cancel`
+  - `cancelAll`
+  - `events`
+- 模型：`DownloadNotification`、`WebServiceNotification`、`TaskNotification`、`NotificationEvent`、`NotificationChannelId`。
+- 渠道范围：仅 `download` / `webService` / `taskStatus`；Android channel id 为 `legado_download`、`legado_web_service`、`legado_task_status`。
+- 明确未创建渠道：朗读、TTS、音频、视频、MediaSession、漫画、歌词、弹幕。
+- 权限边界：`initialize()` 可在启动时调用，只初始化插件和 Android channels；不调用 `requestPermission()`、不展示通知。权限请求委托 `PermissionService.requestNotificationPermission()`，后续功能由用户动作触发。
+- Android 平台配置：Flutter app Manifest 仅新增 `POST_NOTIFICATIONS`；未新增 foreground service/media/TTS/audio/video 权限。
+- DI 接入：`service_locator.dart` 注册 `NotificationService`；`app_dependencies.dart` 启动调用 `initialize()`；`app_providers.dart` 暴露 `notificationServiceProvider`；`core.dart` 只导出抽象/模型，不导出 impl。
+- generated plugin registrant：`flutter pub get` 自动更新 Linux/macOS/Windows generated plugin registrant/cmake，加入 `flutter_local_notifications` 相关注册；未手写无关 generated 内容。
+- 新增测试：
+  - `notification_service_test.dart` 覆盖 channel/model、fake/no-op、event stream、cancel、initialize 不请求 permission。
+  - `notification_service_di_test.dart` 覆盖 GetIt DI、Riverpod provider、core barrel export。
+- 执行过的命令：
+  - `git status --short`
+  - `git diff --check`
+  - `flutter pub add flutter_local_notifications`（依赖写入成功；首次命令因 Windows Developer Mode symlink 提示返回非零）
+  - `flutter pub get`
+  - `dart format lib test integration_test tool`
+  - `flutter analyze`
+  - `flutter test`
+  - `dart run tool/check_module_boundaries.dart`
+  - `git diff --check`
+- flutter pub get 结果：通过（Got dependencies）。
+- flutter analyze 结果：通过（No issues found）。
+- flutter test 结果：通过（142/142 passed）。
+- module boundary check 结果：通过（module boundaries: OK no violations）。
+- git diff --check 结果：通过。
+- 未执行检查及原因：
+  - 未执行五平台 build（B6 要求以抽象和单测为主，真实平台 smoke 留后续 J5/J10）。
+  - 未执行真实系统通知 smoke test（需要真机/桌面通知中心授权与交互，留后续平台 smoke）。
+  - 未实现 B7 后台任务生命周期、下载任务、Web 服务进程、通知点击后的业务路由跳转。
+- 原项目影响：未修改/删除原 Android 项目根目录文件；本批修改限定在 `legado_app/` Flutter 工程平台目录、文档、测试与 `migration_docs/`。
+- 回滚方式：
+  - `flutter pub remove flutter_local_notifications`
+  - 删除 `lib/core/platform/services/notification_service.dart`
+  - 删除 `lib/core/platform/impl/notification/`
+  - 删除 `test/core/platform/notification_service_test.dart`
+  - 删除 `test/core/di/notification_service_di_test.dart`
+  - 删除 `docs/notification_service.md`
+  - 还原 Android Manifest、generated plugin registrant、DI、core.dart、platform_services.md、pubspec.yaml、pubspec.lock、migration_progress.md 至 B5 状态
+- 风险：真实平台通知展示、权限授权状态、通知点击回调、Windows/Linux/macOS 通知中心差异仍需后续 smoke；Android 13+ 权限授权流程需在未来用户触发功能中验证。
+
+---
+
+## B7 执行记录（done）
+- 完成时间：2026-07-09 23:07 +08:00
+- 新增依赖：无。执行 `flutter pub get` 后未新增 WorkManager/background_fetch/flutter_background_service，也未新增 audio_service/just_audio/media_kit/flutter_tts/video_player/flutter_js/flutter_inappwebview/photo_view/漫画/弹幕/歌词相关依赖。
+- 修改/新增文件：
+  - `legado_app/lib/core/platform/services/background_task_service.dart`
+  - `legado_app/lib/core/platform/impl/background_task/background_task_service_impl.dart`
+  - `legado_app/lib/core/platform/impl/background_task/noop_background_task_service.dart`
+  - `legado_app/lib/core/platform/impl/background_task/fake_background_task_service.dart`
+  - `legado_app/lib/core/di/service_locator.dart`
+  - `legado_app/lib/core/di/app_dependencies.dart`
+  - `legado_app/lib/core/di/app_providers.dart`
+  - `legado_app/lib/core/core.dart`
+  - `legado_app/docs/platform_services.md`
+  - `legado_app/docs/background_task_service.md`
+  - `legado_app/test/core/platform/background_task_service_test.dart`
+  - `legado_app/test/core/di/background_task_service_di_test.dart`
+  - `migration_docs/migration_progress.md`
+  - `migration_docs/known_differences.md`
+- BackgroundTaskService 能力：
+  - `initialize`
+  - `registerTask`
+  - `startTask`
+  - `updateProgress`
+  - `completeTask`
+  - `failTask`
+  - `cancelTask`
+  - `cancelAll`
+  - `getTask`
+  - `getAllTasks`
+  - `watchTask`
+  - `watchTasks`
+  - `events`
+  - `runTask`
+- 任务类型：`download`、`webService`、`cache`、`check`、`importFile`、`exportFile`、`importExport`、`backup`、`restore`、`legacyDbImport`、`generic`。这些仅为分类标签，不实现真实业务。
+- 任务状态机：`pending`、`running`、`paused`、`completed`、`failed`、`cancelled`。典型流转为 pending -> running -> completed / failed / cancelled；paused 预留。
+- 进度模型：`BackgroundTaskProgress(current,total,message,indeterminate)`；`percent` 在 total 缺失、total <= 0 或 indeterminate 时为 null，否则按 current/total 计算并 clamp 到 0..100。
+- NotificationService 映射关系：
+  - `download` -> `showDownloadProgress` / `showDownloadComplete` / `showDownloadFailed` / `cancel`
+  - `webService` -> `showWebServiceRunning` / `showWebServiceStopped` / `showWebServiceError`
+  - 其他任务 -> `showTaskStatus` (`taskStatus`)
+  - `initialize()` 与 `registerTask()` 不展示通知；start/update/complete/fail/cancel 状态变化才可能触发通知。
+- DI 接入：`service_locator.dart` 注册 `BackgroundTaskService` 并可注入 `NotificationService`；`app_dependencies.dart` 启动时调用 `initialize()`；`app_providers.dart` 暴露 `backgroundTaskServiceProvider`；`core.dart` 只导出抽象/模型，不导出 impl。
+- 当前平台语义：五平台均为 app 内内存状态管理；不是系统级后台执行框架，app 关闭后任务不保证继续运行。
+- 明确 out-of-scope 能力：真实下载器、真实 Web 服务、真实备份恢复、真实书籍/书源导入、真实数据库迁移、真实 LegacyDbImporter、系统级后台保活、WorkManager/background_fetch/flutter_background_service、音频/视频/TTS 后台播放、MediaSession、漫画下载、网络请求、JS/规则引擎、阅读器和页面 UI。
+- 新增测试：
+  - `test/core/platform/background_task_service_test.dart`：进度 percent、register/start/update/complete/fail/cancel/cancelAll、watchTask/watchTasks/events、runTask 成功/失败/取消、NotificationService fake 映射、initialize/register 不展示通知、不请求权限、fake 实现。
+  - `test/core/di/background_task_service_di_test.dart`：GetIt DI、Riverpod provider、core barrel export。
+- 执行过的命令：
+  - `git status --short`
+  - `git diff --check`
+  - `flutter pub get`
+  - `dart format lib test integration_test tool`
+  - `flutter analyze`
+  - `flutter test`
+  - `dart run tool/check_module_boundaries.dart`
+  - `git diff --check`
+  - 禁用依赖扫描 `rg ... pubspec.yaml pubspec.lock`
+- flutter pub get 结果：通过（Got dependencies）。
+- flutter analyze 结果：通过（No issues found）。
+- flutter test 结果：通过（158/158 passed）。
+- module boundary check 结果：通过（module boundaries: OK no violations）。
+- git diff --check 结果：通过。
+- CRLF 检查结果：本批新增/修改文本由 `dart format`/`apply_patch` 写入；`git diff --check` 通过，未执行全仓库换行重写。
+- 未执行检查及原因：
+  - 未执行五平台 build（本批要求不执行）。
+  - 未执行真实后台保活/系统任务 smoke（本批不接系统级后台框架）。
+  - 未执行真实通知中心 smoke（B6/B7 当前以 fake/unit test 覆盖，真实平台 smoke 留 J5/J10）。
+- 原项目影响：未修改/删除原 Android 项目根目录文件；本批修改限定在 `legado_app/`、`migration_docs/` 范围内。
+- 回滚方式：
+  - 删除 `lib/core/platform/services/background_task_service.dart`
+  - 删除 `lib/core/platform/impl/background_task/`
+  - 删除 `test/core/platform/background_task_service_test.dart`
+  - 删除 `test/core/di/background_task_service_di_test.dart`
+  - 删除 `docs/background_task_service.md`
+  - 还原 DI、core.dart、platform_services.md、migration_progress.md、known_differences.md 至 B6 状态
+- 风险：当前仅为内存状态机；真实任务取消传播、进程退出恢复、移动端后台限制、桌面常驻/托盘协同、通知点击路由均需后续 batch 设计和 smoke。
+
+---
+
+## C1 执行记录（done）
+- 完成时间：2026-07-09 23:08 +08:00
+- 新增依赖：无。`pubspec.yaml` / `pubspec.lock` 未因 C1 新增数据库依赖；复用 A3 已有 `drift`、`sqlite3_flutter_libs`、`path`、`path_provider`、`drift_dev`、`build_runner`。
+- 修改/新增文件：
+  - `legado_app/lib/data/database/app_database.dart`
+  - `legado_app/lib/data/database/app_database.g.dart`（build_runner/drift 生成）
+  - `legado_app/lib/data/database/database_connection.dart`
+  - `legado_app/lib/data/database/database_constants.dart`
+  - `legado_app/lib/data/database/database_migrations.dart`
+  - `legado_app/lib/data/database/database_type_converters.dart`
+  - `legado_app/lib/data/database/tables/app_metadata.dart`
+  - `legado_app/lib/data/database/daos/app_metadata_dao.dart`
+  - `legado_app/lib/data/database/migrations/.gitkeep`
+  - `legado_app/lib/data/database/converters/.gitkeep`
+  - `legado_app/lib/data/data.dart`
+  - `legado_app/lib/core/di/service_locator.dart`
+  - `legado_app/lib/core/di/app_dependencies.dart`
+  - `legado_app/lib/core/di/app_providers.dart`
+  - `legado_app/test/data/database/app_database_test.dart`
+  - `legado_app/test/data/database/database_connection_test.dart`
+  - `legado_app/test/data/database/database_type_converters_test.dart`
+  - `legado_app/test/core/di/database_di_test.dart`
+  - `legado_app/docs/database.md`
+  - `legado_app/docs/platform_services.md`
+  - `migration_docs/migration_progress.md`
+  - `migration_docs/known_differences.md`
+  - `migration_docs/risk_register.md`
+- 数据库文件名：`legado_flutter.sqlite`。
+- 数据库路径策略：正式库经 `PathService.databaseDir()` 解析到五平台 app support 语义下的 `databases` 目录；测试使用 in-memory database，不依赖真实用户文件或旧 Android 数据库。
+- schemaVersion：`DatabaseConstants.currentSchemaVersion = 1`。Flutter 新库从 1 起步；Room v89 是旧 Android 库兼容/LegacyDbImporter 风险，不作为 C1 drift schemaVersion。
+- drift tables：仅 `AppMetadata` / `app_metadata` 内部基础表，字段为 `key`、`value`、`updatedAt`。
+- drift daos：仅 `AppMetadataDao`，提供 `getByKey`、`watchByKey`、`upsertValue`、`deleteByKey`，用于骨架验证，不是业务 DAO。
+- migration strategy：`onCreate` 创建当前 schema；`onUpgrade` 预留占位；`beforeOpen` 启用 `PRAGMA foreign_keys = ON`，新库创建时记录 `schema_version` metadata。
+- type converters：`DateTimeMillisecondsConverter`、`StringListConverter`、`JsonMapConverter`、`BoolIntConverter`；均为通用基础 converter，不引入业务模型。
+- DI 接入方式：`service_locator.dart` 注册 `DatabaseConnectionFactory` 与 lazy `AppDatabase`；`app_providers.dart` 暴露 `databaseConnectionFactoryProvider` 与 `appDatabaseProvider`；启动阶段不写业务数据、不导入旧库、不创建长任务。
+- Barrel export：`data.dart` 导出 `app_database.dart`、`database_connection.dart`、`database_constants.dart`，不导出 generated 文件。
+- 新增测试：
+  - `test/data/database/app_database_test.dart`
+  - `test/data/database/database_connection_test.dart`
+  - `test/data/database/database_type_converters_test.dart`
+  - `test/core/di/database_di_test.dart`
+- build_runner 结果：通过；`dart run build_runner build --delete-conflicting-outputs` 成功生成 `app_database.g.dart`。当前 build_runner 提示 `--delete-conflicting-outputs` 已被移除并忽略，但命令执行成功。
+- flutter pub get 结果：通过（Got dependencies）。
+- flutter analyze 结果：通过（No issues found）。
+- flutter test 结果：通过（169/169 passed；新增数据库测试 11/11 passed）。
+- module boundary check 结果：通过（module boundaries: OK no violations）。
+- git diff --check 结果：通过。
+- CRLF 检查结果：新增/修改 Dart 文件经 `dart format` 处理；`git diff --check` 通过，未执行全仓库换行重写。
+- 未执行检查及原因：
+  - 未执行五平台 build（交接明确不要执行）。
+  - 未执行真实设备/桌面数据库 smoke（C1 以 drift in-memory/路径 fake 单测覆盖；五平台 smoke 留 J5/J10）。
+  - 未执行 drift schema export/verifySelfDart（本批按交接执行 build_runner 生成；完整 schema export/Room v89 校验留后续 C 批次）。
+- 原项目影响：未修改/删除原 Android 项目任何文件；C1 增量限定在 `legado_app/` 与 `migration_docs/` 允许范围。
+- 回滚方式：
+  - 删除 `lib/data/database/`
+  - 还原 `lib/data/data.dart`
+  - 还原 `lib/core/di/service_locator.dart`、`app_dependencies.dart`、`app_providers.dart` 中数据库注册/provider
+  - 删除 `test/data/database/`
+  - 删除 `test/core/di/database_di_test.dart`
+  - 删除 `docs/database.md`
+  - 还原 `docs/platform_services.md`、`migration_progress.md`、`known_differences.md`、`risk_register.md` 的 C1 记录
+- 风险：Room v89 真实表结构、旧库导入、LegacyDbImporter、业务 DAO/Repository 仍是后续 C batch 的高风险项；C1 仅降低数据库骨架与 DI 接入风险。
+
+---
+
+## C2 执行记录（done）
+- 完成时间：2026-07-09 23:29 +08:00
+- 修改/新增文件：
+  - `legado_app/lib/data/database/app_database.dart`
+  - `legado_app/lib/data/database/app_database.g.dart`（build_runner/drift 生成）
+  - `legado_app/lib/data/database/database_constants.dart`
+  - `legado_app/lib/data/database/database_migrations.dart`
+  - `legado_app/lib/data/database/tables/book_sources.dart`
+  - `legado_app/lib/data/database/tables/books.dart`
+  - `legado_app/lib/data/database/tables/book_groups.dart`
+  - `legado_app/lib/data/database/tables/book_group_members.dart`
+  - `legado_app/lib/data/database/tables/book_chapters.dart`
+  - `legado_app/lib/data/database/tables/book_chapter_contents.dart`
+  - `legado_app/lib/data/database/tables/bookmarks.dart`
+  - `legado_app/lib/data/database/tables/reading_progress.dart`
+  - `legado_app/lib/data/database/tables/search_history.dart`
+  - `legado_app/test/data/database/app_database_test.dart`
+  - `legado_app/test/data/database/core_tables_schema_test.dart`
+  - `legado_app/test/data/database/core_tables_constraints_test.dart`
+  - `legado_app/docs/database.md`
+  - `legado_app/docs/database_schema.md`
+  - `migration_docs/migration_progress.md`
+  - `migration_docs/known_differences.md`
+  - `migration_docs/risk_register.md`
+- schemaVersion：`DatabaseConstants.currentSchemaVersion = 2`。这是 Flutter drift 新库版本，不是 Room v89。
+- 新增表清单与用途：
+  - `book_sources`：书源配置、搜索/详情/目录/正文规则 JSON。
+  - `books`：书架书籍和文本阅读入口。
+  - `book_groups`：书架分组。
+  - `book_group_members`：书籍与分组多对多关系，承接后续 `Book.group` 位标记映射。
+  - `book_chapters`：目录章节元数据。
+  - `book_chapter_contents`：Flutter 文本正文缓存 schema，对应原文件缓存能力。
+  - `bookmarks`：文本阅读书签。
+  - `reading_progress`：未来阅读器写入的进度 schema。
+  - `search_history`：找书搜索关键词历史。
+- 主键/唯一键/索引：
+  - `book_sources`：PK `id`；unique `source_url`；索引 `source_url`/`enabled`/`source_group`。
+  - `books`：PK `book_url`；unique `(name, author)`；索引 `origin`/`group_id`/`last_read_time`。
+  - `book_groups`：PK `id`；unique `name`；索引 `group_order`。
+  - `book_group_members`：PK `(book_url, group_id)`；索引 `book_url`/`group_id`；外键级联到 books/book_groups。
+  - `book_chapters`：PK `id`；unique `(book_url, chapter_url)` 和 `(book_url, chapter_index)`；索引 `book_url`/`chapter_url`；外键级联到 books。
+  - `book_chapter_contents`：PK `id`；unique `(book_url, chapter_url)`；索引 `(book_url, chapter_index)`；外键级联到 books。
+  - `bookmarks`：PK `id`；索引 `book_url`、`(book_url, chapter_index)`；外键级联到 books。
+  - `reading_progress`：PK `book_url`；索引 `updated_at`；外键级联到 books。
+  - `search_history`：PK `keyword`；索引 `last_search_time`。
+- 忽略的 Android 字段：`Book.ReadConfig` 中 TTS/音频相关字段、`BookChapter.imgUrl`、变量中的 `lyric`/`danmaku`、RSS/DictRule/RuleSub/HttpTTS 等非本批核心表；原因是范围 v2 不迁移漫画、音频、视频、TTS/朗读、歌词、弹幕、RSS 阅读、字典和规则订阅。
+- out-of-scope 字段：漫画图片、音频/视频资源处理、TTS 引擎与朗读片头片尾、播放模式/速度、歌词、弹幕、完整 MediaSession、RSS/字典专用数据。
+- MigrationStrategy 变化：`onCreate` 仍 `createAll()`；`onUpgrade` 增加 C1→C2 创建新增核心表；`beforeOpen` 仍启用 foreign keys 并在新库写入 schema metadata。
+- converter：无新增；复用 `DateTimeMillisecondsConverter`、`JsonMapConverter`、`BoolIntConverter`。`StringListConverter` 保留给后续表。
+- 新增/更新测试：
+  - `core_tables_schema_test.dart`：核心表创建、索引、基础 insert/read、converter round-trip、out-of-scope 字段排除、AppMetadata 可用、MigrationStrategy 可构造。
+  - `core_tables_constraints_test.dart`：唯一约束、阅读进度主键、章节索引唯一、外键级联。
+  - `app_database_test.dart`：schemaVersion 更新到 2。
+- build_runner 结果：通过；`dart run build_runner build` 成功，`app_database.g.dart` 由 drift/build_runner 生成，未手写 generated 文件。
+- flutter pub get 结果：通过（Got dependencies），没有新增依赖。
+- dart format 结果：通过（0 changed）。
+- flutter analyze 结果：通过（No issues found）。
+- flutter test 结果：通过（181/181 passed）。过程中先发现 `database_di_test.dart` 仍断言 schemaVersion=1，已随 C2 提升修正为 2 后全量通过。
+- module boundary check 结果：通过（module boundaries: OK no violations）。
+- git diff --check 结果：通过。
+- CRLF 检查结果：本批触碰的 C2 文本文件未发现 CRLF；未执行全仓库换行重写。
+- 未执行检查及原因：未执行五平台 build（交接明确不要执行）；未读取旧 Android 数据库；未执行 LegacyDbImporter；未做业务 DAO/Repository/页面/网络/JS/规则引擎/阅读器。
+- 原项目影响：未修改/删除原 Android 项目任何文件；Android Room entity 仅只读用于字段确认。
+- 回滚方式：还原上述 C2 修改文件，删除新增 C2 table/test/docs 文件，重新运行 `dart run build_runner build` 恢复 generated 文件，并将 `migration_progress.md` 的 C2 状态退回 pending。

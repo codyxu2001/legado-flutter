@@ -2,6 +2,12 @@
 ///
 /// 依据 `migration_docs/platform_api_contract.md`。
 abstract final class PlatformChannels {
+  /// Deep link / 文件关联 / PROCESS_TEXT MethodChannel。
+  static const String appLink = 'legado/app_link';
+
+  /// Deep link / 文件关联 / PROCESS_TEXT EventChannel。
+  static const String appLinkEvents = 'legado/app_link/events';
+
   /// Android SAF / 文件服务 MethodChannel。
   static const String fileService = 'legado/file_service';
 
