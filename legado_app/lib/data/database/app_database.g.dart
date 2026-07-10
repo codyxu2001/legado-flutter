@@ -320,18 +320,16 @@ class $BookSourcesTable extends BookSources
     type: DriftSqlType.string,
     requiredDuringInsert: false,
   );
-  static const VerificationMeta _sourceTypeMeta = const VerificationMeta(
-    'sourceType',
-  );
   @override
-  late final GeneratedColumn<int> sourceType = GeneratedColumn<int>(
-    'source_type',
-    aliasedName,
-    false,
-    type: DriftSqlType.int,
-    requiredDuringInsert: false,
-    defaultValue: const Constant<int>(0),
-  );
+  late final GeneratedColumnWithTypeConverter<BookSourceType, int> sourceType =
+      GeneratedColumn<int>(
+        'source_type',
+        aliasedName,
+        false,
+        type: DriftSqlType.int,
+        requiredDuringInsert: false,
+        defaultValue: const Constant<int>(0),
+      ).withConverter<BookSourceType>($BookSourcesTable.$convertersourceType);
   @override
   late final GeneratedColumnWithTypeConverter<bool, int> enabled =
       GeneratedColumn<int>(
@@ -397,50 +395,41 @@ class $BookSourcesTable extends BookSources
     requiredDuringInsert: false,
   );
   @override
-  late final GeneratedColumnWithTypeConverter<Map<String, Object?>?, String>
-  ruleSearch =
+  late final GeneratedColumnWithTypeConverter<SearchRule?, String> ruleSearch =
       GeneratedColumn<String>(
         'rule_search',
         aliasedName,
         true,
         type: DriftSqlType.string,
         requiredDuringInsert: false,
-      ).withConverter<Map<String, Object?>?>(
-        $BookSourcesTable.$converterruleSearchn,
-      );
+      ).withConverter<SearchRule?>($BookSourcesTable.$converterruleSearch);
   @override
-  late final GeneratedColumnWithTypeConverter<Map<String, Object?>?, String>
-  ruleBookInfo =
-      GeneratedColumn<String>(
-        'rule_book_info',
-        aliasedName,
-        true,
-        type: DriftSqlType.string,
-        requiredDuringInsert: false,
-      ).withConverter<Map<String, Object?>?>(
-        $BookSourcesTable.$converterruleBookInfon,
-      );
-  @override
-  late final GeneratedColumnWithTypeConverter<Map<String, Object?>?, String>
-  ruleToc = GeneratedColumn<String>(
-    'rule_toc',
+  late final GeneratedColumnWithTypeConverter<BookInfoRule?, String>
+  ruleBookInfo = GeneratedColumn<String>(
+    'rule_book_info',
     aliasedName,
     true,
     type: DriftSqlType.string,
     requiredDuringInsert: false,
-  ).withConverter<Map<String, Object?>?>($BookSourcesTable.$converterruleTocn);
+  ).withConverter<BookInfoRule?>($BookSourcesTable.$converterruleBookInfo);
   @override
-  late final GeneratedColumnWithTypeConverter<Map<String, Object?>?, String>
-  ruleContent =
+  late final GeneratedColumnWithTypeConverter<TocRule?, String> ruleToc =
       GeneratedColumn<String>(
-        'rule_content',
+        'rule_toc',
         aliasedName,
         true,
         type: DriftSqlType.string,
         requiredDuringInsert: false,
-      ).withConverter<Map<String, Object?>?>(
-        $BookSourcesTable.$converterruleContentn,
-      );
+      ).withConverter<TocRule?>($BookSourcesTable.$converterruleToc);
+  @override
+  late final GeneratedColumnWithTypeConverter<ContentRule?, String>
+  ruleContent = GeneratedColumn<String>(
+    'rule_content',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  ).withConverter<ContentRule?>($BookSourcesTable.$converterruleContent);
   static const VerificationMeta _exploreUrlMeta = const VerificationMeta(
     'exploreUrl',
   );
@@ -565,12 +554,6 @@ class $BookSourcesTable extends BookSources
         ),
       );
     }
-    if (data.containsKey('source_type')) {
-      context.handle(
-        _sourceTypeMeta,
-        sourceType.isAcceptableOrUnknown(data['source_type']!, _sourceTypeMeta),
-      );
-    }
     if (data.containsKey('source_order')) {
       context.handle(
         _sourceOrderMeta,
@@ -647,10 +630,12 @@ class $BookSourcesTable extends BookSources
         DriftSqlType.string,
         data['${effectivePrefix}source_group'],
       ),
-      sourceType: attachedDatabase.typeMapping.read(
-        DriftSqlType.int,
-        data['${effectivePrefix}source_type'],
-      )!,
+      sourceType: $BookSourcesTable.$convertersourceType.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.int,
+          data['${effectivePrefix}source_type'],
+        )!,
+      ),
       enabled: $BookSourcesTable.$converterenabled.fromSql(
         attachedDatabase.typeMapping.read(
           DriftSqlType.int,
@@ -677,25 +662,25 @@ class $BookSourcesTable extends BookSources
         DriftSqlType.string,
         data['${effectivePrefix}search_url'],
       ),
-      ruleSearch: $BookSourcesTable.$converterruleSearchn.fromSql(
+      ruleSearch: $BookSourcesTable.$converterruleSearch.fromSql(
         attachedDatabase.typeMapping.read(
           DriftSqlType.string,
           data['${effectivePrefix}rule_search'],
         ),
       ),
-      ruleBookInfo: $BookSourcesTable.$converterruleBookInfon.fromSql(
+      ruleBookInfo: $BookSourcesTable.$converterruleBookInfo.fromSql(
         attachedDatabase.typeMapping.read(
           DriftSqlType.string,
           data['${effectivePrefix}rule_book_info'],
         ),
       ),
-      ruleToc: $BookSourcesTable.$converterruleTocn.fromSql(
+      ruleToc: $BookSourcesTable.$converterruleToc.fromSql(
         attachedDatabase.typeMapping.read(
           DriftSqlType.string,
           data['${effectivePrefix}rule_toc'],
         ),
       ),
-      ruleContent: $BookSourcesTable.$converterruleContentn.fromSql(
+      ruleContent: $BookSourcesTable.$converterruleContent.fromSql(
         attachedDatabase.typeMapping.read(
           DriftSqlType.string,
           data['${effectivePrefix}rule_content'],
@@ -741,23 +726,17 @@ class $BookSourcesTable extends BookSources
     return $BookSourcesTable(attachedDatabase, alias);
   }
 
+  static TypeConverter<BookSourceType, int> $convertersourceType =
+      const BookSourceTypeConverter();
   static TypeConverter<bool, int> $converterenabled = const BoolIntConverter();
-  static TypeConverter<Map<String, Object?>, String> $converterruleSearch =
-      const JsonMapConverter();
-  static TypeConverter<Map<String, Object?>?, String?> $converterruleSearchn =
-      NullAwareTypeConverter.wrap($converterruleSearch);
-  static TypeConverter<Map<String, Object?>, String> $converterruleBookInfo =
-      const JsonMapConverter();
-  static TypeConverter<Map<String, Object?>?, String?> $converterruleBookInfon =
-      NullAwareTypeConverter.wrap($converterruleBookInfo);
-  static TypeConverter<Map<String, Object?>, String> $converterruleToc =
-      const JsonMapConverter();
-  static TypeConverter<Map<String, Object?>?, String?> $converterruleTocn =
-      NullAwareTypeConverter.wrap($converterruleToc);
-  static TypeConverter<Map<String, Object?>, String> $converterruleContent =
-      const JsonMapConverter();
-  static TypeConverter<Map<String, Object?>?, String?> $converterruleContentn =
-      NullAwareTypeConverter.wrap($converterruleContent);
+  static TypeConverter<SearchRule?, String?> $converterruleSearch =
+      const SearchRuleConverter();
+  static TypeConverter<BookInfoRule?, String?> $converterruleBookInfo =
+      const BookInfoRuleConverter();
+  static TypeConverter<TocRule?, String?> $converterruleToc =
+      const TocRuleConverter();
+  static TypeConverter<ContentRule?, String?> $converterruleContent =
+      const ContentRuleConverter();
   static TypeConverter<bool, int> $converterenabledExplore =
       const BoolIntConverter();
   static TypeConverter<DateTime, int> $converterlastUpdateTime =
@@ -773,17 +752,17 @@ class BookSource extends DataClass implements Insertable<BookSource> {
   final String sourceUrl;
   final String name;
   final String? sourceGroup;
-  final int sourceType;
+  final BookSourceType sourceType;
   final bool enabled;
   final int sourceOrder;
   final String? loginUrl;
   final String? header;
   final String? variableComment;
   final String? searchUrl;
-  final Map<String, Object?>? ruleSearch;
-  final Map<String, Object?>? ruleBookInfo;
-  final Map<String, Object?>? ruleToc;
-  final Map<String, Object?>? ruleContent;
+  final SearchRule? ruleSearch;
+  final BookInfoRule? ruleBookInfo;
+  final TocRule? ruleToc;
+  final ContentRule? ruleContent;
   final String? exploreUrl;
   final bool enabledExplore;
   final int customOrder;
@@ -822,7 +801,11 @@ class BookSource extends DataClass implements Insertable<BookSource> {
     if (!nullToAbsent || sourceGroup != null) {
       map['source_group'] = Variable<String>(sourceGroup);
     }
-    map['source_type'] = Variable<int>(sourceType);
+    {
+      map['source_type'] = Variable<int>(
+        $BookSourcesTable.$convertersourceType.toSql(sourceType),
+      );
+    }
     {
       map['enabled'] = Variable<int>(
         $BookSourcesTable.$converterenabled.toSql(enabled),
@@ -843,22 +826,22 @@ class BookSource extends DataClass implements Insertable<BookSource> {
     }
     if (!nullToAbsent || ruleSearch != null) {
       map['rule_search'] = Variable<String>(
-        $BookSourcesTable.$converterruleSearchn.toSql(ruleSearch),
+        $BookSourcesTable.$converterruleSearch.toSql(ruleSearch),
       );
     }
     if (!nullToAbsent || ruleBookInfo != null) {
       map['rule_book_info'] = Variable<String>(
-        $BookSourcesTable.$converterruleBookInfon.toSql(ruleBookInfo),
+        $BookSourcesTable.$converterruleBookInfo.toSql(ruleBookInfo),
       );
     }
     if (!nullToAbsent || ruleToc != null) {
       map['rule_toc'] = Variable<String>(
-        $BookSourcesTable.$converterruleTocn.toSql(ruleToc),
+        $BookSourcesTable.$converterruleToc.toSql(ruleToc),
       );
     }
     if (!nullToAbsent || ruleContent != null) {
       map['rule_content'] = Variable<String>(
-        $BookSourcesTable.$converterruleContentn.toSql(ruleContent),
+        $BookSourcesTable.$converterruleContent.toSql(ruleContent),
       );
     }
     if (!nullToAbsent || exploreUrl != null) {
@@ -944,23 +927,17 @@ class BookSource extends DataClass implements Insertable<BookSource> {
       sourceUrl: serializer.fromJson<String>(json['sourceUrl']),
       name: serializer.fromJson<String>(json['name']),
       sourceGroup: serializer.fromJson<String?>(json['sourceGroup']),
-      sourceType: serializer.fromJson<int>(json['sourceType']),
+      sourceType: serializer.fromJson<BookSourceType>(json['sourceType']),
       enabled: serializer.fromJson<bool>(json['enabled']),
       sourceOrder: serializer.fromJson<int>(json['sourceOrder']),
       loginUrl: serializer.fromJson<String?>(json['loginUrl']),
       header: serializer.fromJson<String?>(json['header']),
       variableComment: serializer.fromJson<String?>(json['variableComment']),
       searchUrl: serializer.fromJson<String?>(json['searchUrl']),
-      ruleSearch: serializer.fromJson<Map<String, Object?>?>(
-        json['ruleSearch'],
-      ),
-      ruleBookInfo: serializer.fromJson<Map<String, Object?>?>(
-        json['ruleBookInfo'],
-      ),
-      ruleToc: serializer.fromJson<Map<String, Object?>?>(json['ruleToc']),
-      ruleContent: serializer.fromJson<Map<String, Object?>?>(
-        json['ruleContent'],
-      ),
+      ruleSearch: serializer.fromJson<SearchRule?>(json['ruleSearch']),
+      ruleBookInfo: serializer.fromJson<BookInfoRule?>(json['ruleBookInfo']),
+      ruleToc: serializer.fromJson<TocRule?>(json['ruleToc']),
+      ruleContent: serializer.fromJson<ContentRule?>(json['ruleContent']),
       exploreUrl: serializer.fromJson<String?>(json['exploreUrl']),
       enabledExplore: serializer.fromJson<bool>(json['enabledExplore']),
       customOrder: serializer.fromJson<int>(json['customOrder']),
@@ -977,17 +954,17 @@ class BookSource extends DataClass implements Insertable<BookSource> {
       'sourceUrl': serializer.toJson<String>(sourceUrl),
       'name': serializer.toJson<String>(name),
       'sourceGroup': serializer.toJson<String?>(sourceGroup),
-      'sourceType': serializer.toJson<int>(sourceType),
+      'sourceType': serializer.toJson<BookSourceType>(sourceType),
       'enabled': serializer.toJson<bool>(enabled),
       'sourceOrder': serializer.toJson<int>(sourceOrder),
       'loginUrl': serializer.toJson<String?>(loginUrl),
       'header': serializer.toJson<String?>(header),
       'variableComment': serializer.toJson<String?>(variableComment),
       'searchUrl': serializer.toJson<String?>(searchUrl),
-      'ruleSearch': serializer.toJson<Map<String, Object?>?>(ruleSearch),
-      'ruleBookInfo': serializer.toJson<Map<String, Object?>?>(ruleBookInfo),
-      'ruleToc': serializer.toJson<Map<String, Object?>?>(ruleToc),
-      'ruleContent': serializer.toJson<Map<String, Object?>?>(ruleContent),
+      'ruleSearch': serializer.toJson<SearchRule?>(ruleSearch),
+      'ruleBookInfo': serializer.toJson<BookInfoRule?>(ruleBookInfo),
+      'ruleToc': serializer.toJson<TocRule?>(ruleToc),
+      'ruleContent': serializer.toJson<ContentRule?>(ruleContent),
       'exploreUrl': serializer.toJson<String?>(exploreUrl),
       'enabledExplore': serializer.toJson<bool>(enabledExplore),
       'customOrder': serializer.toJson<int>(customOrder),
@@ -1002,17 +979,17 @@ class BookSource extends DataClass implements Insertable<BookSource> {
     String? sourceUrl,
     String? name,
     Value<String?> sourceGroup = const Value.absent(),
-    int? sourceType,
+    BookSourceType? sourceType,
     bool? enabled,
     int? sourceOrder,
     Value<String?> loginUrl = const Value.absent(),
     Value<String?> header = const Value.absent(),
     Value<String?> variableComment = const Value.absent(),
     Value<String?> searchUrl = const Value.absent(),
-    Value<Map<String, Object?>?> ruleSearch = const Value.absent(),
-    Value<Map<String, Object?>?> ruleBookInfo = const Value.absent(),
-    Value<Map<String, Object?>?> ruleToc = const Value.absent(),
-    Value<Map<String, Object?>?> ruleContent = const Value.absent(),
+    Value<SearchRule?> ruleSearch = const Value.absent(),
+    Value<BookInfoRule?> ruleBookInfo = const Value.absent(),
+    Value<TocRule?> ruleToc = const Value.absent(),
+    Value<ContentRule?> ruleContent = const Value.absent(),
     Value<String?> exploreUrl = const Value.absent(),
     bool? enabledExplore,
     int? customOrder,
@@ -1176,17 +1153,17 @@ class BookSourcesCompanion extends UpdateCompanion<BookSource> {
   final Value<String> sourceUrl;
   final Value<String> name;
   final Value<String?> sourceGroup;
-  final Value<int> sourceType;
+  final Value<BookSourceType> sourceType;
   final Value<bool> enabled;
   final Value<int> sourceOrder;
   final Value<String?> loginUrl;
   final Value<String?> header;
   final Value<String?> variableComment;
   final Value<String?> searchUrl;
-  final Value<Map<String, Object?>?> ruleSearch;
-  final Value<Map<String, Object?>?> ruleBookInfo;
-  final Value<Map<String, Object?>?> ruleToc;
-  final Value<Map<String, Object?>?> ruleContent;
+  final Value<SearchRule?> ruleSearch;
+  final Value<BookInfoRule?> ruleBookInfo;
+  final Value<TocRule?> ruleToc;
+  final Value<ContentRule?> ruleContent;
   final Value<String?> exploreUrl;
   final Value<bool> enabledExplore;
   final Value<int> customOrder;
@@ -1296,17 +1273,17 @@ class BookSourcesCompanion extends UpdateCompanion<BookSource> {
     Value<String>? sourceUrl,
     Value<String>? name,
     Value<String?>? sourceGroup,
-    Value<int>? sourceType,
+    Value<BookSourceType>? sourceType,
     Value<bool>? enabled,
     Value<int>? sourceOrder,
     Value<String?>? loginUrl,
     Value<String?>? header,
     Value<String?>? variableComment,
     Value<String?>? searchUrl,
-    Value<Map<String, Object?>?>? ruleSearch,
-    Value<Map<String, Object?>?>? ruleBookInfo,
-    Value<Map<String, Object?>?>? ruleToc,
-    Value<Map<String, Object?>?>? ruleContent,
+    Value<SearchRule?>? ruleSearch,
+    Value<BookInfoRule?>? ruleBookInfo,
+    Value<TocRule?>? ruleToc,
+    Value<ContentRule?>? ruleContent,
     Value<String?>? exploreUrl,
     Value<bool>? enabledExplore,
     Value<int>? customOrder,
@@ -1355,7 +1332,9 @@ class BookSourcesCompanion extends UpdateCompanion<BookSource> {
       map['source_group'] = Variable<String>(sourceGroup.value);
     }
     if (sourceType.present) {
-      map['source_type'] = Variable<int>(sourceType.value);
+      map['source_type'] = Variable<int>(
+        $BookSourcesTable.$convertersourceType.toSql(sourceType.value),
+      );
     }
     if (enabled.present) {
       map['enabled'] = Variable<int>(
@@ -1379,22 +1358,22 @@ class BookSourcesCompanion extends UpdateCompanion<BookSource> {
     }
     if (ruleSearch.present) {
       map['rule_search'] = Variable<String>(
-        $BookSourcesTable.$converterruleSearchn.toSql(ruleSearch.value),
+        $BookSourcesTable.$converterruleSearch.toSql(ruleSearch.value),
       );
     }
     if (ruleBookInfo.present) {
       map['rule_book_info'] = Variable<String>(
-        $BookSourcesTable.$converterruleBookInfon.toSql(ruleBookInfo.value),
+        $BookSourcesTable.$converterruleBookInfo.toSql(ruleBookInfo.value),
       );
     }
     if (ruleToc.present) {
       map['rule_toc'] = Variable<String>(
-        $BookSourcesTable.$converterruleTocn.toSql(ruleToc.value),
+        $BookSourcesTable.$converterruleToc.toSql(ruleToc.value),
       );
     }
     if (ruleContent.present) {
       map['rule_content'] = Variable<String>(
-        $BookSourcesTable.$converterruleContentn.toSql(ruleContent.value),
+        $BookSourcesTable.$converterruleContent.toSql(ruleContent.value),
       );
     }
     if (exploreUrl.present) {
@@ -1659,16 +1638,16 @@ class $BooksTable extends Books with TableInfo<$BooksTable, Book> {
     requiredDuringInsert: false,
     defaultValue: const Constant<int>(0),
   );
-  static const VerificationMeta _typeMeta = const VerificationMeta('type');
   @override
-  late final GeneratedColumn<int> type = GeneratedColumn<int>(
-    'type',
-    aliasedName,
-    false,
-    type: DriftSqlType.int,
-    requiredDuringInsert: false,
-    defaultValue: const Constant<int>(0),
-  );
+  late final GeneratedColumnWithTypeConverter<BookSourceType, int> type =
+      GeneratedColumn<int>(
+        'type',
+        aliasedName,
+        false,
+        type: DriftSqlType.int,
+        requiredDuringInsert: false,
+        defaultValue: const Constant<int>(0),
+      ).withConverter<BookSourceType>($BooksTable.$convertertype);
   static const VerificationMeta _groupIdMeta = const VerificationMeta(
     'groupId',
   );
@@ -1843,12 +1822,6 @@ class $BooksTable extends Books with TableInfo<$BooksTable, Book> {
         bookOrder.isAcceptableOrUnknown(data['book_order']!, _bookOrderMeta),
       );
     }
-    if (data.containsKey('type')) {
-      context.handle(
-        _typeMeta,
-        type.isAcceptableOrUnknown(data['type']!, _typeMeta),
-      );
-    }
     if (data.containsKey('group_id')) {
       context.handle(
         _groupIdMeta,
@@ -1948,10 +1921,12 @@ class $BooksTable extends Books with TableInfo<$BooksTable, Book> {
         DriftSqlType.int,
         data['${effectivePrefix}book_order'],
       )!,
-      type: attachedDatabase.typeMapping.read(
-        DriftSqlType.int,
-        data['${effectivePrefix}type'],
-      )!,
+      type: $BooksTable.$convertertype.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.int,
+          data['${effectivePrefix}type'],
+        )!,
+      ),
       groupId: attachedDatabase.typeMapping.read(
         DriftSqlType.bigInt,
         data['${effectivePrefix}group_id'],
@@ -1984,6 +1959,8 @@ class $BooksTable extends Books with TableInfo<$BooksTable, Book> {
       const DateTimeMillisecondsConverter();
   static TypeConverter<bool, int> $convertercanUpdate =
       const BoolIntConverter();
+  static TypeConverter<BookSourceType, int> $convertertype =
+      const BookSourceTypeConverter();
   static TypeConverter<DateTime, int> $convertercreatedAt =
       const DateTimeMillisecondsConverter();
   static TypeConverter<DateTime, int> $converterupdatedAt =
@@ -2010,7 +1987,7 @@ class Book extends DataClass implements Insertable<Book> {
   final DateTime lastReadTime;
   final bool canUpdate;
   final int bookOrder;
-  final int type;
+  final BookSourceType type;
   final BigInt? groupId;
   final DateTime createdAt;
   final DateTime updatedAt;
@@ -2087,7 +2064,9 @@ class Book extends DataClass implements Insertable<Book> {
       );
     }
     map['book_order'] = Variable<int>(bookOrder);
-    map['type'] = Variable<int>(type);
+    {
+      map['type'] = Variable<int>($BooksTable.$convertertype.toSql(type));
+    }
     if (!nullToAbsent || groupId != null) {
       map['group_id'] = Variable<BigInt>(groupId);
     }
@@ -2171,7 +2150,7 @@ class Book extends DataClass implements Insertable<Book> {
       lastReadTime: serializer.fromJson<DateTime>(json['lastReadTime']),
       canUpdate: serializer.fromJson<bool>(json['canUpdate']),
       bookOrder: serializer.fromJson<int>(json['bookOrder']),
-      type: serializer.fromJson<int>(json['type']),
+      type: serializer.fromJson<BookSourceType>(json['type']),
       groupId: serializer.fromJson<BigInt?>(json['groupId']),
       createdAt: serializer.fromJson<DateTime>(json['createdAt']),
       updatedAt: serializer.fromJson<DateTime>(json['updatedAt']),
@@ -2200,7 +2179,7 @@ class Book extends DataClass implements Insertable<Book> {
       'lastReadTime': serializer.toJson<DateTime>(lastReadTime),
       'canUpdate': serializer.toJson<bool>(canUpdate),
       'bookOrder': serializer.toJson<int>(bookOrder),
-      'type': serializer.toJson<int>(type),
+      'type': serializer.toJson<BookSourceType>(type),
       'groupId': serializer.toJson<BigInt?>(groupId),
       'createdAt': serializer.toJson<DateTime>(createdAt),
       'updatedAt': serializer.toJson<DateTime>(updatedAt),
@@ -2227,7 +2206,7 @@ class Book extends DataClass implements Insertable<Book> {
     DateTime? lastReadTime,
     bool? canUpdate,
     int? bookOrder,
-    int? type,
+    BookSourceType? type,
     Value<BigInt?> groupId = const Value.absent(),
     DateTime? createdAt,
     DateTime? updatedAt,
@@ -2411,7 +2390,7 @@ class BooksCompanion extends UpdateCompanion<Book> {
   final Value<DateTime> lastReadTime;
   final Value<bool> canUpdate;
   final Value<int> bookOrder;
-  final Value<int> type;
+  final Value<BookSourceType> type;
   final Value<BigInt?> groupId;
   final Value<DateTime> createdAt;
   final Value<DateTime> updatedAt;
@@ -2548,7 +2527,7 @@ class BooksCompanion extends UpdateCompanion<Book> {
     Value<DateTime>? lastReadTime,
     Value<bool>? canUpdate,
     Value<int>? bookOrder,
-    Value<int>? type,
+    Value<BookSourceType>? type,
     Value<BigInt?>? groupId,
     Value<DateTime>? createdAt,
     Value<DateTime>? updatedAt,
@@ -2651,7 +2630,7 @@ class BooksCompanion extends UpdateCompanion<Book> {
       map['book_order'] = Variable<int>(bookOrder.value);
     }
     if (type.present) {
-      map['type'] = Variable<int>(type.value);
+      map['type'] = Variable<int>($BooksTable.$convertertype.toSql(type.value));
     }
     if (groupId.present) {
       map['group_id'] = Variable<BigInt>(groupId.value);
@@ -7942,16 +7921,16 @@ class $SearchBooksTable extends SearchBooks
     requiredDuringInsert: false,
     defaultValue: const Constant<String>(''),
   );
-  static const VerificationMeta _typeMeta = const VerificationMeta('type');
   @override
-  late final GeneratedColumn<int> type = GeneratedColumn<int>(
-    'type',
-    aliasedName,
-    false,
-    type: DriftSqlType.int,
-    requiredDuringInsert: false,
-    defaultValue: const Constant<int>(0),
-  );
+  late final GeneratedColumnWithTypeConverter<BookSourceType, int> type =
+      GeneratedColumn<int>(
+        'type',
+        aliasedName,
+        false,
+        type: DriftSqlType.int,
+        requiredDuringInsert: false,
+        defaultValue: const Constant<int>(0),
+      ).withConverter<BookSourceType>($SearchBooksTable.$convertertype);
   static const VerificationMeta _nameMeta = const VerificationMeta('name');
   @override
   late final GeneratedColumn<String> name = GeneratedColumn<String>(
@@ -8175,12 +8154,6 @@ class $SearchBooksTable extends SearchBooks
         originName.isAcceptableOrUnknown(data['origin_name']!, _originNameMeta),
       );
     }
-    if (data.containsKey('type')) {
-      context.handle(
-        _typeMeta,
-        type.isAcceptableOrUnknown(data['type']!, _typeMeta),
-      );
-    }
     if (data.containsKey('name')) {
       context.handle(
         _nameMeta,
@@ -8295,10 +8268,12 @@ class $SearchBooksTable extends SearchBooks
         DriftSqlType.string,
         data['${effectivePrefix}origin_name'],
       )!,
-      type: attachedDatabase.typeMapping.read(
-        DriftSqlType.int,
-        data['${effectivePrefix}type'],
-      )!,
+      type: $SearchBooksTable.$convertertype.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.int,
+          data['${effectivePrefix}type'],
+        )!,
+      ),
       name: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}name'],
@@ -8377,6 +8352,8 @@ class $SearchBooksTable extends SearchBooks
     return $SearchBooksTable(attachedDatabase, alias);
   }
 
+  static TypeConverter<BookSourceType, int> $convertertype =
+      const BookSourceTypeConverter();
   static TypeConverter<DateTime, int> $convertertime =
       const DateTimeMillisecondsConverter();
   static TypeConverter<DateTime, int> $convertercreatedAt =
@@ -8389,7 +8366,7 @@ class SearchBook extends DataClass implements Insertable<SearchBook> {
   final String bookUrl;
   final String origin;
   final String originName;
-  final int type;
+  final BookSourceType type;
   final String name;
   final String author;
   final String? kind;
@@ -8434,7 +8411,9 @@ class SearchBook extends DataClass implements Insertable<SearchBook> {
     map['book_url'] = Variable<String>(bookUrl);
     map['origin'] = Variable<String>(origin);
     map['origin_name'] = Variable<String>(originName);
-    map['type'] = Variable<int>(type);
+    {
+      map['type'] = Variable<int>($SearchBooksTable.$convertertype.toSql(type));
+    }
     map['name'] = Variable<String>(name);
     map['author'] = Variable<String>(author);
     if (!nullToAbsent || kind != null) {
@@ -8524,7 +8503,7 @@ class SearchBook extends DataClass implements Insertable<SearchBook> {
       bookUrl: serializer.fromJson<String>(json['bookUrl']),
       origin: serializer.fromJson<String>(json['origin']),
       originName: serializer.fromJson<String>(json['originName']),
-      type: serializer.fromJson<int>(json['type']),
+      type: serializer.fromJson<BookSourceType>(json['type']),
       name: serializer.fromJson<String>(json['name']),
       author: serializer.fromJson<String>(json['author']),
       kind: serializer.fromJson<String?>(json['kind']),
@@ -8554,7 +8533,7 @@ class SearchBook extends DataClass implements Insertable<SearchBook> {
       'bookUrl': serializer.toJson<String>(bookUrl),
       'origin': serializer.toJson<String>(origin),
       'originName': serializer.toJson<String>(originName),
-      'type': serializer.toJson<int>(type),
+      'type': serializer.toJson<BookSourceType>(type),
       'name': serializer.toJson<String>(name),
       'author': serializer.toJson<String>(author),
       'kind': serializer.toJson<String?>(kind),
@@ -8578,7 +8557,7 @@ class SearchBook extends DataClass implements Insertable<SearchBook> {
     String? bookUrl,
     String? origin,
     String? originName,
-    int? type,
+    BookSourceType? type,
     String? name,
     String? author,
     Value<String?> kind = const Value.absent(),
@@ -8738,7 +8717,7 @@ class SearchBooksCompanion extends UpdateCompanion<SearchBook> {
   final Value<String> bookUrl;
   final Value<String> origin;
   final Value<String> originName;
-  final Value<int> type;
+  final Value<BookSourceType> type;
   final Value<String> name;
   final Value<String> author;
   final Value<String?> kind;
@@ -8860,7 +8839,7 @@ class SearchBooksCompanion extends UpdateCompanion<SearchBook> {
     Value<String>? bookUrl,
     Value<String>? origin,
     Value<String>? originName,
-    Value<int>? type,
+    Value<BookSourceType>? type,
     Value<String>? name,
     Value<String>? author,
     Value<String?>? kind,
@@ -8917,7 +8896,9 @@ class SearchBooksCompanion extends UpdateCompanion<SearchBook> {
       map['origin_name'] = Variable<String>(originName.value);
     }
     if (type.present) {
-      map['type'] = Variable<int>(type.value);
+      map['type'] = Variable<int>(
+        $SearchBooksTable.$convertertype.toSql(type.value),
+      );
     }
     if (name.present) {
       map['name'] = Variable<String>(name.value);
@@ -9743,17 +9724,17 @@ typedef $$BookSourcesTableCreateCompanionBuilder =
       required String sourceUrl,
       required String name,
       Value<String?> sourceGroup,
-      Value<int> sourceType,
+      Value<BookSourceType> sourceType,
       Value<bool> enabled,
       Value<int> sourceOrder,
       Value<String?> loginUrl,
       Value<String?> header,
       Value<String?> variableComment,
       Value<String?> searchUrl,
-      Value<Map<String, Object?>?> ruleSearch,
-      Value<Map<String, Object?>?> ruleBookInfo,
-      Value<Map<String, Object?>?> ruleToc,
-      Value<Map<String, Object?>?> ruleContent,
+      Value<SearchRule?> ruleSearch,
+      Value<BookInfoRule?> ruleBookInfo,
+      Value<TocRule?> ruleToc,
+      Value<ContentRule?> ruleContent,
       Value<String?> exploreUrl,
       Value<bool> enabledExplore,
       Value<int> customOrder,
@@ -9767,17 +9748,17 @@ typedef $$BookSourcesTableUpdateCompanionBuilder =
       Value<String> sourceUrl,
       Value<String> name,
       Value<String?> sourceGroup,
-      Value<int> sourceType,
+      Value<BookSourceType> sourceType,
       Value<bool> enabled,
       Value<int> sourceOrder,
       Value<String?> loginUrl,
       Value<String?> header,
       Value<String?> variableComment,
       Value<String?> searchUrl,
-      Value<Map<String, Object?>?> ruleSearch,
-      Value<Map<String, Object?>?> ruleBookInfo,
-      Value<Map<String, Object?>?> ruleToc,
-      Value<Map<String, Object?>?> ruleContent,
+      Value<SearchRule?> ruleSearch,
+      Value<BookInfoRule?> ruleBookInfo,
+      Value<TocRule?> ruleToc,
+      Value<ContentRule?> ruleContent,
       Value<String?> exploreUrl,
       Value<bool> enabledExplore,
       Value<int> customOrder,
@@ -9839,9 +9820,10 @@ class $$BookSourcesTableFilterComposer
     builder: (column) => ColumnFilters(column),
   );
 
-  ColumnFilters<int> get sourceType => $composableBuilder(
+  ColumnWithTypeConverterFilters<BookSourceType, BookSourceType, int>
+  get sourceType => $composableBuilder(
     column: $table.sourceType,
-    builder: (column) => ColumnFilters(column),
+    builder: (column) => ColumnWithTypeConverterFilters(column),
   );
 
   ColumnWithTypeConverterFilters<bool, bool, int> get enabled =>
@@ -9875,41 +9857,25 @@ class $$BookSourcesTableFilterComposer
     builder: (column) => ColumnFilters(column),
   );
 
-  ColumnWithTypeConverterFilters<
-    Map<String, Object?>?,
-    Map<String, Object>?,
-    String
-  >
+  ColumnWithTypeConverterFilters<SearchRule?, SearchRule, String>
   get ruleSearch => $composableBuilder(
     column: $table.ruleSearch,
     builder: (column) => ColumnWithTypeConverterFilters(column),
   );
 
-  ColumnWithTypeConverterFilters<
-    Map<String, Object?>?,
-    Map<String, Object>?,
-    String
-  >
+  ColumnWithTypeConverterFilters<BookInfoRule?, BookInfoRule, String>
   get ruleBookInfo => $composableBuilder(
     column: $table.ruleBookInfo,
     builder: (column) => ColumnWithTypeConverterFilters(column),
   );
 
-  ColumnWithTypeConverterFilters<
-    Map<String, Object?>?,
-    Map<String, Object>?,
-    String
-  >
-  get ruleToc => $composableBuilder(
-    column: $table.ruleToc,
-    builder: (column) => ColumnWithTypeConverterFilters(column),
-  );
+  ColumnWithTypeConverterFilters<TocRule?, TocRule, String> get ruleToc =>
+      $composableBuilder(
+        column: $table.ruleToc,
+        builder: (column) => ColumnWithTypeConverterFilters(column),
+      );
 
-  ColumnWithTypeConverterFilters<
-    Map<String, Object?>?,
-    Map<String, Object>?,
-    String
-  >
+  ColumnWithTypeConverterFilters<ContentRule?, ContentRule, String>
   get ruleContent => $composableBuilder(
     column: $table.ruleContent,
     builder: (column) => ColumnWithTypeConverterFilters(column),
@@ -10113,10 +10079,11 @@ class $$BookSourcesTableAnnotationComposer
     builder: (column) => column,
   );
 
-  GeneratedColumn<int> get sourceType => $composableBuilder(
-    column: $table.sourceType,
-    builder: (column) => column,
-  );
+  GeneratedColumnWithTypeConverter<BookSourceType, int> get sourceType =>
+      $composableBuilder(
+        column: $table.sourceType,
+        builder: (column) => column,
+      );
 
   GeneratedColumnWithTypeConverter<bool, int> get enabled =>
       $composableBuilder(column: $table.enabled, builder: (column) => column);
@@ -10140,26 +10107,26 @@ class $$BookSourcesTableAnnotationComposer
   GeneratedColumn<String> get searchUrl =>
       $composableBuilder(column: $table.searchUrl, builder: (column) => column);
 
-  GeneratedColumnWithTypeConverter<Map<String, Object?>?, String>
-  get ruleSearch => $composableBuilder(
-    column: $table.ruleSearch,
-    builder: (column) => column,
-  );
+  GeneratedColumnWithTypeConverter<SearchRule?, String> get ruleSearch =>
+      $composableBuilder(
+        column: $table.ruleSearch,
+        builder: (column) => column,
+      );
 
-  GeneratedColumnWithTypeConverter<Map<String, Object?>?, String>
-  get ruleBookInfo => $composableBuilder(
-    column: $table.ruleBookInfo,
-    builder: (column) => column,
-  );
+  GeneratedColumnWithTypeConverter<BookInfoRule?, String> get ruleBookInfo =>
+      $composableBuilder(
+        column: $table.ruleBookInfo,
+        builder: (column) => column,
+      );
 
-  GeneratedColumnWithTypeConverter<Map<String, Object?>?, String> get ruleToc =>
+  GeneratedColumnWithTypeConverter<TocRule?, String> get ruleToc =>
       $composableBuilder(column: $table.ruleToc, builder: (column) => column);
 
-  GeneratedColumnWithTypeConverter<Map<String, Object?>?, String>
-  get ruleContent => $composableBuilder(
-    column: $table.ruleContent,
-    builder: (column) => column,
-  );
+  GeneratedColumnWithTypeConverter<ContentRule?, String> get ruleContent =>
+      $composableBuilder(
+        column: $table.ruleContent,
+        builder: (column) => column,
+      );
 
   GeneratedColumn<String> get exploreUrl => $composableBuilder(
     column: $table.exploreUrl,
@@ -10247,18 +10214,17 @@ class $$BookSourcesTableTableManager
                 Value<String> sourceUrl = const Value.absent(),
                 Value<String> name = const Value.absent(),
                 Value<String?> sourceGroup = const Value.absent(),
-                Value<int> sourceType = const Value.absent(),
+                Value<BookSourceType> sourceType = const Value.absent(),
                 Value<bool> enabled = const Value.absent(),
                 Value<int> sourceOrder = const Value.absent(),
                 Value<String?> loginUrl = const Value.absent(),
                 Value<String?> header = const Value.absent(),
                 Value<String?> variableComment = const Value.absent(),
                 Value<String?> searchUrl = const Value.absent(),
-                Value<Map<String, Object?>?> ruleSearch = const Value.absent(),
-                Value<Map<String, Object?>?> ruleBookInfo =
-                    const Value.absent(),
-                Value<Map<String, Object?>?> ruleToc = const Value.absent(),
-                Value<Map<String, Object?>?> ruleContent = const Value.absent(),
+                Value<SearchRule?> ruleSearch = const Value.absent(),
+                Value<BookInfoRule?> ruleBookInfo = const Value.absent(),
+                Value<TocRule?> ruleToc = const Value.absent(),
+                Value<ContentRule?> ruleContent = const Value.absent(),
                 Value<String?> exploreUrl = const Value.absent(),
                 Value<bool> enabledExplore = const Value.absent(),
                 Value<int> customOrder = const Value.absent(),
@@ -10294,18 +10260,17 @@ class $$BookSourcesTableTableManager
                 required String sourceUrl,
                 required String name,
                 Value<String?> sourceGroup = const Value.absent(),
-                Value<int> sourceType = const Value.absent(),
+                Value<BookSourceType> sourceType = const Value.absent(),
                 Value<bool> enabled = const Value.absent(),
                 Value<int> sourceOrder = const Value.absent(),
                 Value<String?> loginUrl = const Value.absent(),
                 Value<String?> header = const Value.absent(),
                 Value<String?> variableComment = const Value.absent(),
                 Value<String?> searchUrl = const Value.absent(),
-                Value<Map<String, Object?>?> ruleSearch = const Value.absent(),
-                Value<Map<String, Object?>?> ruleBookInfo =
-                    const Value.absent(),
-                Value<Map<String, Object?>?> ruleToc = const Value.absent(),
-                Value<Map<String, Object?>?> ruleContent = const Value.absent(),
+                Value<SearchRule?> ruleSearch = const Value.absent(),
+                Value<BookInfoRule?> ruleBookInfo = const Value.absent(),
+                Value<TocRule?> ruleToc = const Value.absent(),
+                Value<ContentRule?> ruleContent = const Value.absent(),
                 Value<String?> exploreUrl = const Value.absent(),
                 Value<bool> enabledExplore = const Value.absent(),
                 Value<int> customOrder = const Value.absent(),
@@ -10414,7 +10379,7 @@ typedef $$BooksTableCreateCompanionBuilder =
       required DateTime lastReadTime,
       Value<bool> canUpdate,
       Value<int> bookOrder,
-      Value<int> type,
+      Value<BookSourceType> type,
       Value<BigInt?> groupId,
       required DateTime createdAt,
       required DateTime updatedAt,
@@ -10441,7 +10406,7 @@ typedef $$BooksTableUpdateCompanionBuilder =
       Value<DateTime> lastReadTime,
       Value<bool> canUpdate,
       Value<int> bookOrder,
-      Value<int> type,
+      Value<BookSourceType> type,
       Value<BigInt?> groupId,
       Value<DateTime> createdAt,
       Value<DateTime> updatedAt,
@@ -10662,9 +10627,10 @@ class $$BooksTableFilterComposer extends Composer<_$AppDatabase, $BooksTable> {
     builder: (column) => ColumnFilters(column),
   );
 
-  ColumnFilters<int> get type => $composableBuilder(
+  ColumnWithTypeConverterFilters<BookSourceType, BookSourceType, int>
+  get type => $composableBuilder(
     column: $table.type,
-    builder: (column) => ColumnFilters(column),
+    builder: (column) => ColumnWithTypeConverterFilters(column),
   );
 
   ColumnFilters<BigInt> get groupId => $composableBuilder(
@@ -11022,7 +10988,7 @@ class $$BooksTableAnnotationComposer
   GeneratedColumn<int> get bookOrder =>
       $composableBuilder(column: $table.bookOrder, builder: (column) => column);
 
-  GeneratedColumn<int> get type =>
+  GeneratedColumnWithTypeConverter<BookSourceType, int> get type =>
       $composableBuilder(column: $table.type, builder: (column) => column);
 
   GeneratedColumn<BigInt> get groupId =>
@@ -11214,7 +11180,7 @@ class $$BooksTableTableManager
                 Value<DateTime> lastReadTime = const Value.absent(),
                 Value<bool> canUpdate = const Value.absent(),
                 Value<int> bookOrder = const Value.absent(),
-                Value<int> type = const Value.absent(),
+                Value<BookSourceType> type = const Value.absent(),
                 Value<BigInt?> groupId = const Value.absent(),
                 Value<DateTime> createdAt = const Value.absent(),
                 Value<DateTime> updatedAt = const Value.absent(),
@@ -11266,7 +11232,7 @@ class $$BooksTableTableManager
                 required DateTime lastReadTime,
                 Value<bool> canUpdate = const Value.absent(),
                 Value<int> bookOrder = const Value.absent(),
-                Value<int> type = const Value.absent(),
+                Value<BookSourceType> type = const Value.absent(),
                 Value<BigInt?> groupId = const Value.absent(),
                 required DateTime createdAt,
                 required DateTime updatedAt,
@@ -14982,7 +14948,7 @@ typedef $$SearchBooksTableCreateCompanionBuilder =
       required String bookUrl,
       required String origin,
       Value<String> originName,
-      Value<int> type,
+      Value<BookSourceType> type,
       Value<String> name,
       Value<String> author,
       Value<String?> kind,
@@ -15006,7 +14972,7 @@ typedef $$SearchBooksTableUpdateCompanionBuilder =
       Value<String> bookUrl,
       Value<String> origin,
       Value<String> originName,
-      Value<int> type,
+      Value<BookSourceType> type,
       Value<String> name,
       Value<String> author,
       Value<String?> kind,
@@ -15067,9 +15033,10 @@ class $$SearchBooksTableFilterComposer
     builder: (column) => ColumnFilters(column),
   );
 
-  ColumnFilters<int> get type => $composableBuilder(
+  ColumnWithTypeConverterFilters<BookSourceType, BookSourceType, int>
+  get type => $composableBuilder(
     column: $table.type,
-    builder: (column) => ColumnFilters(column),
+    builder: (column) => ColumnWithTypeConverterFilters(column),
   );
 
   ColumnFilters<String> get name => $composableBuilder(
@@ -15324,7 +15291,7 @@ class $$SearchBooksTableAnnotationComposer
     builder: (column) => column,
   );
 
-  GeneratedColumn<int> get type =>
+  GeneratedColumnWithTypeConverter<BookSourceType, int> get type =>
       $composableBuilder(column: $table.type, builder: (column) => column);
 
   GeneratedColumn<String> get name =>
@@ -15440,7 +15407,7 @@ class $$SearchBooksTableTableManager
                 Value<String> bookUrl = const Value.absent(),
                 Value<String> origin = const Value.absent(),
                 Value<String> originName = const Value.absent(),
-                Value<int> type = const Value.absent(),
+                Value<BookSourceType> type = const Value.absent(),
                 Value<String> name = const Value.absent(),
                 Value<String> author = const Value.absent(),
                 Value<String?> kind = const Value.absent(),
@@ -15486,7 +15453,7 @@ class $$SearchBooksTableTableManager
                 required String bookUrl,
                 required String origin,
                 Value<String> originName = const Value.absent(),
-                Value<int> type = const Value.absent(),
+                Value<BookSourceType> type = const Value.absent(),
                 Value<String> name = const Value.absent(),
                 Value<String> author = const Value.absent(),
                 Value<String?> kind = const Value.absent(),

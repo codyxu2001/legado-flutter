@@ -1,5 +1,8 @@
 import 'package:drift/drift.dart';
 
+import 'converters/book_source_type.dart';
+import 'converters/rule_models.dart';
+import 'converters/rule_type_converters.dart';
 import 'database_constants.dart';
 import 'database_migrations.dart';
 import 'database_type_converters.dart';

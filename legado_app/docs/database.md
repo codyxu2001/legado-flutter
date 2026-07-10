@@ -57,13 +57,42 @@ Room v89 不等于 drift schemaVersion。Room v89 是原 Android 旧库和后续
 当前不执行业务迁移、不读取 legacyDbPath、不导入旧库、不补 Room v89 表结构。
 
 ## Type converters
-当前只提供并复用通用基础 converter：
+
+### 通用基础 converter（`database_type_converters.dart`）
 - `DateTimeMillisecondsConverter`
 - `StringListConverter`
 - `JsonMapConverter`
 - `BoolIntConverter`
 
-规则子实体（BookInfoRule/ContentRule/ExploreRule/SearchRule/TocRule/ReviewRule）作为 BookSource 内嵌 JSON TypeConverter（`JsonMapConverter`），与原 Room 一致，不引入独立 rule model。
+### C6 typed converter（`converters/` 目录）
+C6 为文本阅读主链路引入了 typed TypeConverter 和 freezed 嵌套模型：
+
+**规则子实体模型**（`converters/rule_models.dart`，freezed + json_serializable）：
+- `SearchRule` — 搜索结果处理规则
+- `ExploreRule` — 发现结果规则
+- `BookInfoRule` — 书籍详情页规则
+- `TocRule` — 目录页规则
+- `ContentRule` — 正文处理规则（`subContent` 歌词用途 out-of-scope，字段保留用于通用副文）
+- `ReviewRule` — 段评规则
+
+**阅读配置模型**（`converters/read_config.dart`）：
+- `ReadConfig` — 阅读配置，排除了 TTS/音频字段（`ttsEngine`、`readSimulating`、`openCredits`、`closeCredits`、`playMode`、`playSpeed`）。
+
+**枚举 + converter**（`converters/book_source_type.dart`）：
+- `BookSourceType` — 书源类型枚举（text/audio/image/file/video），整数值与 Android 一致。`audio`/`image`/`video` 保留用于数据库兼容，不暴露 UI。
+
+**typed TypeConverter**（`converters/rule_type_converters.dart`）：
+- `SearchRuleConverter` / `ExploreRuleConverter` / `BookInfoRuleConverter` / `TocRuleConverter` / `ContentRuleConverter` / `ReviewRuleConverter` / `ReadConfigConverter`
+- `BookSourceTypeConverter`
+
+**表字段更新**：
+- `BookSources.ruleSearch/ruleBookInfo/ruleToc/ruleContent` 从泛型 `JsonMapConverter`（`Map<String, Object?>`）升级为 typed converter（`SearchRule?` 等）。
+- `BookSources.sourceType`、`Books.type`、`SearchBooks.type` 从裸 `int` 升级为 `BookSourceType`。
+- `RuleJsonConverter`（C2 遗留的未使用泛型 converter）已移除。
+
+**JSON 行为对齐**：
+- `include_if_null: false`（`build.yaml` 全局配置），对齐 Android Gson 默认行为（序列化时省略 null 字段）。
+- 旧 Android `ReviewRule` 的 `"null"` 字符串和无效 JSON 被安全降级为 `null`。
 
 ## DI / Provider
 `service_locator.dart` 注册：
