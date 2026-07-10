@@ -215,3 +215,17 @@ R2 Cronet（待确认书源依赖度，默认退化 dio）、R6 前台服务/保
 - 影响：后续 C5 DAO batch 2、Repository 层、UI 层开发者需遵循这些约定，否则会重复踩坑。
 - 缓解：已在 `docs/database.md` 和 `known_differences.md` 记录；C5 实现时复核。
 - 状态：已确认（C4 实现）。
+
+## D3 cookie 持久化风险更新（2026-07-10）
+
+### R27. eTLD+1 域名提取近似（低）
+- 描述：D3 `getSubDomain` 用 ~30 条常见两段 TLD 后缀表做 eTLD+1 近似，非完整 PublicSuffixDatabase（见 known_differences D52）。
+- 影响：极少数非常见 ccTLD 二级域 cookie 域名归类可能与 Android 不一致；不影响主链路读写。
+- 缓解：如需完整对齐，后续引入 `public_suffix` 包；当前覆盖主链路常见书源域名。
+- 状态：已确认（D3 实现）。
+
+### R28. cookie 未用 dio_cookie_jar，自定义实现（低）
+- 描述：D3 未引入 `dio_cookie_jar`，改用自定义 `CookieInterceptor` + `CookieStore` 对齐 Android 按域名存合并字符串模型（见 known_differences D53）。
+- 影响：H5 WebView cookie 双向同步时，需在 D3 CookieStore 与 WebView cookie 之间适配；标准 CookieJar 语义（path 隔离/SameSite）暂不支持（见 D54）。
+- 缓解：H5 实现时评估是否引入 `dio_cookie_jar` 适配层；当前 D3 CookieStore 提供 getCookie/setCookie/removeCookie API 供 E5/H5 调用。
+- 状态：已确认（D3 实现）。

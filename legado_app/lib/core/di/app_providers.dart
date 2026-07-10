@@ -4,6 +4,7 @@ import 'package:get_it/get_it.dart';
 
 import '../../data/database/app_database.dart';
 import '../../data/database/database_connection.dart';
+import '../../network/cookie/cookie.dart';
 import '../platform/services/background_task_service.dart';
 import '../platform/services/deep_link_service.dart';
 import '../platform/services/file_association_service.dart';
@@ -46,6 +47,11 @@ final Provider<PlatformNetworkConfig> platformNetworkConfigProvider =
     Provider<PlatformNetworkConfig>(
       (ref) => ref.read(getItProvider)<PlatformNetworkConfig>(),
     );
+
+/// CookieStore 抽象 provider（D3）。
+final Provider<CookieStore> cookieStoreProvider = Provider<CookieStore>(
+  (ref) => ref.read(getItProvider)<CookieStore>(),
+);
 
 /// TrayService 抽象 provider。
 final Provider<TrayService> trayServiceProvider = Provider<TrayService>(

@@ -53,7 +53,7 @@
 |---|---|---|---|---|---|---|---|
 | D1 | dio 网络骨架 | P0 | done | A3 | D2-D6,E5 | migration_progress | 完成 2026-07-10；createDio + RetryInterceptor |
 | D2 | interceptor | P0 | done | D1 | D3 | migration_progress | 完成 2026-07-10；5 拦截器链 |
-| D3 | cookie 持久化 | P0 | pending | C4,D1 | E5,H5 | migration_progress | |
+| D3 | cookie 持久化 | P0 | done | C4,D1 | E5,H5 | migration_progress,known_diff | 完成 2026-07-10；CookieStore + CookieInterceptor + domain_utils |
 | D4 | proxy/TLS/cleartext/ATS | P0 | done | D1 | F | migration_progress,known_diff | D17,D18 |
 | D5 | crypto/encode | P0 | pending | A3 | E6 | migration_progress | hutool 对齐 |
 | D6 | AnalyzeUrl | P0 | pending | D1,D5 | F1 | migration_progress | |
@@ -1290,3 +1290,38 @@
 - 新增依赖：无
 - 回滚方式：删除 proxy_config.dart / tls_config.dart / platform_network_config 抽象与 impl；还原 dio_client.dart / network.dart / service_locator.dart / app_providers.dart；删除 Android network_security_config.xml + 还原 AndroidManifest；还原 Info.plist；删除 3 个测试文件；还原 migration_docs
 - 风险：低（纯配置抽象 + 原生配置文件，无运行时副作用）；合并冲突风险低（新增文件为主 + dio_client.dart / service_locator.dart 局部修改）
+
+## D3 执行记录（done）
+- 完成时间：2026-07-10
+- worktree：`/home/mi/disk/legado_d3_cookie`（branch `batch/d3-cookie`）
+- 基于 D1/D2 网络骨架和 C4 CookieDao，实现 cookie 持久化基础能力，对齐 Android `CookieManager` + `CookieStore`。
+- 对齐 Android 源：`help/http/CookieManager.kt`、`CookieStore.kt`、`data/dao/CookieDao.kt`、`utils/NetworkUtils.kt`（getSubDomain/getBaseUrl）。
+- 新增文件：
+  - `legado_app/lib/network/cookie/domain_utils.dart`：getSubDomain / getBaseUrl / isIPAddress（eTLD+1 启发式近似，见 known_differences D52）
+  - `legado_app/lib/network/cookie/cookie_store.dart`：CookieStore（持久 via CookieDao + 会话内存 + cookieToMap/mapToCookie/mergeCookies + getCookie/setCookie/replaceCookie/removeCookie/removeCookieKey/getKey/clear + 4096 trim）
+  - `legado_app/lib/network/cookie/cookie_interceptor.dart`：CookieInterceptor（dio Interceptor，请求注入 Cookie 头、响应解析 Set-Cookie 区分持久/会话）
+  - `legado_app/lib/network/cookie/cookie.dart`：barrel export
+  - `legado_app/test/network/cookie/domain_utils_test.dart`：9 个测试
+  - `legado_app/test/network/cookie/cookie_store_test.dart`：22 个测试
+  - `legado_app/test/network/cookie/cookie_interceptor_test.dart`：12 个测试
+- 修改文件：
+  - `legado_app/lib/network/dio_client.dart`：createDio 新增可选 `cookieStore` 参数，非空时追加 CookieInterceptor 到拦截器链末尾
+  - `legado_app/lib/network/network.dart`：barrel 导出 cookie 模块
+  - `legado_app/lib/core/di/service_locator.dart`：注册 CookieStore（lazy singleton，依赖 AppDatabase.cookieDao），Dio 创建时注入 CookieStore
+  - `legado_app/lib/core/di/app_providers.dart`：新增 cookieStoreProvider
+- 存储模型对齐 Android：按二级域名（eTLD+1）存合并 cookie 字符串（`name=value; name2=value2`），非按单 Cookie 拆行；持久 cookie 写入 drift `cookies` 表，会话 cookie 仅存内存（重启失效）。
+- 拦截器链顺序：Log → Exception → Retry → Header → Decompress → Cookie（仅当 cookieStore 非空）。Cookie 在末尾：请求阶段最后注入 Cookie 头，响应阶段最先捕获 Set-Cookie。
+- 持久/会话判定：Set-Cookie 含 `Expires`/`Max-Age` 视为持久，否则为会话（对齐 Android `Cookie.persistent`）。
+- 明确未实现：WebView 登录、真实书源搜索、规则解析、JS 执行、proxy/TLS/cleartext（D4）、AnalyzeUrl（D6）、cookie 跨域共享给 WebView（H5）、OkHttp `Cookie.parseAll` 完整属性解析（仅取 name/value + 持久标记）。
+- 执行过的命令：
+  - `flutter pub get`（成功）
+  - `dart format lib test integration_test tool`（成功）
+  - `flutter analyze`（成功，No issues found!）
+  - `flutter test`（成功，439/439 passed；D3 新增 43 个测试）
+  - `dart run tool/check_module_boundaries.dart`（成功，module boundaries: OK no violations）
+  - `git diff --check`（成功）
+- 未执行检查及原因：未执行 build_runner（D3 不涉及 drift/codegen，复用 C4 cookies 表与 CookieDao）；未执行五平台 build（D3 不要求）。
+- 原项目影响：未修改/删除原 Android 项目任何文件（仅只读参考 CookieManager.kt/CookieStore.kt/CookieDao.kt/NetworkUtils.kt）。
+- 新增依赖：无。
+- 回滚方式：删除 lib/network/cookie/ 下 4 个文件；还原 dio_client.dart/network.dart/service_locator.dart/app_providers.dart 至 D2 状态；删除 test/network/cookie/ 下 3 个测试文件；还原 migration_docs。
+- 风险：低（纯 Dart，无新依赖，无 schema 变更）；合并冲突风险低（仅新增文件 + dio_client/service_locator/app_providers 小幅修改）。
