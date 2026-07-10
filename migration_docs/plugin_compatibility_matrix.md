@@ -22,11 +22,11 @@
 
 > 第五阶段实测结论（2026/07）：**flutter_js** 基于 QuickJS via FFI，知识上支持 Android/iOS/Windows/macOS/Linux。桌面成熟度**待实测**。首选 flutter_js 全平台统一 QuickJS（行为一致性高，利于书源兼容）；fallback 自研 `legado/js_engine` 原生 JS 桥。
 >
-> E2 实测结论（2026/07/10）：已接入 flutter_js 0.8.7 + FlutterJsScriptEngine + capability 探测 + factory。**Linux** 因 tray_manager 缺 ayatana-appindicator3 系统依赖致 `flutter build linux --debug` 失败，QuickJS FFI .so 未实际加载，10 真实 JS 测试 skip。Android/iOS/macOS/Windows 未在当前 Linux 环境构建。桌面真实可用性仍待实测。
+> E2 实测结论（2026/07/10，partial platform validation）：已接入 flutter_js 0.8.7 + FlutterJsScriptEngine + capability 探测 + factory。**Linux runtime 已真实加载并执行 JS**：通过 `LIBQUICKJSC_TEST_PATH` 指向 flutter_js 0.8.7 预编译 `libquickjs_c_bridge_plugin.so`，QuickJsRuntime2 创建成功，eval 1+1=2 / 字符串拼接 / JSON parse/stringify / function call / throw/error 全部真实通过，881 passed 2 skipped。Android/iOS/macOS/Windows 未在当前 Linux 环境构建，待对应平台环境验证。注：`flutter build linux --debug` 仍受 tray_manager 缺 ayatana-appindicator3-dev 系统依赖影响（与 flutter_js runtime 无关，flutter test 已验证 runtime 可用）。
 
 | 候选 plugin | A | i | W | m | L | 用途 | 缺失平台对策 |
 |---|---|---|---|---|---|---|---|
-| flutter_js (QuickJS FFI) | 🧪 | 🧪 | 🧪 | 🧪 | ❌build | JS 书源引擎首选 | **桌面待实测**；不支持→自研 `legado/js_engine` 桥。E2 已接入代码，Linux build 失败（tray_manager 系统依赖） |
+| flutter_js (QuickJS FFI) | 🧪 | 🧪 | 🧪 | 🧪 | ✅runtime | JS 书源引擎首选 | **桌面待实测**；不支持→自研 `legado/js_engine` 桥。E2 已接入代码，Linux runtime 已真实验证通过；Linux `flutter build linux` 仍受 tray_manager 系统依赖影响（非 flutter_js 问题） |
 | (自研 bridge) JS 引擎 | ✅ | ✅ | ✅ | ✅ | ✅ | 各平台原生 JS 运行时 fallback | A:QuickJS/JVM; i/m:JavaScriptCore; W:QuickJS; L:QuickJS。统一 MC+EC |
 | (备选) WebView JS | ✅ | ✅ | ✅ | ✅ | ✅ | 仅 WebView 场景 | 性能差，桥复杂 |
 

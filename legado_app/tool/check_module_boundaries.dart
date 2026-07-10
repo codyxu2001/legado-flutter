@@ -6,6 +6,7 @@
 // - js_engine/* 不得 import package:flutter
 // - domain/* 不得 import package:flutter
 // - features/* 不得 import data/database 或 core/platform/impl
+// - public barrel 文件不得 export /impl/、.g.dart、.freezed.dart
 //
 // 运行：dart run tool/check_module_boundaries.dart
 // 退出码：0 通过；1 有违规。
@@ -29,9 +30,25 @@ class Violation {
 /// import 语句匹配的正则。
 final RegExp _importRe = RegExp(r'''^\s*import\s+['"]([^'"]+)['"]''');
 
+/// export 语句匹配的正则。
+final RegExp _exportRe = RegExp(r'''^\s*export\s+['"]([^'"]+)['"]''');
+
 /// 判定路径是否位于指定模块子树下（posix 风格相对路径）。
 bool _under(String path, String prefix) =>
     path.contains('/$prefix/') || path.endsWith(prefix);
+
+/// 已知的 public barrel 文件（模块根 barrel，对外暴露抽象/factory/capability）。
+///
+/// 这些文件不得 export /impl/、.g.dart、.freezed.dart。
+final Set<String> _knownBarrels = <String>{
+  'lib/js_engine/js_engine.dart',
+  'lib/rule_engine/rule_engine.dart',
+  'lib/network/network.dart',
+  'lib/data/database/database.dart',
+};
+
+/// 判定文件是否为 public barrel 文件。
+bool _isBarrel(String rel) => _knownBarrels.contains(rel);
 
 void main(List<String> args) {
   final String root = Directory.current.path;
@@ -52,6 +69,8 @@ void main(List<String> args) {
     final String rel = abs.substring(root.length + 1).replaceAll('\\', '/');
 
     final List<String> lines = entity.readAsLinesSync();
+
+    // --- import 检查 ---
     for (final line in lines) {
       final match = _importRe.firstMatch(line);
       if (match == null) continue;
@@ -87,6 +106,26 @@ void main(List<String> args) {
         }
         if (imp.contains('core/platform/impl')) {
           violations.add(Violation(rel, 'features-no-platform-impl', imp));
+        }
+      }
+    }
+
+    // --- barrel export 检查 ---
+    // public barrel 文件不得 export /impl/、.g.dart、.freezed.dart
+    if (_isBarrel(rel)) {
+      for (final line in lines) {
+        final match = _exportRe.firstMatch(line);
+        if (match == null) continue;
+        final String exp = match.group(1)!;
+
+        if (exp.contains('/impl/')) {
+          violations.add(Violation(rel, 'barrel-no-impl-export', exp));
+        }
+        if (exp.endsWith('.g.dart')) {
+          violations.add(Violation(rel, 'barrel-no-generated-export', exp));
+        }
+        if (exp.endsWith('.freezed.dart')) {
+          violations.add(Violation(rel, 'barrel-no-generated-export', exp));
         }
       }
     }
