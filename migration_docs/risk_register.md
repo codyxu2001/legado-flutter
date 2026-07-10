@@ -18,6 +18,7 @@
 - 五平台：Android ✅；iOS ⚠️；Windows/macOS/Linux ❌。
 - 缓解：评估书源是否真正依赖 Cronet 特性；若否，整体退化为 dio（HTTP/2 由各平台原生提供）；若是，桌面需 TLS 指纹模拟或保留差异。写入 known_differences。
 - 状态：待确认（书源对 Cronet 的实际依赖度）。
+- D2 记录：dio 拦截器链（Decompress/Exception/Log/Retry/Header）已就绪，退化方案（全平台 dio）基础能力已具备；Cronet 依赖度仍待 F 阶段书源实测确认。
 
 ### R3. Room 34 条数据库迁移
 - 描述：AppDatabase 含 27 实体、21 DAO、约 34 条迁移函数、TypeConverters、嵌套规则实体。

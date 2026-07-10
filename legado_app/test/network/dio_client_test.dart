@@ -111,8 +111,45 @@ void main() {
     });
   });
 
+  group('interceptor chain (D2)', () {
+    test('registers all five custom interceptors in order', () {
+      final dio = createDio();
+
+      // dio 5.x 默认添加 ImplyContentTypeInterceptor，过滤掉它后检查顺序。
+      final custom = dio.interceptors
+          .where(
+            (i) =>
+                i is NetworkLogInterceptor ||
+                i is ExceptionInterceptor ||
+                i is RetryInterceptor ||
+                i is HeaderInterceptor ||
+                i is DecompressInterceptor,
+          )
+          .toList();
+
+      expect(custom, hasLength(5));
+      expect(custom[0], isA<NetworkLogInterceptor>());
+      expect(custom[1], isA<ExceptionInterceptor>());
+      expect(custom[2], isA<RetryInterceptor>());
+      expect(custom[3], isA<HeaderInterceptor>());
+      expect(custom[4], isA<DecompressInterceptor>());
+    });
+
+    test('accepts custom logger', () {
+      final logs = <String>[];
+      final dio = createDio(logger: logs.add);
+      final options = RequestOptions(path: 'https://example.com');
+      dio.interceptors.whereType<NetworkLogInterceptor>().single.onRequest(
+        options,
+        _NextHandler(),
+      );
+
+      expect(logs, isNotEmpty);
+    });
+  });
+
   group('network.dart barrel export', () {
-    test('exports createDio, constants, and RetryInterceptor', () {
+    test('exports createDio, constants, and interceptors', () {
       final dio = createDio();
       const connect = kDefaultConnectTimeout;
       const send = kDefaultSendTimeout;
@@ -128,4 +165,9 @@ void main() {
       expect(retries, 1);
     });
   });
+}
+
+class _NextHandler extends RequestInterceptorHandler {
+  @override
+  void next(RequestOptions options) {}
 }

@@ -385,6 +385,13 @@
 - 降级/替代方案：见各文档「范围变更 v2」节。
 - 状态：规划定。
 
+### [D47] dio 拦截器模型与 OkHttp 差异（D2 记录）
+- 差异点：OkHttp 区分 `addInterceptor`（应用拦截器）与 `addNetworkInterceptor`（网络拦截器，每个重试/重定向都执行）；dio 仅有 `interceptors`（等价应用拦截器），无网络拦截器概念。Android `HttpHelper.kt` 的 cookieJar 用 `addNetworkInterceptor` 实现，dio 中需用普通拦截器替代。
+- 影响平台：五平台
+- 影响：cookie 持久化（D3）在 dio 中需用普通拦截器 + 手动 load/save，不能依赖网络拦截器的重试感知行为。DecompressInterceptor 的实际解压依赖 `dart:io` HttpClient `autoUncompress`（默认 true），而非手动 GZIPInputStream/InflaterInputStream；行为基本等价，但 raw deflate（非 zlib 包装）边界情况可能不同。
+- 降级/替代方案：D3 cookie 拦截器用普通 dio interceptor 实现 load/save；DecompressInterceptor 负责头管理，字节解压委托 autoUncompress。
+- 状态：D2 实现定；D3 cookie 行为待 D3 验证。
+
 ## 归档差异（Closed by scope reduction）
 > 保留记录，标注关闭原因；不删除。
 
