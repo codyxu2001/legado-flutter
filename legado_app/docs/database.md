@@ -1,9 +1,9 @@
-# 数据库（C1-C4）
+# 数据库（C1-C5）
 
 > 范围 v2：找书 → 管理书 → 文本阅读。目标平台：Android、iOS、Windows、macOS、Linux/Ubuntu。
 
 ## 当前边界
-C1 建立 Flutter 侧 drift 数据库骨架，C2 新增文本阅读主链路核心表 schema，C3 新增文本阅读链路剩余表 schema，C4 实现核心 DAO batch 1。当前仍不迁移 Room v89 全量表结构，不实现 Repository，不读取旧 Android 数据库，不执行 LegacyDbImporter，不写入真实业务数据。
+C1 建立 Flutter 侧 drift 数据库骨架，C2 新增文本阅读主链路核心表 schema，C3 新增文本阅读链路剩余表 schema，C4 实现核心 DAO batch 1，C5 实现 DAO batch 2（高级查询、分页、聚合、批量操作）。当前仍不迁移 Room v89 全量表结构，不实现 Repository，不读取旧 Android 数据库，不执行 LegacyDbImporter，不写入真实业务数据。
 
 ## 文件与路径
 - 数据库文件名：`legado_flutter.sqlite`
@@ -134,7 +134,6 @@ C6 为文本阅读主链路引入了 typed TypeConverter 和 freezed 嵌套模�
 
 ## 当前不包含
 当前不包含以下内容：
-- DAO batch 2（C5，C3 剩余表的高级查询/分页/聚合）
 - Repository
 - LegacyDbImporter（C9）
 - 旧 Android 数据库读取
@@ -142,6 +141,48 @@ C6 为文本阅读主链路引入了 typed TypeConverter 和 freezed 嵌套模�
 - 网络 / JS / 规则引擎 / 阅读器
 - 漫画、音频、视频、TTS、弹幕、歌词相关业务逻辑
 - HttpTTS、字典、规则订阅、RSS 相关表
+
+## C5 DAO batch 2（高级查询/分页/聚合/批量操作）
+C5 为 C4 已有的 15 个 DAO 添加了高级查询能力，不新增表、不新增 DAO、不修改 schema。
+
+### BookDao C5 新增
+- `page`：分页查询（limit/offset）
+- `findByName`：按书名批量查询
+- `getBookByFileName`：按本地文件名查询
+- `webBooks`：网络书籍（origin 非 local）
+- `hasUpdateBooks`：可更新的网络书籍
+- `lastReadBook`：最近阅读的文本类型书籍
+- `getByTypeOnLine`：按类型查询非本地书籍
+- `getAllUseBookSource`：join 查询正在使用的书源（去重）
+- `replaceBook`：事务替换书籍（delete + insert）
+- `hasFile`：检查文件是否已存在
+
+### BookSourceDao C5 新增
+- `page`：分页查询（支持 onlyEnabled）
+- `hasDuplicateOrder`：重复排序值检测
+- `allGroups` / `allEnabledGroups`：分组去重 + 拆分 + 排序（简化中文排序）
+- `allLogin`：有登录 URL 的书源
+- `getEnabledByType`：按类型查询启用的书源
+- `getBookSourceAddBook`：按启用的 URL 查询
+- `enableList` / `enableExploreList`：批量启用/禁用（事务）
+- `upOrderList` / `upGroupList`：批量更新排序/分组（batch）
+- `allEnabledExplore`：启用的发现书源
+- `allNoGroup`：未分组书源快照
+
+### SearchBookDao C5 新增
+- `changeSourceByGroup`：按分组换源 join 查询（originOrder 被 customOrder 覆盖）
+- `changeSourceSearch`：换源 + 关键词搜索
+- `getEnableHasCover`：启用且有封面的搜索结果
+
+### ReadRecordDao C5 新增
+- `allShow`：按 bookName 聚合（sum(readTime) + max(lastRead)），返回 `ReadRecordShow`
+- `search`：聚合 + 关键词过滤
+
+### 其他 DAO C5 新增
+- CookieDao：`getOkHttpCookies` / `deleteOkHttp`（URL 含 `|` 的 OkHttp 格式 cookie）
+- CacheDao：`deleteSourceVariables`（按 key 前缀模式批量清理书源变量缓存）
+- BookGroupDao：`canAddGroup`（分组数 < 64）/ `getUnusedId`（最小未使用正整数 ID）
+- ReplaceRuleDao：`findByIds`（批量查询）/ `summary`（未启用数 = COUNT - SUM(enabled)）/ `noGroup`（快照）
 
 ## 测试
 新增测试覆盖：
@@ -175,3 +216,12 @@ C6 为文本阅读主链路引入了 typed TypeConverter 和 freezed 嵌套模�
   - SearchKeywordDao：CRUD、去重、清空
   - ReadRecordDao：按 (deviceId, bookName) upsert、按 bookName 查询
   - ReadingProgressDao：按 bookUrl upsert、watch
+- C5 DAO batch 2 高级查询/分页/聚合/批量操作（31 个测试）：
+  - BookDao：分页 page、批量 findByName、getBookByFileName、webBooks、hasUpdateBooks、lastReadBook、getByTypeOnLine、getAllUseBookSource join、replaceBook 事务、hasFile
+  - BookSourceDao：分页 page、hasDuplicateOrder、allGroups 去重排序、allLogin、getEnabledByType、enableList 批量、upOrderList 批量、upGroupList 批量、allNoGroup
+  - SearchBookDao：changeSourceByGroup join、getEnableHasCover join
+  - ReadRecordDao：allShow 聚合、search 聚合
+  - CookieDao：getOkHttpCookies、deleteOkHttp
+  - CacheDao：deleteSourceVariables 批量清理
+  - BookGroupDao：canAddGroup、getUnusedId
+  - ReplaceRuleDao：findByIds、summary 聚合、noGroup

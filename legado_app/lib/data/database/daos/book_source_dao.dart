@@ -227,4 +227,149 @@ class BookSourceDao extends DatabaseAccessor<AppDatabase>
     return (update(bookSources)..where((t) => t.sourceUrl.equals(sourceUrl)))
         .write(BookSourcesCompanion(sourceGroup: Value<String?>(sourceGroup)));
   }
+
+  // ---- C5 高级查询 ----
+
+  /// 分页查询全部书源（对应 Android 分页能力）。
+  Future<List<BookSource>> page({
+    required int limit,
+    int offset = 0,
+    bool onlyEnabled = false,
+  }) {
+    final query = select(bookSources);
+    if (onlyEnabled) {
+      query.where((t) => t.enabled.equals(1));
+    }
+    query.orderBy([(t) => OrderingTerm.asc(t.customOrder)]);
+    query.limit(limit, offset: offset);
+    return query.get();
+  }
+
+  /// 是否存在重复排序值（对应 Android `hasDuplicateOrder`）。
+  Future<bool> hasDuplicateOrder() async {
+    final rows = await (select(
+      bookSources,
+    )).map((row) => row.customOrder).get();
+    return rows.toSet().length != rows.length;
+  }
+
+  /// 所有分组字符串去重 + 拆分 + 排序（对应 Android `allGroups`）。
+  ///
+  /// Flutter 简化：中文排序使用默认 String.compareTo，不实现 Android 的
+  /// `cnCompare`（pinyin 排序）。见 known_differences D52。
+  Future<List<String>> allGroups() async {
+    final raw = await allGroupsUnProcessed();
+    return _dedupAndSortGroups(raw);
+  }
+
+  /// 启用书源的所有分组去重 + 拆分 + 排序（对应 Android `allEnabledGroups`）。
+  Future<List<String>> allEnabledGroups() async {
+    final rows =
+        await (select(bookSources)..where(
+              (t) =>
+                  t.enabled.equals(1) &
+                  t.sourceGroup.isNotNull() &
+                  t.sourceGroup.equals('').not(),
+            ))
+            .map((row) => row.sourceGroup)
+            .get();
+    return _dedupAndSortGroups(rows.whereType<String>().toList());
+  }
+
+  /// 有登录 URL 的书源（对应 Android `allLogin`）。
+  Future<List<BookSource>> allLogin() {
+    return (select(bookSources)
+          ..where((t) => t.loginUrl.isNotNull() & t.loginUrl.equals('').not()))
+        .get();
+  }
+
+  /// 按类型查询启用的书源（对应 Android `getEnabledByType`）。
+  Future<List<BookSource>> getEnabledByType(BookSourceType type) {
+    return (select(bookSources)
+          ..where(
+            (t) => t.enabled.equals(1) & t.sourceType.equals(type.intValue),
+          )
+          ..orderBy([(t) => OrderingTerm.asc(t.customOrder)]))
+        .get();
+  }
+
+  /// 按启用的 URL 查询书源（对应 Android `getBookSourceAddBook`）。
+  Future<BookSource?> getBookSourceAddBook(String baseUrl) {
+    return (select(bookSources)
+          ..where((t) => t.enabled.equals(1) & t.sourceUrl.equals(baseUrl)))
+        .getSingleOrNull();
+  }
+
+  /// 批量启用/禁用（对应 Android `enable(enable, list)` 事务）。
+  Future<void> enableList(List<String> sourceUrls, bool enable) async {
+    await (update(bookSources)..where((t) => t.sourceUrl.isIn(sourceUrls)))
+        .write(BookSourcesCompanion(enabled: Value<bool>(enable)));
+  }
+
+  /// 批量启用/禁用发现（对应 Android `enableExplore(enable, list)` 事务）。
+  Future<void> enableExploreList(List<String> sourceUrls, bool enable) async {
+    await (update(bookSources)..where((t) => t.sourceUrl.isIn(sourceUrls)))
+        .write(BookSourcesCompanion(enabledExplore: Value<bool>(enable)));
+  }
+
+  /// 批量更新排序（对应 Android `upOrder(list)` 事务）。
+  Future<void> upOrderList(Map<String, int> sourceUrlToOrder) async {
+    await batch((batch) {
+      for (final entry in sourceUrlToOrder.entries) {
+        batch.update(
+          bookSources,
+          BookSourcesCompanion(customOrder: Value<int>(entry.value)),
+          where: (t) => t.sourceUrl.equals(entry.key),
+        );
+      }
+    });
+  }
+
+  /// 批量更新分组（对应 Android `upGroup(list)` 事务）。
+  Future<void> upGroupList(Map<String, String?> sourceUrlToGroup) async {
+    await batch((batch) {
+      for (final entry in sourceUrlToGroup.entries) {
+        batch.update(
+          bookSources,
+          BookSourcesCompanion(sourceGroup: Value<String?>(entry.value)),
+          where: (t) => t.sourceUrl.equals(entry.key),
+        );
+      }
+    });
+  }
+
+  /// 启用的发现书源（对应 Android `flowEnabledExplore`）。
+  Future<List<BookSource>> allEnabledExplore() {
+    return (select(bookSources)
+          ..where((t) => t.enabledExplore.equals(1))
+          ..orderBy([(t) => OrderingTerm.asc(t.customOrder)]))
+        .get();
+  }
+
+  /// 未分组书源快照（对应 Android `allNoGroup`）。
+  Future<List<BookSource>> allNoGroup() {
+    return (select(bookSources)..where(
+          (t) =>
+              t.sourceGroup.isNull() |
+              t.sourceGroup.equals('') |
+              t.sourceGroup.like('%未分组%'),
+        ))
+        .get();
+  }
+}
+
+/// 将分组字符串列表去重 + 拆分 + 排序。
+///
+/// Flutter 简化：使用默认 String.compareTo 排序，不实现 Android 的
+/// `cnCompare`（拼音排序）。见 known_differences D52。
+List<String> _dedupAndSortGroups(List<String> raw) {
+  final groups = <String>{};
+  for (final groupStr in raw) {
+    if (groupStr.trim().isEmpty) continue;
+    for (final part in groupStr.split(RegExp(r'[,，;；]'))) {
+      final trimmed = part.trim();
+      if (trimmed.isNotEmpty) groups.add(trimmed);
+    }
+  }
+  return groups.toList()..sort();
 }

@@ -191,4 +191,33 @@ class ReplaceRuleDao extends DatabaseAccessor<AppDatabase>
   Future<int> deleteRule(ReplaceRule rule) {
     return (delete(replaceRules)..where((t) => t.id.equals(rule.id))).go();
   }
+
+  // ---- C5 高级查询 ----
+
+  /// 按 ID 批量查询（对应 Android `findByIds`）。
+  Future<List<ReplaceRule>> findByIds(List<int> ids) {
+    return (select(replaceRules)..where((t) => t.id.isIn(ids))).get();
+  }
+
+  /// 未启用规则数（对应 Android `summary`，COUNT - SUM(isEnabled)）。
+  Future<int> summary() async {
+    final countExpr = replaceRules.id.count();
+    final enabledSum = replaceRules.enabled.sum();
+    final row =
+        await (selectOnly(
+          replaceRules,
+        )..addColumns([countExpr, enabledSum])).map((row) {
+          final count = row.read(countExpr) ?? 0;
+          final enabled = row.read(enabledSum) ?? 0;
+          return count - enabled;
+        }).getSingle();
+    return row;
+  }
+
+  /// 未分组规则快照（对应 Android `noGroup`）。
+  Future<List<ReplaceRule>> noGroup() {
+    return (select(
+      replaceRules,
+    )..where((t) => t.group.isNull() | t.group.equals(''))).get();
+  }
 }

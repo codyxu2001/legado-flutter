@@ -7,7 +7,7 @@ part of '../app_database.dart';
 /// - 分组关系由独立表 `book_group_members` 维护（Android 用 `group` 位标记），
 ///   `watchByGroup` 经 join 查询，`upGroup`/`removeGroup` 操作成员表。
 /// - 范围 v2 仅文本阅读主链路；`flowAudio`/`flowVideo` 等 out-of-scope 方法未实现。
-@DriftAccessor(tables: <Type>[Books, BookGroupMembers])
+@DriftAccessor(tables: <Type>[Books, BookGroupMembers, BookSources])
 class BookDao extends DatabaseAccessor<AppDatabase> with _$BookDaoMixin {
   BookDao(super.db);
 
@@ -185,5 +185,114 @@ class BookDao extends DatabaseAccessor<AppDatabase> with _$BookDaoMixin {
     return (delete(
       bookGroupMembers,
     )..where((t) => t.groupId.equals(groupId))).go();
+  }
+
+  // ---- C5 高级查询 ----
+
+  /// 分页查询书架书籍（对应 Android 分页能力）。
+  ///
+  /// 按 `lastReadTime` 倒序，返回 [limit] 条，跳过 [offset] 条。
+  Future<List<Book>> page({required int limit, int offset = 0}) {
+    return (select(books)
+          ..orderBy([(t) => OrderingTerm.desc(t.lastReadTime)])
+          ..limit(limit, offset: offset))
+        .get();
+  }
+
+  /// 按书名批量查询（对应 Android `findByName`）。
+  Future<List<Book>> findByName(List<String> names) {
+    return (select(books)..where((t) => t.name.isIn(names))).get();
+  }
+
+  /// 按本地文件名查询（对应 Android `getBookByFileName`）。
+  Future<Book?> getBookByFileName(String fileName) {
+    return (select(
+      books,
+    )..where((t) => t.originName.equals(fileName))).getSingleOrNull();
+  }
+
+  /// 网络书籍（origin 非 local，对应 Android `webBooks`）。
+  Future<List<Book>> webBooks() {
+    return (select(books)..where(
+          (t) => t.origin.equals('local').not() & t.origin.equals('').not(),
+        ))
+        .get();
+  }
+
+  /// 可更新的网络书籍（对应 Android `hasUpdateBooks`）。
+  Future<List<Book>> hasUpdateBooks() {
+    return (select(books)..where(
+          (t) =>
+              t.origin.equals('local').not() &
+              t.origin.equals('').not() &
+              t.canUpdate.equals(1),
+        ))
+        .get();
+  }
+
+  /// 最近阅读的文本类型书籍（对应 Android `lastReadBook`）。
+  Future<Book?> lastReadBook() {
+    return (select(books)
+          ..where((t) => t.type.equals(BookSourceType.text.intValue))
+          ..orderBy([(t) => OrderingTerm.desc(t.lastReadTime)])
+          ..limit(1))
+        .getSingleOrNull();
+  }
+
+  /// 按类型查询非本地书籍（对应 Android `getByTypeOnLine`）。
+  Future<List<Book>> getByTypeOnLine(BookSourceType type) {
+    return (select(books)..where(
+          (t) => t.type.equals(type.intValue) & t.origin.equals('local').not(),
+        ))
+        .get();
+  }
+
+  /// 全部正在使用的书源（对应 Android `getAllUseBookSource`）。
+  ///
+  /// Join `books` → `book_sources`，返回去重后的 `BookSource` 列表。
+  /// 排除 local / webDav origin。
+  Future<List<BookSource>> getAllUseBookSource() async {
+    final query = select(bookSources).join(<Join<HasResultSet, dynamic>>[
+      innerJoin(books, books.origin.equalsExp(bookSources.sourceUrl)),
+    ]);
+    query.where(
+      books.origin.like('local%').not() & books.origin.like('webDav%').not(),
+    );
+    query.groupBy([bookSources.sourceUrl]);
+    query.orderBy([OrderingTerm.asc(bookSources.customOrder)]);
+    final rows = await query.map((row) => row.readTable(bookSources)).get();
+    // 去重（groupBy 已处理，但 safety net）
+    final seen = <String>{};
+    return rows
+        .where((source) {
+          if (seen.contains(source.sourceUrl)) return false;
+          seen.add(source.sourceUrl);
+          return true;
+        })
+        .toList(growable: false);
+  }
+
+  /// 替换书籍（对应 Android `replace` 事务）。
+  Future<void> replaceBook(Book oldBook, Book newBook) async {
+    await transaction(() async {
+      await (delete(
+        books,
+      )..where((t) => t.bookUrl.equals(oldBook.bookUrl))).go();
+      await into(books).insert(newBook, mode: InsertMode.insertOrReplace);
+    });
+  }
+
+  /// 检查文件是否已存在（对应 Android `hasFile`）。
+  Future<bool> hasFile(String fileName) async {
+    final row =
+        await (select(books)..where(
+              (t) =>
+                  t.originName.equals(fileName) |
+                  (t.origin.like('local%').not() &
+                      t.origin.like('%$fileName%')),
+            ))
+            .map((row) => const Constant<int>(1))
+            .getSingleOrNull();
+    return row != null;
   }
 }

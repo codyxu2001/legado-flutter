@@ -42,4 +42,16 @@ class CookieDao extends DatabaseAccessor<AppDatabase> with _$CookieDaoMixin {
   Future<int> clearAll() {
     return delete(cookies).go();
   }
+
+  // ---- C5 高级查询 ----
+
+  /// 获取 OkHttp 格式 cookie（URL 含 `|`，对应 Android `getOkHttpCookies`）。
+  Future<List<Cooky>> getOkHttpCookies() {
+    return (select(cookies)..where((t) => t.url.like('%|%'))).get();
+  }
+
+  /// 删除 OkHttp 格式 cookie（对应 Android `deleteOkHttp`）。
+  Future<int> deleteOkHttp() {
+    return (delete(cookies)..where((t) => t.url.like('%|%'))).go();
+  }
 }

@@ -429,6 +429,43 @@
 - 降级/替代方案：DAO 删除方法重命名为 `deleteByKey`/`deleteByUrl`/`deleteById`/`deleteByBookUrl` 等。
 - 状态：已确认（C4 实现）。
 
+## 第七阶段补充：C5 DAO batch 2 实现差异
+
+### [D52] 中文分组排序简化（C5 记录）
+- 差异点：Android `BookSourceDao.allGroups()` / `ReplaceRuleDao.allGroups()` 使用 `cnCompare`（pinyin 排序），Flutter 使用默认 `String.compareTo`。
+- 影响平台：五平台（仅排序顺序，无运行时差异）
+- 影响：分组列表的排序顺序可能与 Android 不一致（如中文字符按 Unicode 而非拼音排序）。
+- 降级/替代方案：后续如需 pinyin 排序，可引入 `pinyin` package；当前简化处理。
+- 状态：已确认（C5 实现）。
+
+### [D53] BookSourcePart 视图未实现（C5 记录）
+- 差异点：Android `BookSourceDao` 查询 `book_sources_part` 视图（BookSourcePart 的投影），Flutter 直接查 `book_sources` 表返回完整 `BookSource` 行。
+- 影响平台：五平台
+- 影响：Flutter 返回的数据行包含完整字段，Android 只返回部分字段。对 DAO/API 调用方无影响（完整数据是超集）。
+- 降级/替代方案：Flutter 不创建视图，直接查完整行；如需投影可后续添加 drift view。
+- 状态：已确认（C5 实现）。
+
+### [D54] BookGroup 位标记分组分发未实现（C5 记录）
+- 差异点：Android `BookDao.flowByGroup(groupId)` 用位标记分发查询（root/all/local/audio/video/netNone 等虚分组），Flutter 用 `book_group_members` 表替代位标记，不实现虚分组分发。
+- 影响平台：五平台
+- 影响：Flutter 不支持 `BookGroup.IdRoot`/`IdAll`/`IdLocal`/`IdAudio`/`IdVideo` 等虚分组查询。书架分组逻辑需在 Repository/UI 层自行组合查询。
+- 降级/替代方案：Repository/UI 层用 `watchAll()` + Dart 端过滤实现虚分组语义。
+- 状态：已确认（C5 实现）。
+
+### [D55] drift `selectOnly` 不支持 `having` 子句（C5 记录）
+- 差异点：drift 的 `selectOnly` / `JoinedSelectStatement` 不直接支持 SQL `HAVING` 子句。Android Room 可直接用 `@Query` 写 `HAVING`。
+- 影响平台：五平台
+- 影响：需要 HAVING 的查询需改用 Dart 端过滤或 `customSelect` 原始 SQL。C5 `hasDuplicateOrder` 改为查全部 customOrder 后在 Dart 端去重比较。
+- 降级/替代方案：使用 `customSelect` 原始 SQL 或 Dart 端过滤。
+- 状态：已确认（C5 实现）。
+
+### [D56] ReadRecordShow 聚合结果为独立 Dart 类（C5 记录）
+- 差异点：Android `ReadRecordShow` 是 Room `@DatabaseView` 查询结果（对应 SQL 视图），Flutter 的 `ReadRecordShow` 是独立 Dart 类（非 drift 生成），由 `selectOnly` + `groupBy` + 聚合表达式构造。
+- 影响平台：五平台
+- 影响：Flutter 的 `ReadRecordShow` 不可直接 update/insert/delete（Android 的也不可，因为它是视图投影）。
+- 降级/替代方案：独立 Dart 类，无 drift 注解，仅用于查询结果传递。
+- 状态：已确认（C5 实现）。
+
 ## 归档差异（Closed by scope reduction）
 > 保留记录，标注关闭原因；不删除。
 

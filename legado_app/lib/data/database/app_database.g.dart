@@ -15823,6 +15823,7 @@ mixin _$BookDaoMixin on DatabaseAccessor<AppDatabase> {
   $BookGroupsTable get bookGroups => attachedDatabase.bookGroups;
   $BookGroupMembersTable get bookGroupMembers =>
       attachedDatabase.bookGroupMembers;
+  $BookSourcesTable get bookSources => attachedDatabase.bookSources;
   BookDaoManager get managers => BookDaoManager(this);
 }
 
@@ -15838,6 +15839,8 @@ class BookDaoManager {
         _db.attachedDatabase,
         _db.bookGroupMembers,
       );
+  $$BookSourcesTableTableManager get bookSources =>
+      $$BookSourcesTableTableManager(_db.attachedDatabase, _db.bookSources);
 }
 
 mixin _$BookChapterContentDaoMixin on DatabaseAccessor<AppDatabase> {
