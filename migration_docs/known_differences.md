@@ -579,5 +579,21 @@
 | D40 BackstageWebView 桌面 headless | 保留（书源登录/调试必需） |
 | D43 Linux MPRIS/DBus/Wayland 托盘 | 部分关闭：MPRIS(MediaSession) Closed by scope reduction；托盘保留（Web 服务/后台） |
 
+## 第七阶段补充：D11 RegexParser 实现差异
+
+### [D52] RegexParser 三方法语义与 AnalyzeByRegex 映射
+- 差异点：原 Android `AnalyzeByRegex` 仅提供 `getElement`/`getElements` 两个方法（返回组列表），不提供 `getString`/`getStringList`；`AnalyzeRule.getStringList` 中 Regex 模式实际走 `else -> rule`（返回规则字符串本身），未调用 AnalyzeByRegex。D11 的 RegexParser 为对齐 D7 Parser 抽象（getString/getStringList/getElements 三方法），为 Regex 模式补齐了 getString/getStringList 语义。
+- 影响平台：五平台
+- 影响：RegexParser.getString 返回末尾正则首个匹配（有捕获组返回组 1，否则返回组 0）；getStringList 返回所有匹配的组 1/组 0。与原 Android `AnalyzeRule.getStringList` 对 Regex 的 `else -> rule` 行为不同——原行为几乎不使用 Regex getStringList，D11 补齐为可用语义，后续 F1 AnalyzeRule 实现时需确认是否保留此增强。
+- 降级/替代方案：保留 D11 增强语义；若 F1 发现书源依赖原 `else -> rule` 行为，在 AnalyzeRule 层单独处理，不影响 RegexParser。
+- 状态：已确认（D11 实现）。
+
+### [D53] RegexParser getElements 对齐 AnalyzeByRegex.getElements
+- 差异点：D11 `getElements` 对齐 `AnalyzeByRegex.getElements`，末尾正则每条匹配返回全部捕获组 `[0..groupCount]`（组 0 = 整段匹配，未参与的可选组返回空字符串 `''`），与 Java `resM.group(g) ?: ""` 行为一致。
+- 影响平台：五平台
+- 影响：无行为差异，一比一对齐。
+- 降级/替代方案：无需。
+- 状态：已确认（D11 实现）。
+
 ## 仍然有效（新范围内保留）的差异
 D01 Cronet、D02 Firebase 桌面、D03 QS 磁贴、D04 S Pen、D05 电池白名单、D06 iOS 不可自更新、D07 rar/7z、D08 AVIF（仅阅读封面，非漫画）、D09 BackstageWebView 桌面（书源登录/调试）、D10 ContentProvider 桌面 IPC、D13 文件路径/权限、D14 前台服务/保活（仅下载/缓存/Web 服务/导入导出）、D16 多图标、D17 cleartext/ATS、D18 桌面代理、D19 JS 引擎行为、D20 XPath/正则方言、D21 Web 服务防火墙、D22 Linux 桌面环境（托盘/依赖）、D23 阅读器自研、D24 sora→Flutter 编辑器、D25 VectorDrawable、D26 Preference XML、D29 阅读菜单浮层、D30 自定义控件、D32 JsExtensions 102 方法、D33 Room v89、D34 协程取消、D35 Int64 精度、D36 状态管理、D37 阅读器纯 Dart 自绘、D38 flutter_js 桌面、D39 桌面 WebView、D41 audio_service 桌面(Closed)、D42 桌面 ExternalApi HTTP、D44 PROCESS_TEXT 桌面、D45 旧库导入。

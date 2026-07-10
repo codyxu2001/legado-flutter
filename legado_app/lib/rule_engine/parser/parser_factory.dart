@@ -2,6 +2,7 @@ import 'jsonpath_parser.dart';
 import 'jsoup_parser.dart';
 import 'parser.dart';
 import 'parser_mode.dart';
+import 'regex_parser.dart';
 import 'rule_prefix.dart';
 import 'xpath_parser.dart';
 
@@ -110,9 +111,9 @@ class ParserFactory {
   /// - D8: JSoupParser（defaultMode）
   /// - D9: XPathParser（xpath）
   /// - D10: JsonPathParser（json）
+  /// - D11: RegexParser（regex）
   ///
-  /// 待实现：
-  /// - D11: RegexParser
+  /// `js` / `webJs` 模式不走 Parser，调用时抛 [ParserException]。
   Parser parserFor(ParserMode mode, Object content) {
     switch (mode) {
       case ParserMode.defaultMode:
@@ -122,7 +123,7 @@ class ParserFactory {
       case ParserMode.json:
         return JsonPathParser(content);
       case ParserMode.regex:
-        throw ParserException('RegexParser 未实现，见 D11 batch', mode: mode);
+        return RegexParser(content);
       case ParserMode.js:
         throw ParserException(
           'js 模式不走 Parser，应由 AnalyzeRule 委托 ScriptEngine 执行',

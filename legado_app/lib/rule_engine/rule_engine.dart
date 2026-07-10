@@ -10,6 +10,7 @@ export 'parser/jsoup_parser.dart';
 export 'parser/parser.dart';
 export 'parser/parser_factory.dart';
 export 'parser/parser_mode.dart';
+export 'parser/regex_parser.dart';
 export 'parser/rule_prefix.dart';
 export 'parser/xpath_parser.dart';
 export 'request_method.dart';

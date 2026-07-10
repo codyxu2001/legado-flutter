@@ -61,7 +61,7 @@
 | D8 | JSoup parser | P0 | done | D7 | F1 | migration_progress,known_diff | D20 |
 | D9 | XPath parser | P1 | done | D7 | F1 | migration_progress,known_diff | 完成 2026-07-10；xpath_selector_html_parser + 规则分割(&&/||/%%)；D20 方言差异 |
 | D10 | JsonPath parser | P0 | done | D7 | F1 | migration_progress | |
-| D11 | Regex parser | P0 | pending | D7 | F1 | migration_progress,known_diff | D20 |
+| D11 | Regex parser | P0 | done | D7 | F1 | migration_progress,known_diff | 完成 2026-07-10；RegexParser + 链式 && + D20 错误处理 |
 
 ## E. JS 引擎阶段（最高风险）
 | Batch | 名称 | 优先级 | 状态 | 依赖 | 阻塞项 | 产出文档 | 备注 |
@@ -1479,3 +1479,43 @@
 - 原项目影响：未修改/删除原 Android 项目任何文件（仅只读参考 AnalyzeByJSonPath.kt、RuleAnalyzer.kt）
 - 回滚方式：删除 jsonpath_parser.dart；还原 parser_factory.dart/rule_engine.dart/parser_factory_test.dart；移除 pubspec.yaml 中 json_path 依赖；删除 jsonpath_parser_test.dart；还原 migration_progress.md D10 行
 - 风险：低（纯解析，无副作用）；合并冲突风险低（仅新增文件 + 修改 parserFactory 一行 + barrel export + progress.md）
+
+## D11 执行记录（done）
+- 完成时间：2026-07-10
+- worktree：`/home/mi/disk/legado_d11_regex_parser`（branch `batch/d11-regex-parser`）
+- 对齐 Android 源：`model/analyzeRule/AnalyzeByRegex.kt`、`AnalyzeRule.kt`（`rule.splitNotBlank("&&")` 调用点）。
+- 新增文件：
+  - `legado_app/lib/rule_engine/parser/regex_parser.dart`：RegexParser 实现 Parser 抽象
+  - `legado_app/test/rule_engine/parser/regex_parser_test.dart`：29 个测试（getString/getStringList/getElements + 链式 && + 错误处理 + Parser 接口）
+- 修改文件：
+  - `legado_app/lib/rule_engine/parser/parser_factory.dart`：parserFor 的 regex 分支由 stub 改为返回 RegexParser
+  - `legado_app/lib/rule_engine/rule_engine.dart`：barrel 导出 regex_parser
+  - `legado_app/test/rule_engine/parser/parser_factory_test.dart`：regex stub 测试改为期望返回 RegexParser
+  - `migration_docs/migration_progress.md`：D11 状态 pending→done + 本执行记录
+- 实现内容：
+  - 基于 Dart `RegExp` 对齐 Java `java.util.regex.Pattern`
+  - 三方法语义：
+    - getString：末尾正则首个匹配；有捕获组返回组 1，否则返回组 0（整段匹配）
+    - getStringList：末尾正则所有匹配；有捕获组返回每条组 1，否则返回组 0
+    - getElements：对齐 `AnalyzeByRegex.getElements`，末尾正则每条匹配返回全部捕获组 `[0..groupCount]`
+  - 链式 `&&` 规则：对应 Kotlin `rule.splitNotBlank("&&")`；非末尾正则拼接所有整段匹配后传入下一条（对齐 AnalyzeByRegex 递归行为）
+  - 空白规则段过滤（对齐 splitNotBlank）
+  - 非 String 内容自动 toString
+  - D20 不兼容方言处理：正则编译失败抛 ParserException（mode=regex），由上层决定 JS 兜底
+- 明确未实现：
+  - JSoupParser（D8）、XPathParser（D9）、JsonPathParser（D10）
+  - AnalyzeRule（F1）主链路、`{{...}}` eval 块、`@get` 变量获取、`##` 替换
+  - JS/WebJs 模式执行（由 ScriptEngine 处理）
+  - 真实网络请求、数据库 schema 未修改
+- 执行过的命令：
+  - `flutter pub get`（成功）
+  - `dart format lib test integration_test tool`（成功，2 changed）
+  - `flutter analyze`（成功，No issues found!）
+  - `flutter test`（成功，419/419 passed；新增 29 个 D11 测试）
+  - `dart run tool/check_module_boundaries.dart`（成功，module boundaries: OK no violations）
+  - `git diff --check`（成功）
+- 未执行检查及原因：未执行 build_runner（D11 无 drift/freezed codegen）；未执行五平台 build（D11 不要求）
+- 原项目影响：未修改/删除原 Android 项目任何文件（仅只读参考 AnalyzeByRegex.kt / AnalyzeRule.kt）
+- 新增依赖：无（Dart `RegExp` 为内置）
+- 回滚方式：删除 regex_parser.dart 与 regex_parser_test.dart；还原 parser_factory.dart 的 regex 分支为 stub；还原 rule_engine.dart barrel；还原 parser_factory_test.dart 的 regex 测试为 stub 期望；还原 migration_progress.md D11 行
+- 风险：低（纯 Dart RegExp，无副作用）；合并冲突风险低（仅 parser_factory.dart 与其他 parser batch 共享，合并时需注意 regex 分支已实现）
