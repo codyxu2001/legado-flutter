@@ -51,8 +51,8 @@
 ## D. 网络与解析基础阶段
 | Batch | 名称 | 优先级 | 状态 | 依赖 | 阻塞项 | 产出文档 | 备注 |
 |---|---|---|---|---|---|---|---|
-| D1 | dio 网络骨架 | P0 | pending | A3 | D2-D6,E5 | migration_progress | |
-| D2 | interceptor | P0 | pending | D1 | D3 | migration_progress | |
+| D1 | dio 网络骨架 | P0 | done | A3 | D2-D6,E5 | migration_progress | 完成 2026-07-10；createDio + RetryInterceptor |
+| D2 | interceptor | P0 | done | D1 | D3 | migration_progress | 完成 2026-07-10；5 拦截器链 |
 | D3 | cookie 持久化 | P0 | pending | C4,D1 | E5,H5 | migration_progress | |
 | D4 | proxy/TLS/cleartext/ATS | P0 | pending | D1 | F | migration_progress,known_diff | D17,D18 |
 | D5 | crypto/encode | P0 | pending | A3 | E6 | migration_progress | hutool 对齐 |
@@ -1069,3 +1069,40 @@
 - 未执行检查及原因：未执行五平台 build（C3 不要求）；未读取旧 Android 数据库；未实现 DAO/Repository
 - 原项目影响：未修改/删除原 Android 项目任何文件
 - 回滚方式：删除 C3 table 文件；还原 database_constants/app_database/database_migrations/database_di_test/docs 至 C2 状态；重新运行 `dart run build_runner build`
+
+---
+
+## D2 执行记录（done）
+- 完成时间：2026-07-10
+- 分支：batch/d2-interceptors
+- 基于 D1 dio 骨架，实现 dio 拦截器链（Decompress/Exception/Log/Retry/Header）。
+- 对齐 Android 源：`help/http/DecompressInterceptor.kt`、`OkHttpExceptionInterceptor.kt`、`OkhttpUncaughtExceptionHandler.kt`、`HttpHelper.kt`（UA/Header 拦截器部分）。
+- 新增文件：
+  - `legado_app/lib/network/network_constants.dart`（共享常量，消除循环导入）
+  - `legado_app/lib/network/interceptors/decompress_interceptor.dart`（透明 gzip/deflate）
+  - `legado_app/lib/network/interceptors/exception_interceptor.dart`（异常规范化）
+  - `legado_app/lib/network/interceptors/header_interceptor.dart`（默认 UA/Keep-Alive/Cache-Control）
+  - `legado_app/lib/network/interceptors/log_interceptor.dart`（全链路日志，可注入 logger）
+  - `legado_app/lib/network/interceptors/retry_interceptor.dart`（从 dio_client.dart 迁移）
+  - `legado_app/lib/network/interceptors/interceptors.dart`（barrel export）
+  - `legado_app/test/network/interceptors/decompress_interceptor_test.dart`
+  - `legado_app/test/network/interceptors/exception_interceptor_test.dart`
+  - `legado_app/test/network/interceptors/header_interceptor_test.dart`
+  - `legado_app/test/network/interceptors/log_interceptor_test.dart`
+  - `legado_app/test/network/interceptors/retry_interceptor_test.dart`（含 mock adapter 重试验证）
+- 修改文件：
+  - `legado_app/lib/network/dio_client.dart`（组装完整拦截器链，移除内联 RetryInterceptor）
+  - `legado_app/lib/network/network.dart`（barrel 导出 interceptors + constants）
+  - `legado_app/test/network/dio_client_test.dart`（新增拦截器链顺序验证）
+- 拦截器链顺序：NetworkLogInterceptor → ExceptionInterceptor → RetryInterceptor → HeaderInterceptor → DecompressInterceptor
+- 明确未实现：cookie 持久化（D3）、proxy/TLS/cleartext/ATS（D4）、AnalyzeUrl（D6）、真实书源搜索/正文抓取/规则解析/JS/WebView
+- 执行过的命令：
+  - `flutter pub get`（成功）
+  - `dart format lib test integration_test tool`（成功）
+  - `flutter analyze`（成功，No issues found!）
+  - `flutter test`（277/277 通过）
+  - `dart run tool/check_module_boundaries.dart`（成功，module boundaries: OK）
+  - `git diff --check`（成功）
+- 未执行检查及原因：未执行 build_runner（D2 不涉及 drift/codegen）；未执行五平台 build（D2 不要求）
+- 原项目影响：未修改/删除原 Android 项目任何文件（仅只读参考）
+- 回滚方式：删除 interceptors/ 目录与 network_constants.dart；还原 dio_client.dart/network.dart/dio_client_test.dart 至 D1 状态
