@@ -1,5 +1,7 @@
 import 'package:drift/drift.dart';
 
+import '../converters/book_source_type.dart';
+import '../converters/rule_type_converters.dart';
 import '../database_type_converters.dart';
 
 @TableIndex(name: 'idx_book_sources_source_url', columns: <Object>{#sourceUrl})
@@ -17,7 +19,9 @@ class BookSources extends Table {
 
   TextColumn get sourceGroup => text().nullable()();
 
-  IntColumn get sourceType => integer().withDefault(const Constant<int>(0))();
+  IntColumn get sourceType => integer()
+      .map(const BookSourceTypeConverter())
+      .withDefault(const Constant<int>(0))();
 
   IntColumn get enabled => integer()
       .map(const BoolIntConverter())
@@ -35,15 +39,15 @@ class BookSources extends Table {
   TextColumn get searchUrl => text().nullable()();
 
   TextColumn get ruleSearch =>
-      text().map(const JsonMapConverter()).nullable()();
+      text().map(const SearchRuleConverter()).nullable()();
 
   TextColumn get ruleBookInfo =>
-      text().map(const JsonMapConverter()).nullable()();
+      text().map(const BookInfoRuleConverter()).nullable()();
 
-  TextColumn get ruleToc => text().map(const JsonMapConverter()).nullable()();
+  TextColumn get ruleToc => text().map(const TocRuleConverter()).nullable()();
 
   TextColumn get ruleContent =>
-      text().map(const JsonMapConverter()).nullable()();
+      text().map(const ContentRuleConverter()).nullable()();
 
   TextColumn get exploreUrl => text().nullable()();
 

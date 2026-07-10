@@ -1,5 +1,6 @@
 import 'package:drift/drift.dart';
 
+import '../converters/book_source_type.dart';
 import '../database_type_converters.dart';
 import 'book_sources.dart';
 
@@ -21,7 +22,9 @@ class SearchBooks extends Table {
 
   TextColumn get originName => text().withDefault(const Constant<String>(''))();
 
-  IntColumn get type => integer().withDefault(const Constant<int>(0))();
+  IntColumn get type => integer()
+      .map(const BookSourceTypeConverter())
+      .withDefault(const Constant<int>(0))();
 
   TextColumn get name => text().withDefault(const Constant<String>(''))();
 

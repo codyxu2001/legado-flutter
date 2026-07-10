@@ -188,6 +188,7 @@
 3. **R3 Room v89 / drift migration / LegacyDbImporter**——27 实体/21 DAO/~34 迁移。HttpTTS（纯 TTS）表保留兼容但不暴露 UI；Book.ReadConfig 的 ttsEngine/openCredits/closeCredits/splitLongChapter 字段保留兼容不暴露 UI。LegacyDbImporter：导入旧库时跳过/忽略纯漫画/音视频数据（按表过滤），HttpTTS 表可选只读兼容，避免迁移失败。
    - C1 记录：本批只建立 drift skeleton，Flutter 新库 schemaVersion=1，未迁移 Room v89 表结构，未读取旧 Android 数据库，未实现 LegacyDbImporter。R3 风险仍保留给后续 C7/C8/C9 或计划指定批次。
    - C2 记录：已新增文本阅读主链路核心表，Flutter 新库 schemaVersion=2；仍未迁移 Room v89 全量表，未读取旧 Android 数据库，未实现 LegacyDbImporter。原 Android 位标记分组、正文文件缓存、章节表名差异已在 `database_schema.md` 记录，R3 风险继续保留给后续 C 批次。
+   - C6 记录：已实现 typed TypeConverter（规则子实体 freezed 模型 + BookSourceType 枚举 + ReadConfig），JSON 行为对齐 Gson（`include_if_null: false`），旧 `"null"` 字符串安全降级。仍未迁移 Room v89 迁移链，未实现 LegacyDbImporter。R3 风险继续保留给 C7-C9。
 4. **WebView / BackstageWebView（仅书源登录/调试）**——flutter_inappwebview 桌面 headless 待实测。
 5. **FileService / PathService**——SAF/sandbox/AppData/XDG + legacyDbPath。
 6. **BackgroundTaskService（仅下载/缓存/Web 服务/导入导出）**——非音视频/TTS 任务。

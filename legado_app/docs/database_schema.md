@@ -56,17 +56,19 @@
 ## 字段映射说明
 - 时间字段统一使用 `DateTimeMillisecondsConverter`。
 - 布尔字段使用 `BoolIntConverter`，保持 SQLite 0/1 语义。
-- 规则 JSON 字段使用 `JsonMapConverter` 存储，不引入业务 rule model。
+- 规则 JSON 字段使用 C6 typed TypeConverter 存储（`SearchRuleConverter` 等），对应 freezed 嵌套模型（`SearchRule` 等），对齐 Android Room TypeConverters 的 Gson JSON 格式。
+- 书源类型字段（`source_type`、`type`）使用 `BookSourceTypeConverter`，Dart 类型为 `BookSourceType` 枚举。
 - Int64 字段（`id`、`time` 等）使用 `int64()` drift 列类型。
 - `Book.group` 原 Android 是 `Long` 位标记；Flutter 保留 `books.group_id` + `book_group_members` 支持多分组。
 - 原 Android `chapters` 表在 Flutter 命名为 `book_chapters`。
-- `BookSource` 规则子实体（BookInfoRule/ContentRule/ExploreRule/SearchRule/TocRule/ReviewRule）作为 JSON 嵌套存储，与原 Room TypeConverters 一致。
+- `BookSource` 规则子实体（BookInfoRule/ContentRule/ExploreRule/SearchRule/TocRule/ReviewRule）作为 freezed 嵌套模型存储，与原 Room TypeConverters 一致；`include_if_null: false` 对齐 Gson 行为。
 
 ## 忽略与 out-of-scope 字段
-- `Book.ReadConfig.ttsEngine`、`openCredits`、`closeCredits`、`playMode`、`playSpeed` 未进入 schema：TTS/听书/音频 out-of-scope。
+- `Book.ReadConfig.ttsEngine`、`readSimulating`、`openCredits`、`closeCredits`、`playMode`、`playSpeed` 未进入 ReadConfig 模型：TTS/听书/音频 out-of-scope。
 - `BookChapter.imgUrl`、`lyric`、`danmaku` 未进入 schema：漫画/歌词/弹幕 out-of-scope。
 - `BookChapter.resourceUrl` 保留为可空文本字段，仅作兼容占位。
-- `BookSource.bookSourceType` 保留为 `source_type`，后续仅处理文本源。
+- `BookSource.bookSourceType` 保留为 `BookSourceType` 枚举（`source_type` 列），`audio`/`image`/`video` 值保留用于数据库兼容，后续仅处理文本源。
+- `ContentRule.subContent` 字段保留（通用副文用途），歌词专属用途 out-of-scope。
 
 ## 后续批次边界
 - C4/C5：DAO batch，不在 C2/C3 实现。

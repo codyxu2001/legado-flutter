@@ -1,5 +1,6 @@
 import 'package:drift/drift.dart';
 
+import '../converters/book_source_type.dart';
 import '../database_type_converters.dart';
 
 @TableIndex(
@@ -62,7 +63,9 @@ class Books extends Table {
   IntColumn get bookOrder =>
       integer().named('book_order').withDefault(const Constant<int>(0))();
 
-  IntColumn get type => integer().withDefault(const Constant<int>(0))();
+  IntColumn get type => integer()
+      .map(const BookSourceTypeConverter())
+      .withDefault(const Constant<int>(0))();
 
   Int64Column get groupId => int64().nullable()();
 

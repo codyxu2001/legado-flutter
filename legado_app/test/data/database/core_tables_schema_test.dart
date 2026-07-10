@@ -1,6 +1,7 @@
 import 'package:drift/drift.dart' hide isNotNull;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:legado_app/data/database/app_database.dart';
+import 'package:legado_app/data/database/converters/rule_models.dart';
 import 'package:legado_app/data/database/database_connection.dart';
 import 'package:legado_app/data/database/database_constants.dart';
 import 'package:legado_app/data/database/database_migrations.dart';
@@ -142,7 +143,8 @@ void main() {
     final source = await database.select(database.bookSources).getSingle();
     expect(source.enabled, isTrue);
     expect(source.enabledExplore, isTrue);
-    expect(source.ruleSearch, <String, Object?>{'name': 'search'});
+    expect(source.ruleSearch, isA<SearchRule>());
+    expect(source.ruleSearch?.name, 'search');
     expect(source.lastUpdateTime, now);
   });
 
@@ -188,9 +190,7 @@ Future<void> _insertBookSource(AppDatabase database, DateTime now) {
           lastUpdateTime: now,
           createdAt: now,
           updatedAt: now,
-          ruleSearch: const Value<Map<String, Object?>>(<String, Object?>{
-            'name': 'search',
-          }),
+          ruleSearch: const Value<SearchRule?>(SearchRule(name: 'search')),
         ),
       );
 }
