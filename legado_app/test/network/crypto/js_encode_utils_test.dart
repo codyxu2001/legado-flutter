@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:legado_app/network/crypto/crypto_service_impl.dart';
 import 'package:legado_app/network/crypto/js_encode_utils.dart';
 import 'package:legado_app/network/crypto/symmetric_crypto.dart';
 
@@ -9,7 +10,7 @@ void main() {
   late JsEncodeUtils utils;
 
   setUp(() {
-    utils = JsEncodeUtils();
+    utils = JsEncodeUtils(CryptoServiceImpl());
   });
 
   group('MD5', () {

@@ -1,62 +1,55 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
-import 'package:crypto/crypto.dart' as dart_crypto;
-
-import 'asymmetric_crypto.dart';
+import 'crypto_service.dart';
 import 'sign.dart';
-import 'symmetric_crypto.dart';
 
 /// JS 加解密工具类，对齐 Android 端 JsEncodeUtils 接口。
 ///
+/// 作为 JS 引擎桥接适配器，委托给 [CryptoService] 实现。
 /// 在 JS 中通过 java 变量调用，与 Android API 一一对应。
 class JsEncodeUtils {
+  JsEncodeUtils(this._cryptoService);
+
+  final CryptoService _cryptoService;
+
   // --- MD5 ---
 
   /// MD5 摘要，返回 32 位小写 hex 字符串。
-  String md5Encode(String str) {
-    return dart_crypto.md5.convert(utf8.encode(str)).toString();
-  }
+  String md5Encode(String str) => _cryptoService.md5Encode(str);
 
   /// MD5 摘要取中间 16 位（8-24 位）。
-  String md5Encode16(String str) {
-    final full = md5Encode(str);
-    return full.substring(8, 24);
-  }
+  String md5Encode16(String str) => _cryptoService.md5Encode16(str);
 
   // --- SymmetricCrypto 工厂 ---
 
   /// 创建对称加密实例（transformation, key, iv）。
-  SymmetricCrypto createSymmetricCrypto(
+  SymmetricCryptoProxy createSymmetricCrypto(
     String transformation,
     Uint8List? key, [
     Uint8List? iv,
   ]) {
-    final crypto = SymmetricCrypto(transformation, key);
-    if (iv != null && iv.isNotEmpty) {
-      crypto.setIv(iv);
-    }
-    return crypto;
+    return _cryptoService.createSymmetricCrypto(transformation, key, iv);
   }
 
   /// 创建对称加密实例（transformation, key as string）。
-  SymmetricCrypto createSymmetricCryptoStr(
+  SymmetricCryptoProxy createSymmetricCryptoStr(
     String transformation,
     String key, [
     String? iv,
   ]) {
     return createSymmetricCrypto(
       transformation,
-      utf8.encode(key),
-      iv != null ? utf8.encode(iv) : null,
+      Uint8List.fromList(utf8.encode(key)),
+      iv != null ? Uint8List.fromList(utf8.encode(iv)) : null,
     );
   }
 
   // --- AsymmetricCrypto 工厂 ---
 
   /// 创建非对称加密实例。
-  AsymmetricCrypto createAsymmetricCrypto(String transformation) {
-    return AsymmetricCrypto(transformation);
+  AsymmetricCryptoProxy createAsymmetricCrypto(String transformation) {
+    return _cryptoService.createAsymmetricCrypto(transformation);
   }
 
   // --- Sign 工厂 ---
@@ -277,86 +270,30 @@ class JsEncodeUtils {
   // --- Digest ---
 
   /// 生成摘要 hex 字符串。
-  String digestHex(String data, String algorithm) {
-    final bytes = _digestBytes(data, algorithm);
-    return bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
-  }
+  String digestHex(String data, String algorithm) =>
+      _cryptoService.digestHex(data, algorithm);
 
   /// 生成摘要 Base64 字符串。
-  String digestBase64Str(String data, String algorithm) {
-    final bytes = _digestBytes(data, algorithm);
-    return base64.encode(bytes);
-  }
-
-  Uint8List _digestBytes(String data, String algorithm) {
-    final upper = algorithm.toUpperCase();
-    final input = utf8.encode(data);
-    if (upper == 'MD5') {
-      return Uint8List.fromList(dart_crypto.md5.convert(input).bytes);
-    }
-    if (upper == 'SHA1' || upper == 'SHA-1') {
-      return Uint8List.fromList(dart_crypto.sha1.convert(input).bytes);
-    }
-    if (upper == 'SHA256' || upper == 'SHA-256') {
-      return Uint8List.fromList(dart_crypto.sha256.convert(input).bytes);
-    }
-    if (upper == 'SHA384' || upper == 'SHA-384') {
-      return Uint8List.fromList(dart_crypto.sha384.convert(input).bytes);
-    }
-    if (upper == 'SHA512' || upper == 'SHA-512') {
-      return Uint8List.fromList(dart_crypto.sha512.convert(input).bytes);
-    }
-    return Uint8List.fromList(dart_crypto.sha256.convert(input).bytes);
-  }
+  String digestBase64Str(String data, String algorithm) =>
+      _cryptoService.digestBase64(data, algorithm);
 
   // --- HMAC ---
 
   /// 生成 HMAC hex 字符串。
-  String hMacHex(String data, String algorithm, String key) {
-    final bytes = _hMacBytes(data, algorithm, key);
-    return bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
-  }
+  String hMacHex(String data, String algorithm, String key) =>
+      _cryptoService.hMacHex(data, algorithm, key);
 
   /// 生成 HMAC Base64 字符串。
-  String hMacBase64(String data, String algorithm, String key) {
-    final bytes = _hMacBytes(data, algorithm, key);
-    return base64.encode(bytes);
-  }
-
-  Uint8List _hMacBytes(String data, String algorithm, String key) {
-    final upper = algorithm.toUpperCase();
-    final input = utf8.encode(data);
-    final keyBytes = utf8.encode(key);
-
-    dart_crypto.Hmac hmac;
-    if (upper == 'MD5') {
-      hmac = dart_crypto.Hmac(dart_crypto.md5, keyBytes);
-    } else if (upper == 'SHA1' || upper == 'SHA-1') {
-      hmac = dart_crypto.Hmac(dart_crypto.sha1, keyBytes);
-    } else if (upper == 'SHA256' || upper == 'SHA-256') {
-      hmac = dart_crypto.Hmac(dart_crypto.sha256, keyBytes);
-    } else if (upper == 'SHA384' || upper == 'SHA-384') {
-      hmac = dart_crypto.Hmac(dart_crypto.sha384, keyBytes);
-    } else if (upper == 'SHA512' || upper == 'SHA-512') {
-      hmac = dart_crypto.Hmac(dart_crypto.sha512, keyBytes);
-    } else {
-      hmac = dart_crypto.Hmac(dart_crypto.sha256, keyBytes);
-    }
-
-    return Uint8List.fromList(hmac.convert(input).bytes);
-  }
+  String hMacBase64(String data, String algorithm, String key) =>
+      _cryptoService.hMacBase64(data, algorithm, key);
 
   // --- Base64 ---
 
   /// Base64 解码。
-  String base64Decode(String str) {
-    return utf8.decode(base64.decode(str));
-  }
+  String base64Decode(String str) => _cryptoService.base64Decode(str);
 
   /// Base64 编码。
-  String base64Encode(String str) {
-    return base64.encode(utf8.encode(str));
-  }
+  String base64Encode(String str) => _cryptoService.base64Encode(str);
 
   /// Base64 解码为字节数组。
   Uint8List base64DecodeToByteArray(String str) {
@@ -366,15 +303,10 @@ class JsEncodeUtils {
   // --- Hex ---
 
   /// Hex 解码为字符串。
-  String hexDecodeToString(String hex) {
-    final bytes = hexDecodeToByteArray(hex);
-    return utf8.decode(bytes, allowMalformed: true);
-  }
+  String hexDecodeToString(String hex) => _cryptoService.hexDecode(hex);
 
   /// Hex 编码字符串。
-  String hexEncodeToString(String utf8Str) {
-    return _bytesToHex(utf8.encode(utf8Str));
-  }
+  String hexEncodeToString(String utf8Str) => _cryptoService.hexEncode(utf8Str);
 
   /// Hex 解码为字节数组。
   Uint8List hexDecodeToByteArray(String hex) {
@@ -425,9 +357,5 @@ class JsEncodeUtils {
       sb.write('$prefix${char.toRadixString(16)}');
     }
     return sb.toString();
-  }
-
-  static String _bytesToHex(Uint8List bytes) {
-    return bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
   }
 }
