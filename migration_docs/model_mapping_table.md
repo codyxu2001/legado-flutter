@@ -163,3 +163,29 @@ BookDao/BookChapterDao/BookGroupDao/BookmarkDao/BookSourceDao/CacheDao/CookieDao
 
 ## 保留实体（核心链路）
 Book、BookChapter、BookGroup、Bookmark、BookSource(+规则子实体)、BookSourcePart、Cache、Cookie、ReplaceRule、TxtTocRule、SearchBook、SearchKeyword、ReadRecord(阅读时长,非朗读)、Bookmark、RuleSub(若书源订阅共用)、Backup 相关。
+
+## C7 勘误：非持久化对象标注
+
+C7 只读参考原 Android `AppDatabase.kt` @Database 注解后确认，以下 data class **没有 @Entity 注解，不是 Room 持久化对象**，不进入数据库，不需要 LegacyDbImporter 处理：
+
+| data class | 实际用途 | model_mapping_table 原标注 | C7 勘误 |
+|---|---|---|---|
+| BookChapterReview | 段评关联（未启用 @Entity） | book_chapter_reviews 表 | 非持久化，无表 |
+| ReplaceBook | 替换书籍临时对象（非 @Entity） | replace_books 表 | 非持久化，无表 |
+| BookProgress | WebDav 同步进度（非 @Entity） | book_progress 表 | 非持久化，无表 |
+| ReadRecordShow | 阅读记录展示（非 @Entity） | read_record_shows 表 | 非持久化，无表 |
+| BaseBook | 抽象基类（非 @Entity） | —（抽象） | 确认非持久化 |
+| BaseSource | 抽象 mixin（非 @Entity） | —（抽象/mixin） | 确认非持久化 |
+| BaseRssArticle | 抽象基类（非 @Entity） | —（抽象） | 确认非持久化 |
+
+### C7 实际持久化对象清单（22）
+来源：`AppDatabase.kt` @Database(version=89, entities=[21], views=[1])
+
+**21 张 @Entity 表**：
+Book / BookGroup / BookSource / BookChapter / ReplaceRule / SearchBook / SearchKeyword / Cookie / RssSource / Bookmark / RssArticle / RssReadRecord / RssStar / TxtTocRule / ReadRecord / HttpTTS / Cache / RuleSub / DictRule / KeyboardAssist / Server
+
+**1 个 @DatabaseView**：
+BookSourcePart（viewName=book_sources_part，SELECT from book_sources）
+
+### C7 legacyRoomSchema 覆盖
+C7 的 `legacyRoomSchema`（`lib/data/database/legacy/legacy_room_schema.dart`）完整覆盖上述 22 个 relations，不包含非持久化对象。

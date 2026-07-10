@@ -77,3 +77,41 @@
 - C7-C9：Room v1-v89 迁移映射、schema diff、LegacyDbImporter。
 - C10：SharedPreferences / settings。
 - C11：备份恢复数据兼容（含 servers 表）。
+
+## C7 legacy Room v89 schema mapping
+
+C7 建立了 legacy Room v89 schema 的 Dart 元数据（`lib/data/database/legacy/`），描述旧 Android 数据库的 22 个 relations（21 表 + 1 视图）及其字段映射。
+
+### legacy schema version
+- `legacyRoomSchemaVersion = 89`
+- Flutter drift `schemaVersion` 保持 `3`，未被改成 89
+
+### legacy → Flutter 表名映射
+| legacy Room 表 | Flutter drift 表 | scope |
+|---|---|---|
+| books | books | inScope |
+| book_groups | book_groups | inScope |
+| book_sources | book_sources | inScope |
+| chapters | book_chapters | inScope（重命名）|
+| replace_rules | replace_rules | inScope |
+| searchBooks | searchBooks | inScope |
+| search_keywords | search_history | inScope（重命名）|
+| cookies | cookies | inScope |
+| bookmarks | bookmarks | inScope |
+| txtTocRules | txtTocRules | inScope |
+| readRecord | readRecord | inScope |
+| caches | cache_entries | inScope（重命名）|
+| httpTTS | — | outOfScope（TTS）|
+| rssSources | — | outOfScope（RSS）|
+| rssArticles | — | outOfScope（RSS）|
+| rssReadRecords | — | outOfScope（RSS）|
+| rssStars | — | outOfScope（RSS）|
+| dictRules | — | outOfScope（字典）|
+| ruleSubs | — | outOfScope（规则订阅）|
+| book_sources_part | — | outOfScope（view）|
+| servers | — | deferred（C11/I13）|
+| keyboardAssists | — | deferred（I10/G9）|
+
+### 后续批次
+- C8：基于 `legacyRoomSchema` 遍历 in-scope 表，对比 `flutterTargetTableNames()` 与实际 drift schema，生成 schema diff 报告。部分 in-scope 字段标记为 `deferredToLaterBatch`（如 books.readConfig/variable 等），C8 需决定是否扩展 Flutter schema 或在导入时丢弃。
+- C9：LegacyDbImporter 基于 `columnMappings()` 遍历旧列→新列映射，对 out-of-scope 表跳过，对 deferred 表跳过或按需扩展。
