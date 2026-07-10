@@ -171,6 +171,13 @@
 - 降级/替代方案：AppImage 携带依赖；托盘降级；Wayland 兼容测试。
 - 状态：待确认。
 
+### [D46] ReviewRule TypeConverter 行为差异（C6）
+- 差异点：原 Android `BookSource.Converters` 中 `ReviewRule` 的 TypeConverter 固定写入 `"null"` 字符串、读取时固定返回 `null`（未实现段评序列化）。Flutter C6 实现了完整的 `ReviewRule` JSON round-trip。
+- 影响平台：五平台
+- 影响：Flutter 侧写入的 `ReviewRule` JSON 数据在旧 Android 版本读取时会被忽略（固定返回 null）；旧 Android 数据中的 `"null"` 字符串在 Flutter 侧被安全降级为 `null`。单向兼容，无数据丢失。
+- 降级/替代方案：保持 Flutter 完整实现；旧 Android 读取 Flutter 数据时忽略段评规则（与原行为一致）。
+- 状态：已处理（C6）。
+
 ---
 
 ## 汇总

@@ -41,7 +41,7 @@
 | C3 | 剩余表 schema | P1 | done | C2 | C5 | migration_progress,model_map | 完成 2026-07-09；schemaVersion=3；15 张表；HttpTTS/Rss/Dict 兼容 |
 | C4 | DAO batch 1 | P0 | pending | C2 | F/I阶段 | migration_progress | |
 | C5 | DAO batch 2 | P1 | pending | C3 | I阶段 | migration_progress | |
-| C6 | TypeConverter | P0 | pending | C2 | C7 | migration_progress | |
+| C6 | TypeConverter | P0 | done | C2 | C7 | migration_progress | 完成 2026-07-10；typed rule models + BookSourceType + ReadConfig；排除 TTS/audio 字段 |
 | C7 | Room v1-v89 migration 映射 | P0 | pending | C6 | C8 | migration_progress,known_diff | D33 |
 | C8 | schema diff/migration test | P0 | pending | C7 | C9,J7 | migration_progress | |
 | C9 | LegacyDbImporter | P0 | pending | B2,C8 | J7 | migration_progress,known_diff,model_map | 跳过漫画/音视频/TTS D45 |
