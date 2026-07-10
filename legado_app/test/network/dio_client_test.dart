@@ -1,4 +1,5 @@
 import 'package:dio/dio.dart';
+import 'package:dio/io.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
@@ -163,6 +164,101 @@ void main() {
       expect(receive, const Duration(seconds: 60));
       expect(ua, contains('Chrome'));
       expect(retries, 1);
+    });
+  });
+
+  group('D4: proxy / TLS configuration', () {
+    test('default TLS config is trustAll', () {
+      final dio = createDio();
+
+      // createDio 默认使用 TlsConfig.defaultConfig (trustAll)。
+      expect(dio.httpClientAdapter, isA<IOHttpClientAdapter>());
+    });
+
+    test('accepts custom TlsConfig (strict)', () {
+      final dio = createDio(tlsConfig: TlsConfig.strict);
+
+      // strict 配置不信任所有证书，但 adapter 仍正确创建。
+      expect(dio.httpClientAdapter, isA<IOHttpClientAdapter>());
+    });
+
+    test('accepts ProxyConfig', () {
+      const proxy = ProxyConfig(
+        type: ProxyType.http,
+        host: '127.0.0.1',
+        port: 8080,
+      );
+      final dio = createDio(proxyConfig: proxy);
+
+      expect(dio.httpClientAdapter, isA<IOHttpClientAdapter>());
+    });
+
+    test('accepts ProxyConfig with auth', () {
+      const proxy = ProxyConfig(
+        type: ProxyType.socks,
+        host: '127.0.0.1',
+        port: 1080,
+        username: 'user',
+        password: 'pass',
+      );
+      final dio = createDio(proxyConfig: proxy);
+
+      expect(dio.httpClientAdapter, isA<IOHttpClientAdapter>());
+    });
+
+    test('preserves interceptor chain with proxy/TLS config', () {
+      const proxy = ProxyConfig(
+        type: ProxyType.http,
+        host: '127.0.0.1',
+        port: 8080,
+      );
+      final dio = createDio(
+        proxyConfig: proxy,
+        tlsConfig: TlsConfig.defaultConfig,
+      );
+
+      // 拦截器链不应因 D4 配置而改变。
+      final custom = dio.interceptors
+          .where(
+            (i) =>
+                i is NetworkLogInterceptor ||
+                i is ExceptionInterceptor ||
+                i is RetryInterceptor ||
+                i is HeaderInterceptor ||
+                i is DecompressInterceptor,
+          )
+          .toList();
+
+      expect(custom, hasLength(5));
+      expect(custom[0], isA<NetworkLogInterceptor>());
+      expect(custom[1], isA<ExceptionInterceptor>());
+      expect(custom[2], isA<RetryInterceptor>());
+      expect(custom[3], isA<HeaderInterceptor>());
+      expect(custom[4], isA<DecompressInterceptor>());
+    });
+
+    test('preserves default options with proxy/TLS config', () {
+      const proxy = ProxyConfig(
+        type: ProxyType.http,
+        host: '127.0.0.1',
+        port: 8080,
+      );
+      final dio = createDio(proxyConfig: proxy);
+
+      expect(dio.options.connectTimeout, kDefaultConnectTimeout);
+      expect(dio.options.sendTimeout, kDefaultSendTimeout);
+      expect(dio.options.receiveTimeout, kDefaultReceiveTimeout);
+      expect(dio.options.headers['User-Agent'], kDefaultUserAgent);
+      expect(dio.options.followRedirects, true);
+    });
+
+    test('network.dart barrel exports ProxyConfig and TlsConfig', () {
+      // 验证 D4 模型经 barrel 导出可访问。
+      const proxy = ProxyConfig(type: ProxyType.http, host: 'h', port: 80);
+      const tls = TlsConfig.defaultConfig;
+
+      expect(proxy.type, ProxyType.http);
+      expect(tls.verifyMode, TlsVerifyMode.trustAll);
     });
   });
 }

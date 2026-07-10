@@ -134,14 +134,14 @@
 - 影响平台：iOS
 - 影响：iOS 访问 http 书源需 ATS 配置。
 - 降级/替代方案：iOS Info.plist NSAllowsArbitraryLoads（或精细例外）；其他平台保持。
-- 状态：规划定。
+- 状态：D4 实现定。Android `network_security_config.xml`（cleartextTrafficPermitted=true）+ iOS Info.plist `NSAllowsArbitraryLoads` 已配置。dio 通过 `badCertificateCallback` 信任所有证书（对齐 SSLHelper.unsafeTrustManager）。
 
 ### [D18] 桌面代理环境变量
 - 差异点：dio 默认不读系统 HTTP_PROXY；桌面用户常依赖系统代理。
 - 影响平台：Windows / macOS / Linux
 - 影响：桌面端走代理的书源可能不通。
 - 降级/替代方案：启动时读取 http_proxy/https_proxy 并注入 dio proxy；移动端忽略。
-- 状态：规划定。
+- 状态：D4 实现定。`PlatformNetworkConfigImpl` 桌面端读取 `HTTPS_PROXY` > `HTTP_PROXY` > `ALL_PROXY` 环境变量（大小写兼容），经 `ProxyConfig.tryParse` 解析后注入 dio `IOHttpClientAdapter` 的 `findProxy`。移动端返回 null。
 
 ### [D19] JS 引擎运行时行为差异（Rhino → flutter_js/原生）
 - 差异点：Rhino（JVM）与 QuickJS/JavaScriptCore/V8 在 ES 版本、对象桥、定时器、协程桥语义上有差异。

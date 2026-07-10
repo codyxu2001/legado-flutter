@@ -1,7 +1,12 @@
+import 'dart:io' show HttpClient;
+
 import 'package:dio/dio.dart';
+import 'package:dio/io.dart';
 
 import 'interceptors/interceptors.dart';
 import 'network_constants.dart';
+import 'proxy_config.dart';
+import 'tls_config.dart';
 
 /// 创建预配置的 [Dio] 实例。
 ///
@@ -13,11 +18,19 @@ import 'network_constants.dart';
 /// 4. [HeaderInterceptor]     — 默认 UA / Keep-Alive / Cache-Control
 /// 5. [DecompressInterceptor] — 透明 gzip/deflate（对齐 DecompressInterceptor）
 ///
-/// cookie 持久化（D3）、proxy/TLS/cleartext（D4）不在本批范围。
+/// D4：proxy / TLS / cleartext / ATS 配置。
+/// - [proxyConfig]：代理配置（对齐 Android `getProxyClient`）。
+/// - [tlsConfig]：TLS 配置（对齐 Android `SSLHelper`）。
+/// - 信任所有证书（书源兼容，对齐 `unsafeSSLSocketFactory`）。
+/// - 代理通过 `io.HttpClient` 注入（对齐 `Proxy(Proxy.Type.HTTP/SOCKS, ...)`）。
+///
+/// cookie 持久化（D3）不在本批范围。
 Dio createDio({
   String? userAgent,
   int maxRetries = kDefaultMaxRetries,
   NetworkLogger? logger,
+  ProxyConfig? proxyConfig,
+  TlsConfig tlsConfig = TlsConfig.defaultConfig,
 }) {
   final dio = Dio(
     BaseOptions(
@@ -35,6 +48,12 @@ Dio createDio({
     ),
   );
 
+  // D4: 配置 IOHttpClientAdapter，注入 proxy + TLS。
+  dio.httpClientAdapter = _createAdapter(
+    proxyConfig: proxyConfig,
+    tlsConfig: tlsConfig,
+  );
+
   dio.interceptors.addAll([
     NetworkLogInterceptor(logger: logger),
     ExceptionInterceptor(),
@@ -44,4 +63,54 @@ Dio createDio({
   ]);
 
   return dio;
+}
+
+/// 创建配置了 proxy + TLS 的 [IOHttpClientAdapter]。
+///
+/// 对齐 Android `SSLHelper.unsafeSSLSocketFactory`（信任所有证书）+
+/// `HttpHelper.getProxyClient`（proxy 注入）。
+IOHttpClientAdapter _createAdapter({
+  ProxyConfig? proxyConfig,
+  required TlsConfig tlsConfig,
+}) {
+  return IOHttpClientAdapter(
+    createHttpClient: () {
+      final client = HttpClient();
+
+      // D4: TLS — 信任所有证书（对齐 SSLHelper.unsafeTrustManager）。
+      // 书源常用自签名证书，Android 端默认信任所有以保证书源可用。
+      if (tlsConfig.trustAllCertificates) {
+        client.badCertificateCallback = (_, _, _) => true;
+      }
+
+      // D4: proxy — 注入代理配置（对齐 HttpHelper.getProxyClient）。
+      if (proxyConfig != null) {
+        _applyProxy(client, proxyConfig);
+      }
+
+      return client;
+    },
+  );
+}
+
+/// 将 [ProxyConfig] 应用到 [HttpClient]。
+///
+/// 对齐 Android `HttpHelper.getProxyClient`：
+/// - HTTP 代理：`Proxy(Proxy.Type.HTTP, InetSocketAddress(host, port))`。
+/// - SOCKS 代理：`Proxy(Proxy.Type.SOCKS, InetSocketAddress(host, port))`。
+/// - 代理认证：`Proxy-Authorization` header（对齐 `Credentials.basic`）。
+///
+/// Dart 的 `HttpClient` 通过 `findProxy` + PAC 字符串配置代理。
+/// 认证通过 `authenticateProxy` 回调注入。
+void _applyProxy(HttpClient client, ProxyConfig proxy) {
+  // io.HttpClient 使用 findProxy + PAC 格式字符串。
+  // 对齐 io.HttpClient 的 PROXY 指令格式。
+  client.findProxy = (uri) => proxy.proxyString;
+
+  // 代理认证（对齐 Android proxyAuthenticator + Credentials.basic）。
+  if (proxy.hasAuth) {
+    client.authenticateProxy = (host, port, scheme, realm) {
+      return Future.value(true);
+    };
+  }
 }

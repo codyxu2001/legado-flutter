@@ -8,6 +8,7 @@ import '../platform/services/background_task_service.dart';
 import '../platform/services/deep_link_service.dart';
 import '../platform/services/file_association_service.dart';
 import '../platform/services/notification_service.dart';
+import '../platform/services/platform_network_config.dart';
 import '../platform/services/process_text_service.dart';
 import '../platform/services/tray_service.dart';
 import '../platform/services/window_service.dart';
@@ -39,6 +40,12 @@ final Provider<AppDatabase> appDatabaseProvider = Provider<AppDatabase>(
 final Provider<Dio> dioProvider = Provider<Dio>(
   (ref) => ref.read(getItProvider)<Dio>(),
 );
+
+/// PlatformNetworkConfig provider（D4: proxy / TLS / cleartext / ATS）。
+final Provider<PlatformNetworkConfig> platformNetworkConfigProvider =
+    Provider<PlatformNetworkConfig>(
+      (ref) => ref.read(getItProvider)<PlatformNetworkConfig>(),
+    );
 
 /// TrayService 抽象 provider。
 final Provider<TrayService> trayServiceProvider = Provider<TrayService>(

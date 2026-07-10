@@ -54,7 +54,7 @@
 | D1 | dio 网络骨架 | P0 | done | A3 | D2-D6,E5 | migration_progress | 完成 2026-07-10；createDio + RetryInterceptor |
 | D2 | interceptor | P0 | done | D1 | D3 | migration_progress | 完成 2026-07-10；5 拦截器链 |
 | D3 | cookie 持久化 | P0 | pending | C4,D1 | E5,H5 | migration_progress | |
-| D4 | proxy/TLS/cleartext/ATS | P0 | pending | D1 | F | migration_progress,known_diff | D17,D18 |
+| D4 | proxy/TLS/cleartext/ATS | P0 | done | D1 | F | migration_progress,known_diff | D17,D18 |
 | D5 | crypto/encode | P0 | pending | A3 | E6 | migration_progress | hutool 对齐 |
 | D6 | AnalyzeUrl | P0 | pending | D1,D5 | F1 | migration_progress | |
 | D7 | parser 抽象 | P0 | done | A4 | D8-D11 | migration_progress | 完成 2026-07-10；Parser 抽象 + 前缀分发；parserFor stub 待 D8-D11 |
@@ -1237,3 +1237,56 @@
 - 新增依赖：无
 - 回滚方式：还原 8 个 DAO 文件至 C4 状态；删除 c5_dao_batch2_test.dart；还原 docs/migration_docs 至 C4 状态；重新运行 `dart run build_runner build`
 - 风险：低（仅新增 DAO 方法，不修改 schema；与 C6 无冲突，C6 已合并入 dev-0.1.0）
+
+## D4 执行记录（done）
+- 完成时间：2026-07-10
+- worktree：`/home/mi/disk/legado_d4_platform_network`（branch `batch/d4-platform-network`）
+- 修改/新增的文件（仅限 legado_app/ 内 + migration_docs/）：
+  - 新增 `lib/network/proxy_config.dart`：ProxyConfig 模型 + ProxyType 枚举 + tryParse（对齐 Android `HttpHelper.getProxyClient` 正则）
+  - 新增 `lib/network/tls_config.dart`：TlsConfig 模型 + TlsVerifyMode 枚举（对齐 Android `SSLHelper`）
+  - 新增 `lib/core/platform/services/platform_network_config.dart`：PlatformNetworkConfig 抽象（systemProxy / resolvedSystemProxy / allowCleartext / requiresAtsException / tlsConfig）
+  - 新增 `lib/core/platform/impl/platform_network/platform_network_config_impl.dart`：真实实现（桌面读 HTTP_PROXY/HTTPS_PROXY/ALL_PROXY 环境变量，移动端 null）
+  - 新增 `lib/core/platform/impl/platform_network/fake_platform_network_config.dart`：测试 fake
+  - 修改 `lib/network/dio_client.dart`：createDio 新增 proxyConfig / tlsConfig 参数；通过 IOHttpClientAdapter 注入 badCertificateCallback（信任所有证书）+ findProxy（代理）
+  - 修改 `lib/network/network.dart`：barrel 导出 proxy_config + tls_config
+  - 修改 `lib/core/di/service_locator.dart`：注册 PlatformNetworkConfig；Dio 注册时注入 resolvedSystemProxy + tlsConfig
+  - 修改 `lib/core/di/app_providers.dart`：新增 platformNetworkConfigProvider
+  - 修改 `android/app/src/main/AndroidManifest.xml`：新增 INTERNET 权限 + networkSecurityConfig + usesCleartextTraffic
+  - 新增 `android/app/src/main/res/xml/network_security_config.xml`：对齐原 Android（cleartextTrafficPermitted=true + 信任 user/system 证书）
+  - 修改 `ios/Runner/Info.plist`：新增 NSAppTransportSecurity（NSAllowsArbitraryLoads + NSAllowsArbitraryLoadsInWebContent）
+  - 新增 `test/network/proxy_config_test.dart`：ProxyConfig 解析/属性/相等性测试
+  - 新增 `test/network/tls_config_test.dart`：TlsConfig 默认/严格/自定义/相等性测试
+  - 新增 `test/core/platform/platform_network_config_test.dart`：FakePlatformNetworkConfig + 抽象契约测试
+  - 修改 `test/network/dio_client_test.dart`：新增 D4 proxy/TLS 配置测试组
+  - 修改 `migration_docs/migration_progress.md`：D4 状态 pending→done + 本执行记录
+  - 修改 `migration_docs/known_differences.md`：D17/D18 状态更新
+  - 修改 `migration_docs/risk_register.md`：R2 Cronet 更新
+  - 修改 `legado_app/docs/platform_services.md`：D4 补充节
+- 实现内容：
+  - ProxyConfig 模型：解析 `(http|socks4|socks5)://(host):(port)(@user@pass)?`（对齐 Android 正则 `\d{2,5}` 端口约束）
+  - TlsConfig 模型：trustAll / systemDefault 两种校验策略 + allowCleartext + allowArbitraryLoads
+  - PlatformNetworkConfig 抽象：统一 proxy/TLS/cleartext/ATS 配置入口
+  - dio_client 扩展：IOHttpClientAdapter 注入 badCertificateCallback（信任所有证书，对齐 SSLHelper.unsafeTrustManager）+ findProxy（PAC 格式）
+  - 桌面代理环境变量读取：HTTPS_PROXY > HTTP_PROXY > ALL_PROXY 优先级（D18）
+  - Android 原生配置：network_security_config.xml + INTERNET 权限 + usesCleartextTraffic
+  - iOS 原生配置：NSAppTransportSecurity NSAllowsArbitraryLoads
+  - DI 集成：PlatformNetworkConfig 注册为 singleton，Dio lazy 注册时自动注入系统代理 + TLS 配置
+- 明确未实现：
+  - 真实书源搜索、规则解析、JS 执行、WebView
+  - cookie 持久化（D3）
+  - AnalyzeUrl（D6）
+  - Cronet（桌面不支持，D01 已记录；Android 可选保留，待 F 阶段实测）
+  - 数据库 schema 未修改
+  - 五平台真实网络请求 smoke test（留 J5）
+- 执行过的命令：
+  - `flutter pub get`（成功）
+  - `dart format lib test integration_test tool`（成功，9 changed）
+  - `flutter analyze`（成功，No issues found!）
+  - `flutter test`（成功，446/446 passed；D4 新增 56 个测试）
+  - `dart run tool/check_module_boundaries.dart`（成功，module boundaries: OK no violations）
+  - `git diff --check`（成功，无输出）
+- 未执行检查及原因：未执行 build_runner（D4 无 drift/codegen）；未执行五平台 build（D4 不要求）
+- 原项目影响：未修改/删除原 Android 项目任何文件（仅只读参考 HttpHelper.kt / SSLHelper.kt / network_security_config.xml）
+- 新增依赖：无
+- 回滚方式：删除 proxy_config.dart / tls_config.dart / platform_network_config 抽象与 impl；还原 dio_client.dart / network.dart / service_locator.dart / app_providers.dart；删除 Android network_security_config.xml + 还原 AndroidManifest；还原 Info.plist；删除 3 个测试文件；还原 migration_docs
+- 风险：低（纯配置抽象 + 原生配置文件，无运行时副作用）；合并冲突风险低（新增文件为主 + dio_client.dart / service_locator.dart 局部修改）
