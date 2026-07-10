@@ -1,6 +1,6 @@
-# 数据库表映射（C2+C3 schema）
+# 数据库表映射（C2+C3 schema + C4 DAO）
 
-> 范围 v2：找书 → 管理书 → 文本阅读。C2 建立核心表，C3 建立文本阅读链路剩余表。drift schema 不实现业务 DAO、Repository、旧库导入、网络、JS、规则解析或阅读器。
+> 范围 v2：找书 → 管理书 → 文本阅读。C2 建立核心表，C3 建立文本阅读链路剩余表，C4 实现核心 DAO batch 1。drift schema 不实现 Repository、旧库导入、网络、JS、规则解析或阅读器。
 
 ## 版本策略
 - 当前 drift `schemaVersion = 3`，来自 `DatabaseConstants.currentSchemaVersion`。
@@ -71,7 +71,8 @@
 - `ContentRule.subContent` 字段保留（通用副文用途），歌词专属用途 out-of-scope。
 
 ## 后续批次边界
-- C4/C5：DAO batch，不在 C2/C3 实现。
+- C4 已实现 15 个核心 DAO（见 `docs/database.md` 的 C4 DAO 清单）。
+- C5：DAO batch 2，C3 剩余表的高级查询/分页/聚合。
 - C6：复杂业务 TypeConverter / 嵌套 model。
 - C7-C9：Room v1-v89 迁移映射、schema diff、LegacyDbImporter。
 - C10：SharedPreferences / settings。

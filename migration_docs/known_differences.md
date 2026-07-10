@@ -399,6 +399,36 @@
 - 降级/替代方案：D3 cookie 拦截器用普通 dio interceptor 实现 load/save；DecompressInterceptor 负责头管理，字节解压委托 autoUncompress。
 - 状态：D2 实现定；D3 cookie 行为待 D3 验证。
 
+## 第六阶段补充：C4 DAO batch 1 实现差异
+
+### [D48] drift 数据类命名（复数转单数）与原 Android 不一致
+- 差异点：drift 对表名 `Cookies` 自动生成的数据类为 `Cooky`（drift 复数转单数规则），与原 Android `Cookie` 不一致；同样 `Books` → `Book`、`BookSources` → `BookSource` 等。
+- 影响平台：五平台（仅命名，无运行时差异）
+- 影响：DAO/Repository/UI 层引用数据类名须按 drift 规则；迁移代码与原 Android 命名不能直接对应。
+- 降级/替代方案：在 DAO 文件顶部注释标注表→数据类映射；Repository/UI 层按 drift 生成的类名引用；不强行重命名数据类（drift 不支持自定义数据类名）。
+- 状态：已确认（C4 实现）。
+
+### [D49] drift `insertOnConflictUpdate` 不支持非主键 UNIQUE 约束
+- 差异点：原 Android Room `@Insert(onConflict = REPLACE)` 支持任意 UNIQUE 约束替换；drift 的 `insertOnConflictUpdate` 仅在主键冲突时触发 update，对非主键 UNIQUE（如 `books.UNIQUE(name,author)`、`book_chapter_contents.UNIQUE(book_url,chapter_url)`）不生效。
+- 影响平台：五平台
+- 影响：DAO upsert 需改用 `InsertMode.insertOrReplace`，否则非主键 UNIQUE 冲突时数据重复或抛异常。
+- 降级/替代方案：非主键 UNIQUE 场景使用 `InsertMode.insertOrReplace`；主键冲突场景可保留 `insertOnConflictUpdate`。
+- 状态：已确认（C4 实现）。
+
+### [D50] drift `BoolIntConverter` 列在 where 条件中需用 int 字面量
+- 差异点：drift 的 `BoolIntConverter` 将 `bool` 列映射为 SQLite `INTEGER`（0/1），但 `where` 条件中不能直接传 `bool`，必须传 `int`（0/1），否则 drift 类型检查失败。
+- 影响平台：五平台
+- 影响：DAO 查询 `enabled` 等布尔字段时，where 条件需写 `t.enabled.equals(1)` / `t.enabled.equals(0)`，而非 `equals(true)` / `equals(false)`。
+- 降级/替代方案：DAO 内封装 `enabledTrue()`/`enabledFalse()` 辅助方法，或文档约定 where 中用 int 字面量。
+- 状态：已确认（C4 实现）。
+
+### [D51] drift `DatabaseAccessor.delete` 方法名冲突
+- 差异点：drift 的 `DatabaseAccessor`（DAO 基类）已有 `delete(table)` 方法，DAO 内自定义 `delete(...)` 方法会冲突或遮蔽。
+- 影响平台：五平台
+- 影响：DAO 的删除方法不能直接命名为 `delete`，需重命名。
+- 降级/替代方案：DAO 删除方法重命名为 `deleteByKey`/`deleteByUrl`/`deleteById`/`deleteByBookUrl` 等。
+- 状态：已确认（C4 实现）。
+
 ## 归档差异（Closed by scope reduction）
 > 保留记录，标注关闭原因；不删除。
 

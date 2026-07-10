@@ -1,9 +1,9 @@
-# 数据库（C1-C3）
+# 数据库（C1-C4）
 
 > 范围 v2：找书 → 管理书 → 文本阅读。目标平台：Android、iOS、Windows、macOS、Linux/Ubuntu。
 
 ## 当前边界
-C1 建立 Flutter 侧 drift 数据库骨架，C2 新增文本阅读主链路核心表 schema，C3 新增文本阅读链路剩余表 schema。当前仍不迁移 Room v89 全量表结构，不实现业务 DAO，不实现 Repository，不读取旧 Android 数据库，不执行 LegacyDbImporter，不写入真实业务数据。
+C1 建立 Flutter 侧 drift 数据库骨架，C2 新增文本阅读主链路核心表 schema，C3 新增文本阅读链路剩余表 schema，C4 实现核心 DAO batch 1。当前仍不迁移 Room v89 全量表结构，不实现 Repository，不读取旧 Android 数据库，不执行 LegacyDbImporter，不写入真实业务数据。
 
 ## 文件与路径
 - 数据库文件名：`legado_flutter.sqlite`
@@ -17,7 +17,7 @@ Flutter 新库的 drift `schemaVersion` 从 `1` 起步。C2 提升为 `2`，C3 �
 Room v89 不等于 drift schemaVersion。Room v89 是原 Android 旧库和后续 LegacyDbImporter / 兼容映射问题，不通过 drift migration 直接升级。
 
 ## AppDatabase
-`AppDatabase` 位于 `lib/data/database/app_database.dart`，当前包含 16 张表 + 1 个 DAO：
+`AppDatabase` 位于 `lib/data/database/app_database.dart`，当前包含 16 张表 + 16 个 DAO（C1 的 AppMetadataDao + C4 的 15 个 DAO）：
 
 ### C1 表（1）
 - `AppMetadata`
@@ -103,9 +103,38 @@ C6 为文本阅读主链路引入了 typed TypeConverter 和 freezed 嵌套模�
 - `databaseConnectionFactoryProvider`
 - `appDatabaseProvider`
 
+## C4 DAO batch 1（15）
+当前在 `lib/data/database/daos/` 下实现了 15 个 DAO（C1 的 AppMetadataDao 不计入 C4）：
+
+### C2 核心表 DAO（9）
+- `BookDao`：书架书籍 CRUD、按 bookUrl/name+author 查询、分组关系、watch、统计
+- `BookSourceDao`：书源 CRUD、按 bookUrl/origin 查询、enabled 过滤、分组查询、watch
+- `BookGroupDao`：书架分组 CRUD、按 id 查询、watch
+- `BookGroupMemberDao`：书籍与分组多对多关系 CRUD、按 groupId/bookUrl 查询、级联删除
+- `BookChapterDao`：目录章节 CRUD、按 bookUrl 查询、按 index 排序、watch
+- `BookChapterContentDao`：正文缓存 CRUD、按 (bookUrl, chapterUrl) upsert、按 bookUrl 清理
+- `BookmarkDao`：书签 CRUD、按 bookUrl 查询、watch
+- `ReadingProgressDao`：阅读进度 CRUD、按 bookUrl upsert、watch
+- `SearchKeywordDao`：搜索关键词历史 CRUD、按 keyword 查询、去重、清空
+
+### C3 剩余表 DAO（6）
+- `ReplaceRuleDao`：替换规则 CRUD、enabled 过滤、分组查询、排序、watch
+- `CookieDao`：Cookie CRUD、按 url 查询、按 domain 清理
+- `CacheDao`：KV 缓存 CRUD、按 key 查询、按过期时间清理、upsert
+- `TxtTocRuleDao`：TXT 目录规则 CRUD、enabled 过滤、排序、watch
+- `SearchBookDao`：搜索结果暂存 CRUD、按 origin/bookUrl/keyword 查询、级联删除
+- `ReadRecordDao`：阅读时长记录 CRUD、按 (deviceId, bookName) upsert、按 bookName 查询、watch
+
+### 关键实现约定
+- UNIQUE 约束非主键场景使用 `InsertMode.insertOrReplace`（如 `books.UNIQUE(name,author)`、`book_chapter_contents.UNIQUE(book_url,chapter_url)`）
+- `Cookies` 表对应的 drift 数据类名为 `Cooky`（drift 复数转单数规则）
+- `BoolIntConverter` 列在 where 条件中使用 int 字面量（0/1），非 bool
+- DAO `delete` 方法重命名为 `deleteByKey`/`deleteByUrl`/`deleteById` 等，避免与 `DatabaseAccessor.delete` 冲突
+- 查询条件使用 `&`/`|` 操作符，不使用 `.and()`/`.or()`
+
 ## 当前不包含
 当前不包含以下内容：
-- 21 DAO 的业务查询（C4/C5）
+- DAO batch 2（C5，C3 剩余表的高级查询/分页/聚合）
 - Repository
 - LegacyDbImporter（C9）
 - 旧 Android 数据库读取
@@ -131,3 +160,18 @@ C6 为文本阅读主链路引入了 typed TypeConverter 和 freezed 嵌套模�
 - converter-backed 字段 round-trip
 - out-of-scope 字段未进入 schema
 - 总表数 16 = C1(1) + C2(9) + C3(6)
+- C4 15 个 DAO 的 CRUD/watch/scope/约束（14 个 group，29 个测试）：
+  - BookDao：insert/get/update/delete、按 name+author 查询、allBookUrls/allBookCount
+  - BookSourceDao：CRUD、enabled 过滤、分组查询、watch
+  - BookGroupDao + BookGroupMemberDao：分组与成员关系 CRUD、级联删除
+  - BookChapterDao：按 bookUrl 查询、按 index 排序、watch
+  - BookChapterContentDao：按 (bookUrl, chapterUrl) upsert、清理
+  - BookmarkDao：CRUD、按 bookUrl 查询、watch
+  - CacheDao：KV upsert、按 key 查询、过期清理
+  - CookieDao：CRUD、按 url 查询
+  - ReplaceRuleDao：CRUD、enabled 过滤、分组、排序
+  - TxtTocRuleDao：CRUD、enabled 过滤、排序
+  - SearchBookDao：CRUD、按 origin/bookUrl/keyword 查询、级联删除
+  - SearchKeywordDao：CRUD、去重、清空
+  - ReadRecordDao：按 (deviceId, bookName) upsert、按 bookName 查询
+  - ReadingProgressDao：按 bookUrl upsert、watch
