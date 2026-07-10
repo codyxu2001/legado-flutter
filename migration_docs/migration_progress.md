@@ -67,7 +67,7 @@
 | Batch | 名称 | 优先级 | 状态 | 依赖 | 阻塞项 | 产出文档 | 备注 |
 |---|---|---|---|---|---|---|---|
 | E1 | ScriptEngine 抽象 | P0 | done | A4 | E2-E9,F1 | migration_progress | 完成 2026-07-10；ScriptEngine 接口 + MockScriptEngine + ScriptResult/Exception |
-| E2 | flutter_js 五平台实测 | P0 | done | E1 | E3-E9 | migration_progress,known_diff,risk,plugin | 完成 2026-07-10；flutter_js 0.8.7 接入 + FlutterJsScriptEngine + capability 探测 + factory；Linux FFI 库未实际加载（tray_manager 系统依赖缺失致 build 失败），10 测试 skip |
+| E2 | flutter_js 五平台实测 | P0 | done | E1 | E3-E9 | migration_progress,known_diff,risk,plugin | 完成 2026-07-10；flutter_js 0.8.7 接入 + FlutterJsScriptEngine + capability 探测 + factory；Linux runtime 真实验证通过（LIBQUICKJSC_TEST_PATH 指向预编译 .so，QuickJsRuntime2 + eval 1+1=2 + JSON/function/error 全通过，825 passed 2 skipped） |
 | E3 | JsExtensions 102 方法范围重判 | P0 | pending | E1 | E4-E7 | migration_progress,known_diff,api_contract | 移除 openVideoPlayer |
 | E4 | JsExtensions 接口分类 | P0 | pending | E3 | E5-E7 | migration_progress | t2s/s2t 保留 |
 | E5 | JsExtensions 实现1(网络/cookie) | P0 | pending | E4,D1,D3 | E8,F2 | migration_progress,known_diff | |
@@ -1552,21 +1552,23 @@
   - WebView / 网络请求注入
   - 数据库 schema 修改
 - 平台验证情况：
-  - **Linux**：flutter_js FFI 库（libquickjs_c_bridge_plugin.so）未实际加载。原因：`flutter build linux --debug` 因 tray_manager 缺少 `ayatana-appindicator3-0.1` 系统依赖而构建失败，无法生成 QuickJS FFI .so 文件。flutter test 中 10 个真实 JS 执行测试被安全 skip。
+  - **Linux**：✅ runtime 真实验证通过。flutter_js 0.8.7 自带预编译 `libquickjs_c_bridge_plugin.so`（x86-64），位于 `~/.pub-cache/hosted/pub.dev/flutter_js-0.8.7/linux/shared/`。通过设置 `LIBQUICKJSC_TEST_PATH` 环境变量指向该 .so，FFI 加载成功，QuickJsRuntime2 创建成功，eval 1+1=2、字符串拼接、JSON parse/stringify、function call、throw/error 全部真实通过。补充验证：825 passed, 2 skipped（skip 为 runtime 可用时的不可用分支测试）。注：`flutter build linux --debug` 因 tray_manager 缺 `ayatana-appindicator3-dev` 构建失败，但与 flutter_js 无关，不影响 flutter test 验证。
   - **Android/iOS/macOS/Windows**：当前 Linux 开发环境无法构建这些平台，未实际验证。
-  - 知识层面：flutter_js 0.8.7 文档声明支持五平台（Android QuickJS、iOS/macOS JavaScriptCore、Windows/Linux QuickJS），但桌面成熟度未实测确认（D38）。
+  - 知识层面：flutter_js 0.8.7 文档声明支持五平台（Android QuickJS、iOS/macOS JavaScriptCore、Windows/Linux QuickJS），桌面成熟度部分验证（Linux 通过）。
 - 执行过的命令：
   - `flutter pub get`（成功，新增 flutter_js 0.8.7）
-  - `flutter build linux --debug`（失败，tray_manager 缺 ayatana-appindicator3 系统依赖）
+  - `flutter build linux --debug`（失败，tray_manager 缺 ayatana-appindicator3-dev，与 flutter_js 无关）
+  - `export LIBQUICKJSC_TEST_PATH=...libquickjs_c_bridge_plugin.so`
+  - `flutter test test/js_engine/flutter_js_script_engine_test.dart`（12 passed, 1 skipped）
+  - `flutter test`（825 passed, 2 skipped）
   - `dart format lib test integration_test tool`（0 changed）
   - `flutter analyze`（No issues found）
-  - `flutter test`（817 passed, 10 skipped）
   - `dart run tool/check_module_boundaries.dart`（OK）
   - `git diff --check`（EXIT=0）
 - 未执行检查及原因：
   - `flutter build apk --debug`：当前 Linux 环境无 Android SDK/NDK，无法构建
-  - `flutter build linux --debug`：tray_manager 缺系统依赖，构建失败（与 flutter_js 无关）
-  - 五平台真实 build smoke：仅 Linux 尝试且因 tray_manager 失败
+  - `flutter build linux --debug`：tray_manager 缺 ayatana-appindicator3-dev 系统依赖（与 flutter_js 无关，flutter test 已验证 runtime）
+  - iOS/macOS/Windows build：当前 Linux 环境无法构建这些平台
 - 原项目影响：未修改/删除原 Android 项目任何文件
 - 回滚方式：删除 6 个新增文件；还原 js_engine.dart barrel；还原 service_locator.dart ScriptEngine 注册；还原 check_module_boundaries.dart；从 pubspec.yaml 移除 flutter_js 依赖并 pub get；还原 migration_docs
-- 风险：高（D38 flutter_js 桌面成熟度待实测，Linux FFI 库未实际加载）；合并冲突风险低（仅新增文件 + 修改 barrel/DI/factory + pubspec）
+- 风险：中（D38 flutter_js 桌面成熟度，Linux 已验证可用，Android/iOS/macOS/Windows 待实测）；合并冲突风险低（仅新增文件 + 修改 barrel/DI/factory + pubspec）

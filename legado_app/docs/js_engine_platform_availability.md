@@ -17,11 +17,29 @@
 
 | 平台 | 状态 | 验证方式 | 说明 |
 |---|---|---|---|
-| Linux | ❌ build 失败 | flutter build linux --debug | tray_manager 缺 ayatana-appindicator3-0.1 系统依赖，构建失败，QuickJS FFI .so 未生成。flutter test 10 测试 skip。 |
+| Linux | ✅ runtime 可加载 | flutter test + LIBQUICKJSC_TEST_PATH | flutter_js 自带预编译 libquickjs_c_bridge_plugin.so（x86-64），通过 LIBQUICKJSC_TEST_PATH 环境变量指向后 FFI 加载成功。QuickJsRuntime2 创建成功，eval 1+1=2、字符串拼接、JSON parse/stringify、function call、throw/error 全部真实通过。825 passed, 2 skipped（skip 为 runtime 可用时的不可用分支测试）。注：flutter build linux --debug 因 tray_manager 缺 ayatana-appindicator3-dev 失败，但不影响 flutter test 验证。 |
 | Android | 🧪 未验证 | — | 当前 Linux 环境无 Android SDK/NDK |
 | iOS | 🧪 未验证 | — | 当前 Linux 环境无法构建 iOS |
 | macOS | 🧪 未验证 | — | 当前 Linux 环境无法构建 macOS |
 | Windows | 🧪 未验证 | — | 当前 Linux 环境无法构建 Windows |
+
+### Linux 验证环境配置
+
+```bash
+# flutter_js 自带预编译 .so，路径：
+# ~/.pub-cache/hosted/pub.dev/flutter_js-<version>/linux/shared/libquickjs_c_bridge_plugin.so
+# 测试时需设置环境变量（flutter test 会自动设 FLUTTER_TEST=true）：
+export LIBQUICKJSC_TEST_PATH="/home/mi/.pub-cache/hosted/pub.dev/flutter_js-0.8.7/linux/shared/libquickjs_c_bridge_plugin.so"
+flutter test
+```
+
+### Linux build 说明
+
+`flutter build linux --debug` 因 tray_manager 缺少 `ayatana-appindicator3-dev`（无 .so 软链、无 .pc 文件）而构建失败。**这与 flutter_js 无关**——flutter_js 自带预编译 .so，仅 `flutter test` 即可验证 runtime。如需完整 Linux build，安装系统依赖：
+
+```bash
+sudo apt install -y libayatana-appindicator3-dev
+```
 
 ## 接入架构
 
