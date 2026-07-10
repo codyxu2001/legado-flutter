@@ -238,3 +238,24 @@ R2 Cronet（待确认书源依赖度，默认退化 dio）、R6 前台服务/保
 - 影响：H5 WebView cookie 双向同步时，需在 D3 CookieStore 与 WebView cookie 之间适配；标准 CookieJar 语义（path 隔离/SameSite）暂不支持（见 D59）。
 - 缓解：H5 实现时评估是否引入 `dio_cookie_jar` 适配层；当前 D3 CookieStore 提供 getCookie/setCookie/removeCookie API 供 E5/H5 调用。
 - 状态：已确认（D3 实现）。
+
+### R29. JsExtensions 方法覆盖完整性（E3 catalog）
+- 描述：E3 catalog 覆盖 94 唯一方法（67 JsExtensions + 27 JsEncodeUtils），但 Android 侧可能存在 JsExtensions/JsEncodeUtils 之外的 @JavascriptInterface 方法（如 NativeBaseSource / SourceVerificationHelp 中的桥接方法）未被 catalog 收录。
+- 影响：E4-E7 实现时可能发现遗漏方法，需补 catalog。
+- 五平台：五平台
+- 缓解：E4 开始实现前，重新 grep `@JavascriptInterface` 全量核对。
+- 状态：待确认（E4 开始前复核）。
+
+### R30. JsExtensions createSign 需 D5 扩展
+- 描述：Android `JsEncodeUtils.createSign(algorithm)` 创建签名器，D5 CryptoService 当前未实现 Sign 抽象。catalog 标记 `inScope` + `E6` + 依赖 D5，但 D5 需补 Sign。
+- 影响：E6 实现 createSign 时 D5 需扩展 Sign 抽象。
+- 五平台：五平台
+- 缓解：E6 开始前在 D5 补 Sign 抽象，或 E6 中直接实现。
+- 状态：待确认（E6 开始前确认 D5 Sign）。
+
+### R31. JsExtensions WebView 方法依赖 H5 桌面成熟度
+- 描述：E3 将 webView/webViewGetSource/webViewGetOverrideUrl/startBrowser/startBrowserAwait/getVerificationCode 6 方法标记 `requiresWebView` + `E7`，依赖 H5 flutter_inappwebview 桌面桥。H5 桌面 WebView 成熟度待实测（plugin_compatibility_matrix.md 标 🧪）。
+- 影响：E7 实现时若 H5 桌面 WebView 不支持，需自研 PlatformView fallback。
+- 五平台：桌面风险高
+- 缓解：H5 阶段优先验证桌面 WebView，fallback 自研 PV。
+- 状态：待确认（H5 实测后更新）。

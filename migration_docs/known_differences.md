@@ -648,3 +648,46 @@ D01 Cronet、D02 Firebase 桌面、D03 QS 磁贴、D04 S Pen、D05 电池白名�
 - 影响：C7 legacy schema 不包含这 4 个对象；C9 LegacyDbImporter 无需处理它们。
 - 降级/替代方案：无。
 - 状态：已确认（C7 勘误）。
+
+## E3 差异：JsExtensions 范围重判与分批规划
+
+### [D78] JsExtensions 方法总数口径
+- 差异点：Android `JsExtensions.kt` 有 67 唯一方法（102 含重载），`JsEncodeUtils.kt` 有 27 唯一方法（30 含重载），总计 94 唯一方法 / 132 含重载。文档中 "102 方法" 指 JsExtensions.kt 自身含重载的方法签名数，不含 JsEncodeUtils。
+- 影响平台：五平台
+- 影响：E3 catalog 覆盖 94 唯一方法，E4-E7 实现时按 catalog 分批。
+- 状态：已确认（E3 实现）。
+
+### [D79] openVideoPlayer 明确 outOfScope
+- 差异点：Android `JsExtensions.openVideoPlayer` 打开内置视频播放器，属于视频功能。MVP 不迁移音视频，catalog 标记 `outOfScope` + `excluded`，不实现。
+- 影响平台：五平台
+- 影响：书源 JS 中调用 `java.openVideoPlayer()` 的规则在 Flutter 端不可用，需在 E8 异常处理中返回错误或空值。
+- 降级/替代方案：无（MVP 排除视频）。
+- 状态：已确认（E3 实现）。
+
+### [D80] t2s/s2t 是中文繁简转换，非听书 TTS
+- 差异点：Android `JsExtensions.t2s` / `s2t` 是繁体↔简体中文转换（`ChineseUtils.t2s` / `s2t`），不是听书 TTS（语音朗读）。catalog 标记 `inScope` + `E6`，reason 明确 "非听书 TTS"。
+- 影响平台：五平台
+- 影响：t2s/s2t 在 E6 实现为纯 Dart 中文转换，不引入 TTS 依赖。
+- 降级/替代方案：纯 Dart 中文转换表或第三方包。
+- 状态：已确认（E3 实现）。
+
+### [D81] JsEncodeUtils 全部委托 D5 CryptoService
+- 差异点：Android `JsEncodeUtils` 的 27 个 crypto 方法（md5/aes/des/tripleDES/digest/HMac/createSymmetricCrypto/createAsymmetricCrypto/createSign）在 Flutter 侧全部委托 D5 CryptoService，catalog 标记 `replacedByExistingService`。`createSign` 例外，D5 需补 Sign 抽象。
+- 影响平台：五平台
+- 影响：E6 实现时 crypto 方法直接委托 D5，不重复实现。createSign 需 D5 扩展。
+- 降级/替代方案：D5 CryptoService 已实现 AES/DES/RSA/Base64/MD5/SHA/HMAC。
+- 状态：已确认（E3 实现）。
+
+### [D82] WebView 相关方法延后到 E7 + H3/H5
+- 差异点：Android `JsExtensions` 的 webView/webViewGetSource/webViewGetOverrideUrl/startBrowser/startBrowserAwait/getVerificationCode 6 个方法依赖 BackstageWebView，Flutter 侧需 H5 WebView 桥。catalog 标记 `requiresWebView` + `E7`，不在 E4/E5 实现。
+- 影响平台：五平台（桌面 WebView 成熟度待 H 阶段实测）
+- 影响：E7 实现时依赖 H3 SourceLogin WebView + H5 flutter_inappwebview 桥。
+- 降级/替代方案：H5 阶段补齐 WebView 桥。
+- 状态：已确认（E3 实现）。
+
+### [D83] 字体处理 + rar/7z 解压延后到 later
+- 差异点：Android `JsExtensions` 的 queryTTF/replaceFont/queryBase64TTF（字体解析）+ un7zFile/unrarFile/getRarStringContent/getRarByteArrayContent/get7zStringContent/get7zByteArrayContent（rar/7z 解压）8 个方法需 TTF 解析库 / LibArchiveUtils，catalog 标记 `deferred` + `later`，不阻塞 E4-E7。
+- 影响平台：五平台
+- 影响：MVP 后期或 MVP+1 补齐。zip 解压（unzipFile/getZipStringContent/getZipByteArrayContent）在 E6 实现。
+- 降级/替代方案：later 批次补 TTF 解析库 + LibArchiveUtils。
+- 状态：已确认（E3 实现）。

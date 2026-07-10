@@ -68,7 +68,7 @@
 |---|---|---|---|---|---|---|---|
 | E1 | ScriptEngine 抽象 | P0 | done | A4 | E2-E9,F1 | migration_progress | 完成 2026-07-10；ScriptEngine 接口 + MockScriptEngine + ScriptResult/Exception |
 | E2 | flutter_js 五平台实测 | P0 | done-partial | E1 | E3-E9 | migration_progress,known_diff,risk,plugin | 完成 2026-07-10；flutter_js 0.8.7 接入 + FlutterJsScriptEngine + capability 探测 + factory；仅 Linux runtime 真实验证通过（LIBQUICKJSC_TEST_PATH 指向预编译 .so，QuickJsRuntime2 + eval 1+1=2 + JSON/function/error 全通过，825 passed 2 skipped）；Android/iOS/macOS/Windows 待对应环境验证 |
-| E3 | JsExtensions 102 方法范围重判 | P0 | pending | E1 | E4-E7 | migration_progress,known_diff,api_contract | 移除 openVideoPlayer |
+| E3 | JsExtensions 102 方法范围重判 | P0 | done | E1 | E4-E7 | migration_progress,known_diff,api_contract | 完成 2026-07-10；94 唯一方法 catalog（67 JsExtensions + 27 JsEncodeUtils）；openVideoPlayer outOfScope；t2s/s2t inScope（非听书 TTS）；E4(4)/E5(8)/E6(40+)/E7(13+)/later(8)/excluded(1) |
 | E4 | JsExtensions 接口分类 | P0 | pending | E3 | E5-E7 | migration_progress | t2s/s2t 保留 |
 | E5 | JsExtensions 实现1(网络/cookie) | P0 | pending | E4,D1,D3 | E8,F2 | migration_progress,known_diff | |
 | E6 | JsExtensions 实现2(文件/编码/加解密) | P0 | pending | E4,B2,D5 | E8 | migration_progress | |
@@ -1624,3 +1624,59 @@
 - 原项目影响：未修改/删除原 Android 项目任何文件
 - 回滚方式：删除 6 个新增文件；还原 js_engine.dart barrel；还原 service_locator.dart ScriptEngine 注册；还原 check_module_boundaries.dart；从 pubspec.yaml 移除 flutter_js 依赖并 pub get；还原 migration_docs
 - 风险：中（D38 flutter_js 桌面成熟度，Linux 已验证可用，Android/iOS/macOS/Windows 待实测）；合并冲突风险低（仅新增文件 + 修改 barrel/DI/factory + pubspec）
+
+## E3 执行记录（done）
+- 完成时间：2026-07-10
+- worktree：`/home/mi/disk/legado_e3_js_extensions_scope`（branch `batch/e3-js-extensions-scope`）
+- 范围：只做 Android JsExtensions 102 方法（67 唯一 + 27 JsEncodeUtils = 94 唯一 / 132 含重载）的范围重判、分组、优先级和迁移计划，为 E4-E7 实现做准备。E3 不是实现 batch。
+- 对齐 Android 源：
+  - `app/src/main/java/io/legado/app/help/JsExtensions.kt`：67 唯一方法（102 含重载）
+  - `app/src/main/java/io/legado/app/help/JsEncodeUtils.kt`：27 唯一方法（30 含重载）
+- 新增文件：
+  - `legado_app/lib/js_engine/extensions/js_extension_scope.dart`：JsExtensionScope 枚举（8 值）+ JsExtensionPriority 枚举（6 值）+ JsExtensionCatalogItem 类
+  - `legado_app/lib/js_engine/extensions/js_extension_catalog.dart`：94 方法完整 catalog + 查询函数（itemsForBatch/itemsForScope/itemsForPriority/itemByName）
+  - `legado_app/lib/js_engine/extensions/extensions.dart`：barrel export
+  - `legado_app/test/js_engine/extensions/js_extension_scope_test.dart`：scope/priority/item 构造测试
+  - `legado_app/test/js_engine/extensions/js_extension_catalog_test.dart`：catalog 完整性 + out-of-scope + cookie + crypto + network + WebView + E4-E7 分批覆盖 + t2s/s2t 测试
+- 实现内容：
+  - JsExtensionScope 8 值：inScope / deferred / outOfScope / replacedByExistingService / requiresWebView / requiresNetwork / requiresCookie / requiresDatabase
+  - JsExtensionPriority 6 值：e4Core / e5CookieNetwork / e6RuleBridge / e7Compatibility / later / excluded
+  - 94 方法 catalog 覆盖：67 JsExtensions + 27 JsEncodeUtils
+  - 范围分布：inScope(40) / replacedByExistingService(28) / requiresNetwork(7) / requiresCookie(1) / requiresWebView(6) / deferred(8) / outOfScope(1) / (部分方法 scope 与 priority 交叉，如 requiresNetwork 方法同时属于 inScope 主链路)
+  - 批次分布：E4(4 方法：getSource/getTag/toNumChapter/toURL) / E5(8 方法：ajax/ajaxAll/ajaxTestAll/connect/get/head/post/getCookie) / E6(40+ 方法：文件/编码/加解密/压缩/时间/中文转换) / E7(13+ 方法：日志/调试/WebView/配置/UI/平台标识) / later(8 方法：字体 rar 7z queryTTF) / excluded(1 方法：openVideoPlayer)
+  - openVideoPlayer 明确 outOfScope + excluded（MVP 不迁移音视频）
+  - t2s/s2t 明确 inScope（中文繁简转换，非听书 TTS）
+  - 所有 JsEncodeUtils crypto 方法标记 replacedByExistingService + 依赖 D5 CryptoService
+  - getCookie 标记 requiresCookie + 依赖 D3 CookieStore
+  - ajax/connect/get/head/post 标记 requiresNetwork + 依赖 D6 AnalyzeUrl / D1 dio
+  - webView/webViewGetSource/webViewGetOverrideUrl/startBrowser/startBrowserAwait/getVerificationCode 标记 requiresWebView + 依赖 H3/H5，不在 E4/E5 实现
+  - 字体处理（queryTTF/replaceFont/queryBase64TTF）标记 deferred + later，需 TTF 解析库
+  - rar/7z 解压标记 deferred + later，需 LibArchiveUtils
+- 明确未实现：
+  - 不实现 JsExtensions 102 methods
+  - 不实现真实 JS bridge
+  - 不实现 AnalyzeRule
+  - 不实现真实书源规则执行
+  - 不实现 WebView
+  - 不实现网络请求
+  - 不修改数据库 schema
+  - 不迁移 TTS/RSS/字典/规则订阅/漫画/音视频
+- 执行过的命令：
+  - `flutter pub get`（成功）
+  - `dart format lib test integration_test tool`（2 changed）
+  - `dart fix --apply`（94 prefer_const_constructors fixes）
+  - `flutter analyze`（成功，No issues found）
+  - `flutter test`（成功，923 passed, 2 skipped，较基线 887 新增 36 测试）
+  - `dart run tool/check_module_boundaries.dart`（成功，module boundaries: OK）
+  - `git diff --check`（成功，EXIT=0）
+- 未执行检查及原因：未执行 build_runner（E3 无 drift/freezed codegen，纯 Dart 元数据）；未执行五平台 build（E3 不要求）
+- 原项目影响：未修改/删除原 Android 项目任何文件（仅只读参考 JsExtensions.kt + JsEncodeUtils.kt）
+- 新增依赖：无
+- 回滚方式：删除 `lib/js_engine/extensions/` 整个目录 + `test/js_engine/extensions/` 整个目录；还原 migration_docs/migration_progress.md E3 行 + 末尾 E3 执行记录；还原 migration_docs/known_differences.md；还原 migration_docs/risk_register.md
+- 风险：低（纯 Dart 元数据，无运行时副作用）；合并冲突风险低（仅新增 extensions/ 目录 + 修改文档）
+- 后续 E4-E7 依赖说明：
+  - E4（接口分类）：实现 getSource/getTag/toNumChapter/toURL 等 4 个 core 方法，依赖 F1 AnalyzeRule 上下文注入
+  - E5（网络+cookie）：实现 ajax/ajaxAll/ajaxTestAll/connect/get/head/post/getCookie 等 8 方法，依赖 D6 AnalyzeUrl + D1 dio + D3 CookieStore
+  - E6（文件+编码+加解密）：实现 40+ 方法，依赖 B2 storage + D5 CryptoService；crypto 方法直接委托 D5，不重复实现
+  - E7（日志+调试+WebView+配置）：实现 13+ 方法，依赖 F8 调试链路 + H3 SourceLogin WebView + C10 settings；WebView 方法依赖 H5 桥
+  - later（字体+rar/7z）：8 方法延后到 MVP 后期，需 TTF 解析库 + LibArchiveUtils
