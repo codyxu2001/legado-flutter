@@ -92,7 +92,7 @@
 - 描述：jsoup CSS、JsoupXpath 方言、json-path、Java Pattern 正则。
 - 影响：部分书源规则依赖方言特性，Dart 库可能不兼容。
 - 缓解：html+csslib+json_path 包 + 不兼容项走 JS 引擎兜底。
-- 状态：D8 JSoupParser 已实现（html package），CSS selector 子集正常；JSoup 扩展 selector 方言差异见 [D53]；规则拆分简化见 [D52]，F1 修复。XPath/JsonPath/Regex 待 D9-D11。
+- 状态：D8 JSoupParser 已实现（html package），CSS selector 子集正常；JSoup 扩展 selector 方言差异见 [D65]；规则拆分简化见 [D64]，F1 修复。D9 XPathParser 已实现（xpath_selector_html_parser），`[@attr]`/`[@attr!=""]` 谓词不支持待 JS 兜底。JsonPath/Regex 待 D10-D11。
 
 ### R13. 加解密 API 对齐（hutool-crypto）
 - 描述：JS 书源通过 JsExtensions 调 hutool-crypto 加解密。

@@ -59,7 +59,7 @@
 | D6 | AnalyzeUrl | P0 | done | D1,D5 | F1 | migration_progress | 完成 2026-07-10；AnalyzeUrl + UrlOption + ConcurrentRateLimiter + url_utils；JS stub |
 | D7 | parser 抽象 | P0 | done | A4 | D8-D11 | migration_progress | 完成 2026-07-10；Parser 抽象 + 前缀分发；parserFor stub 待 D8-D11 |
 | D8 | JSoup parser | P0 | done | D7 | F1 | migration_progress,known_diff | D20 |
-| D9 | XPath parser | P1 | pending | D7 | F1 | migration_progress,known_diff | D20 |
+| D9 | XPath parser | P1 | done | D7 | F1 | migration_progress,known_diff | 完成 2026-07-10；xpath_selector_html_parser + 规则分割(&&/||/%%)；D20 方言差异 |
 | D10 | JsonPath parser | P0 | pending | D7 | F1 | migration_progress | |
 | D11 | Regex parser | P0 | pending | D7 | F1 | migration_progress,known_diff | D20 |
 
@@ -1399,3 +1399,45 @@
 - 新增依赖：`html: ^0.15.5`（纯 Dart，五平台一致；CSS selector + HTML 解析）
 - 回滚方式：删除 jsoup_parser.dart；还原 parser_factory.dart stub；还原 rule_engine.dart barrel；删除 jsoup_parser_test.dart；还原 parser_factory_test.dart；移除 pubspec.yaml html 依赖；还原 migration_docs
 - 风险：中（[D20] html package CSS selector 方言与 JSoup 差异；[D64] 规则拆分简化）；合并冲突风险低（仅新增文件 + 修改 barrel export + parser_factory stub → 实现 + progress.md）
+
+## D9 执行记录（done）
+- 完成时间：2026-07-10
+- worktree：`/home/mi/disk/legado_d9_xpath_parser`（branch `batch/d9-xpath-parser`）
+- 对齐 Android 源：`model/analyzeRule/AnalyzeByXPath.kt`、`RuleAnalyzer.kt`（splitRule 语义）
+- 新增文件：
+  - `lib/rule_engine/parser/xpath_parser.dart`：XPathParser 实现 + RuleSplit + _splitRule
+  - `test/rule_engine/parser/xpath_parser_test.dart`：43 个测试
+- 修改文件：
+  - `lib/rule_engine/parser/parser_factory.dart`：parserFor xpath 分支返回 XPathParser（替换 stub）
+  - `lib/rule_engine/rule_engine.dart`：barrel 导出 xpath_parser
+  - `test/rule_engine/parser/parser_factory_test.dart`：xpath stub 测试改为返回 XPathParser
+  - `pubspec.yaml` / `pubspec.lock`：新增 html ^0.15.5、xpath_selector ^3.0.2、xpath_selector_html_parser ^3.0.1
+  - `migration_docs/migration_progress.md`：D9 状态 pending→done + 本执行记录
+  - `migration_docs/known_differences.md`：补充 D9 方言差异
+  - `migration_docs/risk_register.md`：更新 R12 状态
+- 实现内容：
+  - XPathParser 实现 Parser 接口（getString/getStringList/getElements）
+  - 内容归一化：String(HTML) / html.Document / html.Element / html.Node / HtmlXPath / XPathNode 均可构造
+  - HTML 预处理：`</td>` 补 `<tr>`、`</tr>`/`</tbody>` 补 `<table>`（对齐 strToJXDocument）
+  - 规则分割：&&（拼接）/ ||（取首个非空）/ %%（交错合并），尊重引号与平衡括号（对齐 RuleAnalyzer.splitRule）
+  - 属性查询（/@attr）与元素/文本查询自动区分
+  - 查询失败返回空结果（对齐 Android 无匹配行为，不兼容方言见 D20）
+  - parserFor 工厂集成：dispatch + parserFor 联动
+- 新增依赖：html ^0.15.5、xpath_selector ^3.0.2、xpath_selector_html_parser ^3.0.1（均纯 Dart、六平台、BSD-3-Clause、50/50 静态分析）
+- 明确未实现：
+  - JSoupParser（D8）、JsonPathParser（D10）、RegexParser（D11）
+  - AnalyzeRule（F1）主链路、`{{...}}` eval 块、@get 变量获取
+  - JS/WebJs 模式执行（ScriptEngine）
+  - XML parser 独立模式（Dart html 包无 xmlParser，差异见 D20）
+  - xpath_selector 不支持的方言（如 `[@attr]` 存在性谓词、`[@attr!=""]`）→ 当前返回空结果，待 JS 兜底
+- 执行过的命令：
+  - `flutter pub get`（成功，+6 dependencies）
+  - `dart format lib test integration_test tool`（成功，2 changed）
+  - `flutter analyze`（成功，No issues found!）
+  - `flutter test`（成功，433/433 passed；新增 43 个 D9 测试）
+  - `dart run tool/check_module_boundaries.dart`（成功，module boundaries: OK）
+  - `git diff --check`（成功）
+- 未执行检查及原因：未执行 build_runner（D9 无 drift/codegen）；未执行五平台 build（D9 不要求）
+- 原项目影响：未修改/删除原 Android 项目任何文件（仅只读参考 AnalyzeByXPath.kt / RuleAnalyzer.kt）
+- 回滚方式：删除 xpath_parser.dart + xpath_parser_test.dart；还原 parser_factory.dart/rule_engine.dart/parser_factory_test.dart；从 pubspec.yaml 移除 3 个依赖并 pub get；还原 migration_docs
+- 风险：中（D20 方言差异，部分 XPath 谓词语法不兼容，待 JS 兜底验证）

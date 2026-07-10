@@ -2,6 +2,7 @@ import 'jsoup_parser.dart';
 import 'parser.dart';
 import 'parser_mode.dart';
 import 'rule_prefix.dart';
+import 'xpath_parser.dart';
 
 /// 规则分发结果。
 ///
@@ -106,9 +107,9 @@ class ParserFactory {
   ///
   /// 已实现：
   /// - D8: JSoupParser（defaultMode）
+  /// - D9: XPathParser（xpath）
   ///
   /// 待实现：
-  /// - D9: XPathParser
   /// - D10: JsonPathParser
   /// - D11: RegexParser
   Parser parserFor(ParserMode mode, Object content) {
@@ -116,7 +117,7 @@ class ParserFactory {
       case ParserMode.defaultMode:
         return JSoupParser(content);
       case ParserMode.xpath:
-        throw ParserException('XPathParser 未实现，见 D9 batch', mode: mode);
+        return XPathParser(content);
       case ParserMode.json:
         throw ParserException('JsonPathParser 未实现，见 D10 batch', mode: mode);
       case ParserMode.regex:

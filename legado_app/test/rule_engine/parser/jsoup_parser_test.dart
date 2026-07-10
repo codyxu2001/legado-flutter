@@ -318,12 +318,10 @@ void main() {
       expect(result, equals('Title'));
     });
 
-    test('parserFor xpath throws ParserException', () {
+    test('parserFor xpath returns XPathParser (D9 已实现)', () {
       const factory = ParserFactory();
-      expect(
-        () => factory.parserFor(ParserMode.xpath, _testHtml),
-        throwsA(isA<ParserException>()),
-      );
+      final parser = factory.parserFor(ParserMode.xpath, _testHtml);
+      expect(parser, isA<XPathParser>());
     });
 
     test('parserFor json throws ParserException', () {
