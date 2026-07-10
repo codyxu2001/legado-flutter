@@ -1,3 +1,4 @@
+import 'jsoup_parser.dart';
 import 'parser.dart';
 import 'parser_mode.dart';
 import 'rule_prefix.dart';
@@ -103,17 +104,17 @@ class ParserFactory {
   /// [mode] 解析模式（仅接受 4 种 parser 模式）。
   /// [content] 待解析内容（HTML/JSON/文本等，类型由具体 parser 定义）。
   ///
-  /// 当前为 D7 抽象层，具体 parser 实现见：
+  /// 已实现：
   /// - D8: JSoupParser（defaultMode）
+  ///
+  /// 待实现：
   /// - D9: XPathParser
   /// - D10: JsonPathParser
   /// - D11: RegexParser
-  ///
-  /// 在 D8-D11 完成前，调用此方法抛 [ParserException]。
   Parser parserFor(ParserMode mode, Object content) {
     switch (mode) {
       case ParserMode.defaultMode:
-        throw ParserException('JSoupParser 未实现，见 D8 batch', mode: mode);
+        return JSoupParser(content);
       case ParserMode.xpath:
         throw ParserException('XPathParser 未实现，见 D9 batch', mode: mode);
       case ParserMode.json:

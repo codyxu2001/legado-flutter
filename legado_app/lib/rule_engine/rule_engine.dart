@@ -3,6 +3,7 @@
 // 不导出 Flutter Widget（模块边界：rule_engine 禁 package:flutter）。
 // 后续 batch 导出 AnalyzeRule/WebBook 等。
 
+export 'parser/jsoup_parser.dart';
 export 'parser/parser.dart';
 export 'parser/parser_factory.dart';
 export 'parser/parser_mode.dart';

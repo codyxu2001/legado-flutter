@@ -429,6 +429,20 @@
 - 降级/替代方案：DAO 删除方法重命名为 `deleteByKey`/`deleteByUrl`/`deleteById`/`deleteByBookUrl` 等。
 - 状态：已确认（C4 实现）。
 
+### [D52] D8 JSoupParser 规则拆分简化（引号/括号平衡未处理）
+- 差异点：原 Android `RuleAnalyzer.kt` 的 `splitRule` 方法处理引号内的分隔符（`&&`/`||`/`%%`/`@`）和括号平衡（`[]`/`()`），避免误拆。D8 JSoupParser 使用简化版 `_splitRuleCombine`（直接 `String.split`），不处理引号/括号内的分隔符。
+- 影响平台：五平台
+- 影响：包含引号或括号内 `&&`/`||`/`%%`/`@` 的书源规则可能被错误拆分，导致解析失败。
+- 降级/替代方案：F1 迁移 `RuleAnalyzer` 后替换 `_splitRuleCombine`；当前简化版覆盖绝大多数常见书源规则（不含引号内分隔符）。
+- 状态：已确认（D8 实现）；F1 修复。
+
+### [D53] html package CSS selector 与 JSoup 方言差异
+- 差异点：`html` package（Dart）的 CSS selector 引擎基于 `csslib`，与 JSoup 的 selector 方言存在差异。例如 JSoup 支持 `:contains(text)`、`:matches(regex)` 等扩展伪类，`html` package 不支持；`:nth-child(n)` 等标准伪类支持度可能不同。
+- 影响平台：五平台
+- 影响：使用 JSoup 扩展 selector 的书源规则解析失败。
+- 降级/替代方案：不兼容项走 JS 引擎兜底（用 jsoup 等价 JS 库）；标准 CSS selector 子集正常工作。
+- 状态：待确认（D20 补充）；F1/G 阶段实测。
+
 ## 归档差异（Closed by scope reduction）
 > 保留记录，标注关闭原因；不删除。
 

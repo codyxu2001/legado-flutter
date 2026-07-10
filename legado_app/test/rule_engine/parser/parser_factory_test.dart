@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:legado_app/rule_engine/parser/jsoup_parser.dart';
 import 'package:legado_app/rule_engine/parser/parser.dart';
 import 'package:legado_app/rule_engine/parser/parser_factory.dart';
 import 'package:legado_app/rule_engine/parser/parser_mode.dart';
@@ -184,24 +185,10 @@ void main() {
     });
   });
 
-  group('ParserFactory.parserFor — D8-D11 未实现 stub', () {
-    test('defaultMode 抛 ParserException 指向 D8', () {
-      expect(
-        () => factory.parserFor(ParserMode.defaultMode, '<html></html>'),
-        throwsA(
-          isA<ParserException>()
-              .having(
-                (ParserException e) => e.mode,
-                'mode',
-                ParserMode.defaultMode,
-              )
-              .having(
-                (ParserException e) => e.message,
-                'message',
-                contains('D8'),
-              ),
-        ),
-      );
+  group('ParserFactory.parserFor — D8 已实现，D9-D11 未实现', () {
+    test('defaultMode 返回 JSoupParser（D8 已实现）', () {
+      final parser = factory.parserFor(ParserMode.defaultMode, '<html></html>');
+      expect(parser, isA<JSoupParser>());
     });
 
     test('xpath 抛 ParserException 指向 D9', () {
