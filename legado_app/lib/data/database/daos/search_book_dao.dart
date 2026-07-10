@@ -76,4 +76,89 @@ class SearchBookDao extends DatabaseAccessor<AppDatabase>
       searchBooks,
     )..where((t) => t.bookUrl.equals(book.bookUrl))).go();
   }
+
+  // ---- C5 高级查询（换源）----
+
+  /// 按分组换源查询（对应 Android `changeSourceByGroup`）。
+  ///
+  /// Join `searchBooks` → `book_sources`，按 name + author like + 分组 + enabled 过滤。
+  /// 返回的 `SearchBook` 中 `originOrder` 被 `book_sources.customOrder` 覆盖。
+  Future<List<SearchBook>> changeSourceByGroup(
+    String name,
+    String author,
+    String sourceGroup,
+  ) async {
+    final query = select(searchBooks).join(<Join<HasResultSet, dynamic>>[
+      innerJoin(
+        bookSources,
+        bookSources.sourceUrl.equalsExp(searchBooks.origin),
+      ),
+    ]);
+    query.where(
+      searchBooks.name.equals(name) &
+          searchBooks.author.like('%$author%') &
+          bookSources.enabled.equals(1) &
+          bookSources.sourceGroup.like('%$sourceGroup%'),
+    );
+    query.orderBy([OrderingTerm.asc(bookSources.customOrder)]);
+    final rows = await query.map((row) {
+      final sb = row.readTable(searchBooks);
+      return sb.copyWith(originOrder: row.read(bookSources.customOrder)!);
+    }).get();
+    return rows;
+  }
+
+  /// 换源搜索（对应 Android `changeSourceSearch`）。
+  ///
+  /// 在 [changeSourceByGroup] 基础上增加 originName / latestChapterTitle 模糊匹配。
+  Future<List<SearchBook>> changeSourceSearch(
+    String name,
+    String author,
+    String key,
+    String sourceGroup,
+  ) async {
+    final query = select(searchBooks).join(<Join<HasResultSet, dynamic>>[
+      innerJoin(
+        bookSources,
+        bookSources.sourceUrl.equalsExp(searchBooks.origin),
+      ),
+    ]);
+    query.where(
+      searchBooks.name.equals(name) &
+          searchBooks.author.like('%$author%') &
+          bookSources.sourceGroup.like('%$sourceGroup%') &
+          (searchBooks.originName.like('%$key%') |
+              searchBooks.latestChapterTitle.like('%$key%')) &
+          bookSources.enabled.equals(1),
+    );
+    query.orderBy([OrderingTerm.asc(bookSources.customOrder)]);
+    final rows = await query.map((row) {
+      final sb = row.readTable(searchBooks);
+      return sb.copyWith(originOrder: row.read(bookSources.customOrder)!);
+    }).get();
+    return rows;
+  }
+
+  /// 启用且有封面的搜索结果（对应 Android `getEnableHasCover`）。
+  Future<List<SearchBook>> getEnableHasCover(String name, String author) async {
+    final query = select(searchBooks).join(<Join<HasResultSet, dynamic>>[
+      innerJoin(
+        bookSources,
+        bookSources.sourceUrl.equalsExp(searchBooks.origin),
+      ),
+    ]);
+    query.where(
+      searchBooks.name.equals(name) &
+          searchBooks.author.equals(author) &
+          searchBooks.coverUrl.isNotNull() &
+          searchBooks.coverUrl.equals('').not() &
+          bookSources.enabled.equals(1),
+    );
+    query.orderBy([OrderingTerm.asc(bookSources.customOrder)]);
+    final rows = await query.map((row) {
+      final sb = row.readTable(searchBooks);
+      return sb.copyWith(originOrder: row.read(bookSources.customOrder)!);
+    }).get();
+    return rows;
+  }
 }

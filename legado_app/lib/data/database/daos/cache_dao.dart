@@ -50,4 +50,30 @@ class CacheDao extends DatabaseAccessor<AppDatabase> with _$CacheDaoMixin {
         ))
         .go();
   }
+
+  // ---- C5 高级查询 ----
+
+  /// 删除书源相关缓存变量（对应 Android `deleteSourceVariables`）。
+  ///
+  /// 匹配 key 前缀模式：`v_*_key`、`userInfo_key`、`loginHeader_key`、
+  /// `sourceVariable_key`、`infoMap_key`。
+  Future<int> deleteSourceVariables(String key) {
+    final patterns = <String>[
+      'v_$key'
+          '_%',
+      'userInfo_$key',
+      'loginHeader_$key',
+      'sourceVariable_$key',
+      'infoMap_$key',
+    ];
+    return (delete(cacheEntries)..where(
+          (t) =>
+              t.key.like(patterns[0]) |
+              t.key.equals(patterns[1]) |
+              t.key.equals(patterns[2]) |
+              t.key.equals(patterns[3]) |
+              t.key.equals(patterns[4]),
+        ))
+        .go();
+  }
 }

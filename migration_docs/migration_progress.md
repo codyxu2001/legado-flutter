@@ -40,7 +40,7 @@
 | C2 | 核心表 schema | P0 | done | C1 | C3,C4,C6 | migration_progress,model_map | 完成 2026-07-09；schemaVersion=2；核心表 schema |
 | C3 | 剩余表 schema | P1 | done | C2 | C5 | migration_progress,model_map | 完成 2026-07-09；schemaVersion=3；15 张表；HttpTTS/Rss/Dict 兼容 |
 | C4 | DAO batch 1 | P0 | done | C2 | F/I阶段 | migration_progress | 完成 2026-07-10；15 个 DAO；不实现 Repository |
-| C5 | DAO batch 2 | P1 | pending | C3 | I阶段 | migration_progress | |
+| C5 | DAO batch 2 | P1 | done | C3 | I阶段 | migration_progress | 完成 2026-07-10；高级查询/分页/聚合/批量操作；不新增表 |
 | C6 | TypeConverter | P0 | done | C2 | C7 | migration_progress | 完成 2026-07-10；typed rule models + BookSourceType + ReadConfig；排除 TTS/audio 字段 |
 | C7 | Room v1-v89 migration 映射 | P0 | pending | C6 | C8 | migration_progress,known_diff | D33 |
 | C8 | schema diff/migration test | P0 | pending | C7 | C9,J7 | migration_progress | |
@@ -1186,3 +1186,54 @@
 - 原项目影响：未修改/删除原 Android 项目任何文件
 - 回滚方式：删除 15 个 DAO 文件；还原 app_database.dart 至 C3 状态；删除 c4_dao_batch1_test.dart；还原 docs/migration_docs 至 C3 状态；重新运行 `dart run build_runner build`
 - 风险：C4 与 C6（TypeConverter）若并行，C6 修改 `database_type_converters.dart` 可能与 C4 的 generated 文件产生冲突，合并时需重新运行 build_runner
+
+## C5 执行记录（done）
+- 完成时间：2026-07-10
+- worktree：`/home/mi/disk/legado_c5_dao2`（branch `batch/c5-dao2`）
+- 范围调整说明：原 migration_plan.md C5 指定的表（BookChapterReview/BookSourcePart/DictRule/HttpTTS/Rss*/RuleSub/Server/KeyboardAssists）中大部分属于 out-of-scope（TTS/RSS/字典/规则订阅中心），C3 已移除 9 张 out-of-scope 表。根据 MVP 范围（找书→管理书→文本阅读）和用户提示词"只做 DAO 高级查询、分页、聚合、批量操作等计划内能力"，C5 实际工作为 C4 已有 15 个 DAO 添加高级查询能力。
+- 修改文件：
+  - `lib/data/database/daos/book_dao.dart`：新增 page/findByName/getBookByFileName/webBooks/hasUpdateBooks/lastReadBook/getByTypeOnLine/getAllUseBookSource(join)/replaceBook(事务)/hasFile；@DriftAccessor 添加 BookSources 表
+  - `lib/data/database/daos/book_source_dao.dart`：新增 page/hasDuplicateOrder/allGroups/allEnabledGroups/allLogin/getEnabledByType/getBookSourceAddBook/enableList/enableExploreList/upOrderList/upGroupList/allEnabledExplore/allNoGroup
+  - `lib/data/database/daos/search_book_dao.dart`：新增 changeSourceByGroup(join)/changeSourceSearch(join)/getEnableHasCover(join)
+  - `lib/data/database/daos/read_record_dao.dart`：新增 ReadRecordShow 类、allShow(GROUP BY + SUM + MAX)/search(聚合+过滤)
+  - `lib/data/database/daos/cookie_dao.dart`：新增 getOkHttpCookies/deleteOkHttp
+  - `lib/data/database/daos/cache_dao.dart`：新增 deleteSourceVariables(多前缀模式批量删除)
+  - `lib/data/database/daos/book_group_dao.dart`：新增 canAddGroup/getUnusedId
+  - `lib/data/database/daos/replace_rule_dao.dart`：新增 findByIds/summary(COUNT-SUM)/noGroup
+  - `lib/data/database/app_database.g.dart`：build_runner 重新生成
+  - `test/data/database/c5_dao_batch2_test.dart`：新增测试（31 个测试，覆盖全部新增方法）
+  - `docs/database.md`：更新为 C1-C5 文档
+  - `docs/database_schema.md`：更新 C5 描述
+  - `migration_docs/migration_progress.md`：C5 状态 pending→done
+  - `migration_docs/known_differences.md`：补充 C5 差异
+  - `migration_docs/risk_register.md`：更新 C5 风险
+- 实现内容：
+  - 分页查询：BookDao.page / BookSourceDao.page（limit + offset）
+  - 聚合查询：ReadRecordDao.allShow（GROUP BY bookName + SUM(readTime) + MAX(lastRead)）/ ReadRecordDao.search / ReplaceRuleDao.summary（COUNT - SUM(enabled)）
+  - Join 查询：BookDao.getAllUseBookSource（books → book_sources）/ SearchBookDao.changeSourceByGroup/changeSourceSearch/getEnableHasCover（searchBooks → book_sources，originOrder 被 customOrder 覆盖）
+  - 批量操作：BookSourceDao.enableList/enableExploreList（whereIn + update）/ upOrderList/upGroupList（batch.update）
+  - 事务操作：BookDao.replaceBook（transaction: delete + insert）
+  - 类型过滤：BookDao.getByTypeOnLine/lastReadBook / BookSourceDao.getEnabledByType（使用 BookSourceType.intValue）
+  - 分组去重拆分：BookSourceDao.allGroups/allEnabledGroups（_dedupAndSortGroups 辅助函数，简化中文排序）
+  - 批量清理：CacheDao.deleteSourceVariables（5 种 key 前缀模式）/ CookieDao.deleteOkHttp
+  - 辅助查询：BookGroupDao.canAddGroup/getUnusedId / ReplaceRuleDao.findByIds/noGroup
+- 明确未实现：
+  - Repository 层
+  - BookSourcePart 视图/拆表（Android 用视图，Flutter 直接查 BookSources 表返回完整行）
+  - BookGroup 的位标记分组分发（flowByGroup root/all/local/audio/video 等虚分组，Flutter 用 book_group_members 表）
+  - Android `collate localized` 中文排序（Flutter 用默认 String.compareTo）
+  - Room v89 迁移（C7）、schema diff（C8）、LegacyDbImporter（C9）
+  - out-of-scope 表 DAO（HttpTTS/DictRule/Rss*/RuleSub/Server/KeyboardAssists）
+- 执行过的命令：
+  - `flutter pub get`（成功）
+  - `dart run build_runner build`（成功，42 outputs）
+  - `dart format lib test integration_test tool`（8 changed）
+  - `flutter analyze`（成功，No issues found!）
+  - `flutter test`（成功，421/421 passed；C5 新增 31 个测试）
+  - `dart run tool/check_module_boundaries.dart`（成功，module boundaries: OK no violations）
+  - `git diff --check`（成功，无输出）
+- 未执行检查及原因：未执行五平台 build（C5 不要求）
+- 原项目影响：未修改/删除原 Android 项目任何文件（仅只读参考 BookDao.kt/BookSourceDao.kt 等）
+- 新增依赖：无
+- 回滚方式：还原 8 个 DAO 文件至 C4 状态；删除 c5_dao_batch2_test.dart；还原 docs/migration_docs 至 C4 状态；重新运行 `dart run build_runner build`
+- 风险：低（仅新增 DAO 方法，不修改 schema；与 C6 无冲突，C6 已合并入 dev-0.1.0）

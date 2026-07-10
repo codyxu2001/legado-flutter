@@ -1,5 +1,20 @@
 part of '../app_database.dart';
 
+/// 阅读时长聚合结果（对应 Android `ReadRecordShow`）。
+///
+/// 按 `bookName` 聚合后的阅读时长和最后阅读时间。
+class ReadRecordShow {
+  ReadRecordShow({
+    required this.bookName,
+    required this.readTime,
+    required this.lastRead,
+  });
+
+  final String bookName;
+  final BigInt readTime;
+  final BigInt lastRead;
+}
+
 /// 阅读时长记录 DAO（对应 Android `ReadRecordDao`）。
 ///
 /// Flutter schema 差异：
@@ -45,6 +60,52 @@ class ReadRecordDao extends DatabaseAccessor<AppDatabase>
             .map((row) => row.readTime)
             .getSingleOrNull();
     return row;
+  }
+
+  // ---- C5 聚合查询 ----
+
+  /// 全部阅读记录聚合视图（对应 Android `allShow`）。
+  ///
+  /// 按 `bookName` 分组，`sum(readTime)` + `max(lastRead)`。
+  /// 排序：按 `bookName` 升序（Flutter 简化，不实现 `collate localized`）。
+  Future<List<ReadRecordShow>> allShow() async {
+    final readTimeSum = readRecords.readTime.sum();
+    final lastReadMax = readRecords.lastRead.max();
+    final rows =
+        await (selectOnly(readRecords)
+              ..addColumns([readRecords.bookName, readTimeSum, lastReadMax])
+              ..groupBy([readRecords.bookName])
+              ..orderBy([OrderingTerm.asc(readRecords.bookName)]))
+            .map(
+              (row) => ReadRecordShow(
+                bookName: row.read(readRecords.bookName)!,
+                readTime: row.read(readTimeSum) ?? BigInt.zero,
+                lastRead: row.read(lastReadMax) ?? BigInt.zero,
+              ),
+            )
+            .get();
+    return rows;
+  }
+
+  /// 按关键词搜索聚合阅读记录（对应 Android `search`）。
+  Future<List<ReadRecordShow>> search(String searchKey) async {
+    final readTimeSum = readRecords.readTime.sum();
+    final lastReadMax = readRecords.lastRead.max();
+    final rows =
+        await (selectOnly(readRecords)
+              ..addColumns([readRecords.bookName, readTimeSum, lastReadMax])
+              ..where(readRecords.bookName.like('%$searchKey%'))
+              ..groupBy([readRecords.bookName])
+              ..orderBy([OrderingTerm.asc(readRecords.bookName)]))
+            .map(
+              (row) => ReadRecordShow(
+                bookName: row.read(readRecords.bookName)!,
+                readTime: row.read(readTimeSum) ?? BigInt.zero,
+                lastRead: row.read(lastReadMax) ?? BigInt.zero,
+              ),
+            )
+            .get();
+    return rows;
   }
 
   /// 插入或替换（对应 Android `insert` REPLACE）。
