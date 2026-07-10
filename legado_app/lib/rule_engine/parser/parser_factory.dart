@@ -1,3 +1,4 @@
+import 'jsonpath_parser.dart';
 import 'jsoup_parser.dart';
 import 'parser.dart';
 import 'parser_mode.dart';
@@ -108,9 +109,9 @@ class ParserFactory {
   /// 已实现：
   /// - D8: JSoupParser（defaultMode）
   /// - D9: XPathParser（xpath）
+  /// - D10: JsonPathParser（json）
   ///
   /// 待实现：
-  /// - D10: JsonPathParser
   /// - D11: RegexParser
   Parser parserFor(ParserMode mode, Object content) {
     switch (mode) {
@@ -119,7 +120,7 @@ class ParserFactory {
       case ParserMode.xpath:
         return XPathParser(content);
       case ParserMode.json:
-        throw ParserException('JsonPathParser 未实现，见 D10 batch', mode: mode);
+        return JsonPathParser(content);
       case ParserMode.regex:
         throw ParserException('RegexParser 未实现，见 D11 batch', mode: mode);
       case ParserMode.js:

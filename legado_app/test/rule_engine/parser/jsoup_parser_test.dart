@@ -324,12 +324,10 @@ void main() {
       expect(parser, isA<XPathParser>());
     });
 
-    test('parserFor json throws ParserException', () {
+    test('parserFor json returns JsonPathParser (D10 已实现)', () {
       const factory = ParserFactory();
-      expect(
-        () => factory.parserFor(ParserMode.json, '{}'),
-        throwsA(isA<ParserException>()),
-      );
+      final parser = factory.parserFor(ParserMode.json, '{}');
+      expect(parser, isA<JsonPathParser>());
     });
 
     test('parserFor regex throws ParserException', () {

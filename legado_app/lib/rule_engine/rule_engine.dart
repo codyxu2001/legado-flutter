@@ -5,6 +5,7 @@
 
 export 'analyze_url.dart';
 export 'concurrent_rate_limiter.dart';
+export 'parser/jsonpath_parser.dart';
 export 'parser/jsoup_parser.dart';
 export 'parser/parser.dart';
 export 'parser/parser_factory.dart';

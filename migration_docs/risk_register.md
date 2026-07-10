@@ -155,6 +155,14 @@
 ### R25. 崩溃收集
 - 自研 CrashHandler→Flutter onError + 写文件。五平台纯 Dart。
 
+### R-D10-1. json_path 包桌面兼容性
+- 描述：D10 引入 `json_path: ^0.7.4` 纯 Dart 包，理论五平台支持，但未在 Windows/macOS/Linux 实测。
+- 影响：若桌面平台有不兼容，JsonPath 解析会失败。
+- 五平台：A ✅ / i ✅ / W 🧪 / m 🧪 / L 🧪
+- 缓解：json_path 是纯 Dart 包（无 FFI/平台依赖），五平台应一致。如发现问题，替换为其他纯 Dart JSONPath 实现或自研。
+- 状态：待 J 阶段实测确认。
+- D10 记录：已在本 worktree 的 Linux 环境下 `flutter test` 通过（443/443），Linux 兼容性已验证。
+
 ## 待确认项汇总（需后续阶段补证）
 
 - JsExtensions 完整方法清单与 JS 桥语义。

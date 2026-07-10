@@ -542,6 +542,29 @@
 - 降级/替代方案：不兼容项走 JS 引擎兜底（用 jsoup 等价 JS 库）；标准 CSS selector 子集正常工作。
 - 状态：待确认（D20 补充）；F1/G 阶段实测。
 
+## D10 差异：JsonPath 解析器与原 Android 差异
+
+### [D66] json_path 包与 Jayway JsonPath 库差异
+- 差异点：原 Android 使用 Jayway JsonPath（JVM），Flutter 使用 `json_path` 纯 Dart 包（RFC 9535）。两者在标准路径语法上一致，但边界行为略有不同：json_path 的 `readValues()` 始终返回所有匹配值的扁平迭代器，而 Jayway 的 `ctx.read<Any>(rule)` 对单值路径返回标量、对多值路径返回 List。
+- 影响平台：五平台（仅 API 行为，无运行时差异）
+- 影响：getString/getStringList/getElements 实现统一使用 readValues，对单值和多值路径行为一致；原 Android 的 getObject/getList 使用 `ctx.read<ArrayList<Any>>` 对非 List 结果会抛异常，本实现不抛异常。
+- 降级/替代方案：已在 JsonPathParser 中统一处理，单值返回单元素列表。
+- 状态：已确认（D10 实现）。
+
+### [D67] 规则分割器自包含实现（不依赖 D11 RuleAnalyzer）
+- 差异点：原 Android AnalyzeByJSonPath 使用 RuleAnalyzer.splitRule 进行 `&&`/`||`/`%%` 分割，RuleAnalyzer 计划在 D11 实现。D10 自包含实现了平衡分割器（_splitRule/_findFirstOperator/_splitByOperator），逻辑与 RuleAnalyzer.chompCodeBalanced 对齐（尊重 `[]`/`()`/引号嵌套），但 API 独立。
+- 影响平台：五平台
+- 影响：D10 的分割器是 JsonPathParser 私有实现；D11 实现 RuleAnalyzer 后，可选择替换或保留。功能等价。
+- 降级/替代方案：保留 D10 私有分割器；D11 RuleAnalyzer 作为通用工具供 F1 AnalyzeRule 使用。
+- 状态：已确认（D10 实现）。
+
+### [D68] 内嵌规则 `{$.rule}` 替换语义
+- 差异点：原 Android RuleAnalyzer.innerRule 使用 code-balanced（chompCodeBalanced）匹配 `{$.rule}`，尊重 `[]` 嵌套和引号。D10 实现了等价的 _chompCodeBalanced + _substituteNestedRules。当内嵌规则求值为空时，原 Android 会跳过 `{$.rule}` 并回退到直接 JsonPath 读取（可能失败）；D10 行为一致。
+- 影响平台：五平台
+- 影响：内嵌规则替换语义与原 Android 对齐。
+- 降级/替代方案：无。
+- 状态：已确认（D10 实现）。
+
 ## 归档差异（Closed by scope reduction）
 > 保留记录，标注关闭原因；不删除。
 

@@ -60,7 +60,7 @@
 | D7 | parser 抽象 | P0 | done | A4 | D8-D11 | migration_progress | 完成 2026-07-10；Parser 抽象 + 前缀分发；parserFor stub 待 D8-D11 |
 | D8 | JSoup parser | P0 | done | D7 | F1 | migration_progress,known_diff | D20 |
 | D9 | XPath parser | P1 | done | D7 | F1 | migration_progress,known_diff | 完成 2026-07-10；xpath_selector_html_parser + 规则分割(&&/||/%%)；D20 方言差异 |
-| D10 | JsonPath parser | P0 | pending | D7 | F1 | migration_progress | |
+| D10 | JsonPath parser | P0 | done | D7 | F1 | migration_progress | |
 | D11 | Regex parser | P0 | pending | D7 | F1 | migration_progress,known_diff | D20 |
 
 ## E. JS 引擎阶段（最高风险）
@@ -1441,3 +1441,41 @@
 - 原项目影响：未修改/删除原 Android 项目任何文件（仅只读参考 AnalyzeByXPath.kt / RuleAnalyzer.kt）
 - 回滚方式：删除 xpath_parser.dart + xpath_parser_test.dart；还原 parser_factory.dart/rule_engine.dart/parser_factory_test.dart；从 pubspec.yaml 移除 3 个依赖并 pub get；还原 migration_docs
 - 风险：中（D20 方言差异，部分 XPath 谓词语法不兼容，待 JS 兜底验证）
+
+## D10 执行记录（done）
+- 完成时间：2026-07-10
+- worktree：`/home/mi/disk/legado_d10_jsonpath_parser`（branch `batch/d10-jsonpath-parser`）
+- 修改/新增的文件（仅限 legado_app/ 内 + migration_docs/）：
+  - 新增 `lib/rule_engine/parser/jsonpath_parser.dart`：JsonPathParser 实现（基于 D7 Parser 抽象）
+  - 修改 `lib/rule_engine/parser/parser_factory.dart`：parserFor json 模式从 stub 改为返回 JsonPathParser
+  - 修改 `lib/rule_engine/rule_engine.dart`：barrel 导出 jsonpath_parser
+  - 新增 `test/rule_engine/parser/jsonpath_parser_test.dart`：53 个测试
+  - 修改 `test/rule_engine/parser/parser_factory_test.dart`：D10 stub 测试改为返回 JsonPathParser 验证
+  - 修改 `legado_app/pubspec.yaml`：新增 `json_path: ^0.7.4` 依赖
+  - 修改 `migration_docs/migration_progress.md`：D10 状态 pending→done + 本执行记录
+- 实现内容：
+  - JsonPath 标准路径（$.xxx、$..xxx、$[n]、$[*]）
+  - 过滤器表达式（[?(@.price < 10)]、[?(@.x && @.y)]）
+  - 规则组合操作符：`&&`（拼接）、`||`（取首）、`%%`（交错/zip）
+  - `{$.rule}` 内嵌规则替换（code-balanced 匹配，尊重 `[]` 嵌套和引号）
+  - 平衡分割器（不分割 `[]`/`()`/引号内的操作符）
+  - 接受 JSON 字符串或已解析对象
+  - 对应原 Android AnalyzeByJSonPath.kt 的 getString/getStringList/getList
+- 明确未实现：
+  - JSoupParser（D8）、XPathParser（D9）、RegexParser（D11）
+  - AnalyzeRule（F1）的 `{{...}}` eval 块和 @get 变量
+  - JS/WebJs 模式执行（由 ScriptEngine 处理）
+  - 真实规则解析主链路
+  - 数据库 schema 未修改
+- 新增依赖：`json_path: ^0.7.4`（纯 Dart，五平台支持，RFC 9535 JSONPath）
+- 执行过的命令：
+  - `flutter pub get`（成功，Changed 7 dependencies）
+  - `dart format lib test integration_test tool`（成功）
+  - `flutter analyze`（成功，No issues found!）
+  - `flutter test`（成功，443/443 passed；新增 53 个 D10 测试）
+  - `dart run tool/check_module_boundaries.dart`（成功，module boundaries: OK）
+  - `git diff --check`（成功，无输出）
+- 未执行检查及原因：未执行 build_runner（D10 无 drift/freezed codegen）；未执行五平台 build（D10 不要求）
+- 原项目影响：未修改/删除原 Android 项目任何文件（仅只读参考 AnalyzeByJSonPath.kt、RuleAnalyzer.kt）
+- 回滚方式：删除 jsonpath_parser.dart；还原 parser_factory.dart/rule_engine.dart/parser_factory_test.dart；移除 pubspec.yaml 中 json_path 依赖；删除 jsonpath_parser_test.dart；还原 migration_progress.md D10 行
+- 风险：低（纯解析，无副作用）；合并冲突风险低（仅新增文件 + 修改 parserFactory 一行 + barrel export + progress.md）

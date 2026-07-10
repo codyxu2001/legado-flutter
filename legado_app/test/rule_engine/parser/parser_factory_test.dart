@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:legado_app/rule_engine/parser/jsonpath_parser.dart';
 import 'package:legado_app/rule_engine/parser/jsoup_parser.dart';
 import 'package:legado_app/rule_engine/parser/parser.dart';
 import 'package:legado_app/rule_engine/parser/parser_factory.dart';
@@ -200,19 +201,9 @@ void main() {
       expect(parser.getString('//div'), 'hi');
     });
 
-    test('json 抛 ParserException 指向 D10', () {
-      expect(
-        () => factory.parserFor(ParserMode.json, '{"a":1}'),
-        throwsA(
-          isA<ParserException>()
-              .having((ParserException e) => e.mode, 'mode', ParserMode.json)
-              .having(
-                (ParserException e) => e.message,
-                'message',
-                contains('D10'),
-              ),
-        ),
-      );
+    test('json 返回 JsonPathParser（D10 已实现）', () {
+      final Parser parser = factory.parserFor(ParserMode.json, '{"a":1}');
+      expect(parser, isA<JsonPathParser>());
     });
 
     test('regex 抛 ParserException 指向 D11', () {
