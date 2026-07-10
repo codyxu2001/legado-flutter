@@ -196,3 +196,19 @@
 
 ## 仍有效风险（保留）
 R2 Cronet（待确认书源依赖度，默认退化 dio）、R6 前台服务/保活（仅下载/缓存/Web）、R7 文件路径、R8 ContentProvider、R9 Firebase 桌面、R10 本地书格式(txt/epub/pdf/mobi/azw3)、R11 阅读排版(=reader_engine)、R12-R20 中网络/解析/加解密/编辑器/二维码/AVIF封面/简繁/字符集/平台增强/悬浮(移除)/自更新/R21-R25。
+
+---
+
+## C4 DAO batch 1 风险更新（2026-07-10）
+
+### R3 Room v89 / drift migration
+- 当前状态：C4 实现 15 个核心 DAO（C1 AppMetadataDao + C4 15 个），覆盖文本阅读主链路全部表的 CRUD/watch/scope。
+- 未触及：Room v89 全量表结构迁移（C7）、schema diff/migration test（C8）、LegacyDbImporter（C9）、旧 Android 数据库读取。
+- 新增子风险 R3.4：C4 与 C6（TypeConverter）并行开发时，C6 若修改 `database_type_converters.dart`，会导致 C4 的 generated 文件（`app_database.g.dart`）需要重新生成。合并 C4+C6 时必须重新运行 `dart run build_runner build`，否则 generated 文件与 type converters 不一致。
+- 缓解：合并 C4/C6 后立即运行 build_runner；CI 中加入 build_runner 一致性检查。
+
+### 新增子风险 R26. drift API 使用约定（低）
+- 描述：C4 实现中确认 drift 有若干 API 使用约定（见 known_differences D47-D50）：数据类复数转单数命名、`insertOnConflictUpdate` 不支持非主键 UNIQUE、`BoolIntConverter` where 需用 int 字面量、DAO `delete` 方法名冲突。
+- 影响：后续 C5 DAO batch 2、Repository 层、UI 层开发者需遵循这些约定，否则会重复踩坑。
+- 缓解：已在 `docs/database.md` 和 `known_differences.md` 记录；C5 实现时复核。
+- 状态：已确认（C4 实现）。

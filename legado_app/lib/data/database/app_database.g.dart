@@ -9469,6 +9469,32 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   late final AppMetadataDao appMetadataDao = AppMetadataDao(
     this as AppDatabase,
   );
+  late final BookDao bookDao = BookDao(this as AppDatabase);
+  late final BookChapterContentDao bookChapterContentDao =
+      BookChapterContentDao(this as AppDatabase);
+  late final BookChapterDao bookChapterDao = BookChapterDao(
+    this as AppDatabase,
+  );
+  late final BookGroupDao bookGroupDao = BookGroupDao(this as AppDatabase);
+  late final BookGroupMemberDao bookGroupMemberDao = BookGroupMemberDao(
+    this as AppDatabase,
+  );
+  late final BookSourceDao bookSourceDao = BookSourceDao(this as AppDatabase);
+  late final BookmarkDao bookmarkDao = BookmarkDao(this as AppDatabase);
+  late final CacheDao cacheDao = CacheDao(this as AppDatabase);
+  late final CookieDao cookieDao = CookieDao(this as AppDatabase);
+  late final ReadRecordDao readRecordDao = ReadRecordDao(this as AppDatabase);
+  late final ReadingProgressDao readingProgressDao = ReadingProgressDao(
+    this as AppDatabase,
+  );
+  late final ReplaceRuleDao replaceRuleDao = ReplaceRuleDao(
+    this as AppDatabase,
+  );
+  late final SearchBookDao searchBookDao = SearchBookDao(this as AppDatabase);
+  late final SearchKeywordDao searchKeywordDao = SearchKeywordDao(
+    this as AppDatabase,
+  );
+  late final TxtTocRuleDao txtTocRuleDao = TxtTocRuleDao(this as AppDatabase);
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
       allSchemaEntities.whereType<TableInfo<Table, Object?>>();
@@ -15823,4 +15849,227 @@ class AppMetadataDaoManager {
   AppMetadataDaoManager(this._db);
   $$AppMetadataTableTableManager get appMetadata =>
       $$AppMetadataTableTableManager(_db.attachedDatabase, _db.appMetadata);
+}
+
+mixin _$BookDaoMixin on DatabaseAccessor<AppDatabase> {
+  $BooksTable get books => attachedDatabase.books;
+  $BookGroupsTable get bookGroups => attachedDatabase.bookGroups;
+  $BookGroupMembersTable get bookGroupMembers =>
+      attachedDatabase.bookGroupMembers;
+  BookDaoManager get managers => BookDaoManager(this);
+}
+
+class BookDaoManager {
+  final _$BookDaoMixin _db;
+  BookDaoManager(this._db);
+  $$BooksTableTableManager get books =>
+      $$BooksTableTableManager(_db.attachedDatabase, _db.books);
+  $$BookGroupsTableTableManager get bookGroups =>
+      $$BookGroupsTableTableManager(_db.attachedDatabase, _db.bookGroups);
+  $$BookGroupMembersTableTableManager get bookGroupMembers =>
+      $$BookGroupMembersTableTableManager(
+        _db.attachedDatabase,
+        _db.bookGroupMembers,
+      );
+}
+
+mixin _$BookChapterContentDaoMixin on DatabaseAccessor<AppDatabase> {
+  $BooksTable get books => attachedDatabase.books;
+  $BookChapterContentsTable get bookChapterContents =>
+      attachedDatabase.bookChapterContents;
+  BookChapterContentDaoManager get managers =>
+      BookChapterContentDaoManager(this);
+}
+
+class BookChapterContentDaoManager {
+  final _$BookChapterContentDaoMixin _db;
+  BookChapterContentDaoManager(this._db);
+  $$BooksTableTableManager get books =>
+      $$BooksTableTableManager(_db.attachedDatabase, _db.books);
+  $$BookChapterContentsTableTableManager get bookChapterContents =>
+      $$BookChapterContentsTableTableManager(
+        _db.attachedDatabase,
+        _db.bookChapterContents,
+      );
+}
+
+mixin _$BookChapterDaoMixin on DatabaseAccessor<AppDatabase> {
+  $BooksTable get books => attachedDatabase.books;
+  $BookChaptersTable get bookChapters => attachedDatabase.bookChapters;
+  BookChapterDaoManager get managers => BookChapterDaoManager(this);
+}
+
+class BookChapterDaoManager {
+  final _$BookChapterDaoMixin _db;
+  BookChapterDaoManager(this._db);
+  $$BooksTableTableManager get books =>
+      $$BooksTableTableManager(_db.attachedDatabase, _db.books);
+  $$BookChaptersTableTableManager get bookChapters =>
+      $$BookChaptersTableTableManager(_db.attachedDatabase, _db.bookChapters);
+}
+
+mixin _$BookGroupDaoMixin on DatabaseAccessor<AppDatabase> {
+  $BookGroupsTable get bookGroups => attachedDatabase.bookGroups;
+  BookGroupDaoManager get managers => BookGroupDaoManager(this);
+}
+
+class BookGroupDaoManager {
+  final _$BookGroupDaoMixin _db;
+  BookGroupDaoManager(this._db);
+  $$BookGroupsTableTableManager get bookGroups =>
+      $$BookGroupsTableTableManager(_db.attachedDatabase, _db.bookGroups);
+}
+
+mixin _$BookGroupMemberDaoMixin on DatabaseAccessor<AppDatabase> {
+  $BooksTable get books => attachedDatabase.books;
+  $BookGroupsTable get bookGroups => attachedDatabase.bookGroups;
+  $BookGroupMembersTable get bookGroupMembers =>
+      attachedDatabase.bookGroupMembers;
+  BookGroupMemberDaoManager get managers => BookGroupMemberDaoManager(this);
+}
+
+class BookGroupMemberDaoManager {
+  final _$BookGroupMemberDaoMixin _db;
+  BookGroupMemberDaoManager(this._db);
+  $$BooksTableTableManager get books =>
+      $$BooksTableTableManager(_db.attachedDatabase, _db.books);
+  $$BookGroupsTableTableManager get bookGroups =>
+      $$BookGroupsTableTableManager(_db.attachedDatabase, _db.bookGroups);
+  $$BookGroupMembersTableTableManager get bookGroupMembers =>
+      $$BookGroupMembersTableTableManager(
+        _db.attachedDatabase,
+        _db.bookGroupMembers,
+      );
+}
+
+mixin _$BookSourceDaoMixin on DatabaseAccessor<AppDatabase> {
+  $BookSourcesTable get bookSources => attachedDatabase.bookSources;
+  BookSourceDaoManager get managers => BookSourceDaoManager(this);
+}
+
+class BookSourceDaoManager {
+  final _$BookSourceDaoMixin _db;
+  BookSourceDaoManager(this._db);
+  $$BookSourcesTableTableManager get bookSources =>
+      $$BookSourcesTableTableManager(_db.attachedDatabase, _db.bookSources);
+}
+
+mixin _$BookmarkDaoMixin on DatabaseAccessor<AppDatabase> {
+  $BooksTable get books => attachedDatabase.books;
+  $BookmarksTable get bookmarks => attachedDatabase.bookmarks;
+  BookmarkDaoManager get managers => BookmarkDaoManager(this);
+}
+
+class BookmarkDaoManager {
+  final _$BookmarkDaoMixin _db;
+  BookmarkDaoManager(this._db);
+  $$BooksTableTableManager get books =>
+      $$BooksTableTableManager(_db.attachedDatabase, _db.books);
+  $$BookmarksTableTableManager get bookmarks =>
+      $$BookmarksTableTableManager(_db.attachedDatabase, _db.bookmarks);
+}
+
+mixin _$CacheDaoMixin on DatabaseAccessor<AppDatabase> {
+  $CacheEntriesTable get cacheEntries => attachedDatabase.cacheEntries;
+  CacheDaoManager get managers => CacheDaoManager(this);
+}
+
+class CacheDaoManager {
+  final _$CacheDaoMixin _db;
+  CacheDaoManager(this._db);
+  $$CacheEntriesTableTableManager get cacheEntries =>
+      $$CacheEntriesTableTableManager(_db.attachedDatabase, _db.cacheEntries);
+}
+
+mixin _$CookieDaoMixin on DatabaseAccessor<AppDatabase> {
+  $CookiesTable get cookies => attachedDatabase.cookies;
+  CookieDaoManager get managers => CookieDaoManager(this);
+}
+
+class CookieDaoManager {
+  final _$CookieDaoMixin _db;
+  CookieDaoManager(this._db);
+  $$CookiesTableTableManager get cookies =>
+      $$CookiesTableTableManager(_db.attachedDatabase, _db.cookies);
+}
+
+mixin _$ReadRecordDaoMixin on DatabaseAccessor<AppDatabase> {
+  $ReadRecordsTable get readRecords => attachedDatabase.readRecords;
+  ReadRecordDaoManager get managers => ReadRecordDaoManager(this);
+}
+
+class ReadRecordDaoManager {
+  final _$ReadRecordDaoMixin _db;
+  ReadRecordDaoManager(this._db);
+  $$ReadRecordsTableTableManager get readRecords =>
+      $$ReadRecordsTableTableManager(_db.attachedDatabase, _db.readRecords);
+}
+
+mixin _$ReadingProgressDaoMixin on DatabaseAccessor<AppDatabase> {
+  $BooksTable get books => attachedDatabase.books;
+  $ReadingProgressTable get readingProgress => attachedDatabase.readingProgress;
+  ReadingProgressDaoManager get managers => ReadingProgressDaoManager(this);
+}
+
+class ReadingProgressDaoManager {
+  final _$ReadingProgressDaoMixin _db;
+  ReadingProgressDaoManager(this._db);
+  $$BooksTableTableManager get books =>
+      $$BooksTableTableManager(_db.attachedDatabase, _db.books);
+  $$ReadingProgressTableTableManager get readingProgress =>
+      $$ReadingProgressTableTableManager(
+        _db.attachedDatabase,
+        _db.readingProgress,
+      );
+}
+
+mixin _$ReplaceRuleDaoMixin on DatabaseAccessor<AppDatabase> {
+  $ReplaceRulesTable get replaceRules => attachedDatabase.replaceRules;
+  ReplaceRuleDaoManager get managers => ReplaceRuleDaoManager(this);
+}
+
+class ReplaceRuleDaoManager {
+  final _$ReplaceRuleDaoMixin _db;
+  ReplaceRuleDaoManager(this._db);
+  $$ReplaceRulesTableTableManager get replaceRules =>
+      $$ReplaceRulesTableTableManager(_db.attachedDatabase, _db.replaceRules);
+}
+
+mixin _$SearchBookDaoMixin on DatabaseAccessor<AppDatabase> {
+  $BookSourcesTable get bookSources => attachedDatabase.bookSources;
+  $SearchBooksTable get searchBooks => attachedDatabase.searchBooks;
+  SearchBookDaoManager get managers => SearchBookDaoManager(this);
+}
+
+class SearchBookDaoManager {
+  final _$SearchBookDaoMixin _db;
+  SearchBookDaoManager(this._db);
+  $$BookSourcesTableTableManager get bookSources =>
+      $$BookSourcesTableTableManager(_db.attachedDatabase, _db.bookSources);
+  $$SearchBooksTableTableManager get searchBooks =>
+      $$SearchBooksTableTableManager(_db.attachedDatabase, _db.searchBooks);
+}
+
+mixin _$SearchKeywordDaoMixin on DatabaseAccessor<AppDatabase> {
+  $SearchHistoryTable get searchHistory => attachedDatabase.searchHistory;
+  SearchKeywordDaoManager get managers => SearchKeywordDaoManager(this);
+}
+
+class SearchKeywordDaoManager {
+  final _$SearchKeywordDaoMixin _db;
+  SearchKeywordDaoManager(this._db);
+  $$SearchHistoryTableTableManager get searchHistory =>
+      $$SearchHistoryTableTableManager(_db.attachedDatabase, _db.searchHistory);
+}
+
+mixin _$TxtTocRuleDaoMixin on DatabaseAccessor<AppDatabase> {
+  $TxtTocRulesTable get txtTocRules => attachedDatabase.txtTocRules;
+  TxtTocRuleDaoManager get managers => TxtTocRuleDaoManager(this);
+}
+
+class TxtTocRuleDaoManager {
+  final _$TxtTocRuleDaoMixin _db;
+  TxtTocRuleDaoManager(this._db);
+  $$TxtTocRulesTableTableManager get txtTocRules =>
+      $$TxtTocRulesTableTableManager(_db.attachedDatabase, _db.txtTocRules);
 }

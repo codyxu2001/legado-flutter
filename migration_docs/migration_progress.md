@@ -39,7 +39,7 @@
 | C1 | drift 数据库骨架 | P0 | done | B1 | C2-C11 | migration_progress | 完成 2026-07-09；Flutter schemaVersion=1，不等于 Room v89 |
 | C2 | 核心表 schema | P0 | done | C1 | C3,C4,C6 | migration_progress,model_map | 完成 2026-07-09；schemaVersion=2；核心表 schema |
 | C3 | 剩余表 schema | P1 | done | C2 | C5 | migration_progress,model_map | 完成 2026-07-09；schemaVersion=3；15 张表；HttpTTS/Rss/Dict 兼容 |
-| C4 | DAO batch 1 | P0 | pending | C2 | F/I阶段 | migration_progress | |
+| C4 | DAO batch 1 | P0 | done | C2 | F/I阶段 | migration_progress | 完成 2026-07-10；15 个 DAO；不实现 Repository |
 | C5 | DAO batch 2 | P1 | pending | C3 | I阶段 | migration_progress | |
 | C6 | TypeConverter | P0 | pending | C2 | C7 | migration_progress | |
 | C7 | Room v1-v89 migration 映射 | P0 | pending | C6 | C8 | migration_progress,known_diff | D33 |
@@ -1069,3 +1069,40 @@
 - 未执行检查及原因：未执行五平台 build（C3 不要求）；未读取旧 Android 数据库；未实现 DAO/Repository
 - 原项目影响：未修改/删除原 Android 项目任何文件
 - 回滚方式：删除 C3 table 文件；还原 database_constants/app_database/database_migrations/database_di_test/docs 至 C2 状态；重新运行 `dart run build_runner build`
+
+---
+
+## C4 执行记录（done）
+- 完成时间：2026-07-10
+- 修改/新增的文件（仅限 legado_app/ 内 + migration_docs/）：
+  - 新增 DAO 文件（15）：`lib/data/database/daos/book_dao.dart`、`book_source_dao.dart`、`book_group_dao.dart`、`book_group_member_dao.dart`、`book_chapter_dao.dart`、`book_chapter_content_dao.dart`、`bookmark_dao.dart`、`cache_dao.dart`、`cookie_dao.dart`、`replace_rule_dao.dart`、`txt_toc_rule_dao.dart`、`search_book_dao.dart`、`search_keyword_dao.dart`、`read_record_dao.dart`、`reading_progress_dao.dart`
+  - `lib/data/database/app_database.dart`：注册 15 个 DAO（part + @DriftDatabase.daos）
+  - `lib/data/database/app_database.g.dart`：build_runner 重新生成
+  - `test/data/database/c4_dao_batch1_test.dart`：新增测试（14 个 group，覆盖全部 15 个 DAO 的 CRUD/watch/scope/约束）
+  - `docs/database.md`：更新为 C1-C4 文档（16 张表 + 16 个 DAO）
+  - `docs/database_schema.md`：补充 DAO 信息
+  - `migration_docs/migration_progress.md`：C4 状态 pending→done
+  - `migration_docs/known_differences.md`：补充 C4 DAO 与原 Android 差异
+  - `migration_docs/risk_register.md`：更新 C4 相关风险
+- 实现的 DAO（15）：
+  - C2 核心表 DAO（9）：BookDao、BookSourceDao、BookGroupDao、BookGroupMemberDao、BookChapterDao、BookChapterContentDao、BookmarkDao、ReadingProgressDao、SearchKeywordDao（对应 searchHistory 表）
+  - C3 剩余表 DAO（6）：ReplaceRuleDao、CookieDao、CacheDao、TxtTocRuleDao、SearchBookDao、ReadRecordDao
+- DAO 方法覆盖：insert/upsert、getById/getByUrl/getByName、update、delete、listAll/listByScope、count、watch*、clearAll、分组关系查询、级联删除等核心方法
+- 关键实现决策：
+  - UNIQUE 约束非主键场景使用 `InsertMode.insertOrReplace`（如 books.UNIQUE(name,author)、book_chapter_contents.UNIQUE(book_url,chapter_url)）
+  - drift 生成的数据类名 `Cookies` 表对应 `Cooky`（drift 复数转单数规则），代码与测试均按此命名
+  - `BoolIntConverter` 列在 where 条件中使用 int 字面量（0/1），非 bool
+  - DAO `delete` 方法重命名为 `deleteByKey`/`deleteByUrl`/`deleteById` 等，避免与 `DatabaseAccessor.delete` 冲突
+  - 查询条件使用 `&`/`|` 操作符，不使用 `.and()`/`.or()`
+- 执行过的命令：
+  - `flutter pub get`（成功）
+  - `dart run build_runner build`（成功，53 outputs）
+  - `dart format lib test integration_test tool`（0 changed）
+  - `flutter analyze`（成功，No issues found!）
+  - `flutter test`（成功，282/282 passed；C4 新增 29 个测试）
+  - `dart run tool/check_module_boundaries.dart`（成功，module boundaries: OK no violations）
+  - `git diff --check`（成功，无输出）
+- 未实现内容：Repository、UI、LegacyDbImporter、Room v89 迁移、旧 Android 数据库读取、out-of-scope 表 DAO（httpTTS/dictRules/ruleSubs/rss*/servers/keyboardAssists）
+- 原项目影响：未修改/删除原 Android 项目任何文件
+- 回滚方式：删除 15 个 DAO 文件；还原 app_database.dart 至 C3 状态；删除 c4_dao_batch1_test.dart；还原 docs/migration_docs 至 C3 状态；重新运行 `dart run build_runner build`
+- 风险：C4 与 C6（TypeConverter）若并行，C6 修改 `database_type_converters.dart` 可能与 C4 的 generated 文件产生冲突，合并时需重新运行 build_runner
