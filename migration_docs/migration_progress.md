@@ -56,7 +56,7 @@
 | D3 | cookie 持久化 | P0 | done | C4,D1 | E5,H5 | migration_progress,known_diff | 完成 2026-07-10；CookieStore + CookieInterceptor + domain_utils |
 | D4 | proxy/TLS/cleartext/ATS | P0 | done | D1 | F | migration_progress,known_diff | D17,D18 |
 | D5 | crypto/encode | P0 | pending | A3 | E6 | migration_progress | hutool 对齐 |
-| D6 | AnalyzeUrl | P0 | pending | D1,D5 | F1 | migration_progress | |
+| D6 | AnalyzeUrl | P0 | done | D1,D5 | F1 | migration_progress | 完成 2026-07-10；AnalyzeUrl + UrlOption + ConcurrentRateLimiter + url_utils；JS stub |
 | D7 | parser 抽象 | P0 | done | A4 | D8-D11 | migration_progress | 完成 2026-07-10；Parser 抽象 + 前缀分发；parserFor stub 待 D8-D11 |
 | D8 | JSoup parser | P0 | pending | D7 | F1 | migration_progress,known_diff | D20 |
 | D9 | XPath parser | P1 | pending | D7 | F1 | migration_progress,known_diff | D20 |
@@ -1313,15 +1313,50 @@
 - 拦截器链顺序：Log → Exception → Retry → Header → Decompress → Cookie（仅当 cookieStore 非空）。Cookie 在末尾：请求阶段最后注入 Cookie 头，响应阶段最先捕获 Set-Cookie。
 - 持久/会话判定：Set-Cookie 含 `Expires`/`Max-Age` 视为持久，否则为会话（对齐 Android `Cookie.persistent`）。
 - 明确未实现：WebView 登录、真实书源搜索、规则解析、JS 执行、proxy/TLS/cleartext（D4）、AnalyzeUrl（D6）、cookie 跨域共享给 WebView（H5）、OkHttp `Cookie.parseAll` 完整属性解析（仅取 name/value + 持久标记）。
+
+## D6 执行记录（done）
+- 完成时间：2026-07-10
+- worktree：`/home/mi/disk/legado_d6_analyze_url`（branch `batch/d6-analyze-url`）
+- 修改/新增的文件（仅限 legado_app/ 内 + migration_docs/）：
+  - 新增 `lib/rule_engine/request_method.dart`：RequestMethod 枚举（GET/POST/HEAD）+ fromString
+  - 新增 `lib/rule_engine/url_utils.dart`：URL 工具函数（getAbsoluteURL/getBaseUrl/getSubDomain/encodedQuery/encodedForm/encodeQuery/encodeForm/isJson/isXml 等）
+  - 新增 `lib/rule_engine/concurrent_rate_limiter.dart`：ConcurrentRateLimiter + ConcurrentRecord + ConcurrentException + parseRate/updateConcurrentRate/withLimit
+  - 新增 `lib/rule_engine/analyze_url.dart`：AnalyzeUrl 主类 + UrlOption 数据类 + AnalyzeUrlResult 解析结果
+  - 修改 `lib/rule_engine/rule_engine.dart`：barrel 导出 analyze_url/concurrent_rate_limiter/request_method/url_utils
+  - 新增 `test/rule_engine/url_utils_test.dart`：URL 工具函数单测
+  - 新增 `test/rule_engine/concurrent_rate_limiter_test.dart`：并发限流器单测
+  - 新增 `test/rule_engine/analyze_url_test.dart`：AnalyzeUrl 解析单测
+  - 修改 `migration_docs/migration_progress.md`：D6 状态 pending→done + 本执行记录
+  - 修改 `migration_docs/known_differences.md`：补充 D52-D55 差异条目
+  - 修改 `migration_docs/risk_register.md`：更新 D6 相关风险
+- 实现内容：
+  - AnalyzeUrl 解析书源 URL 规则字符串，提取：URL、method（GET/POST/HEAD）、headerMap、body（form/json/raw）、charset、retry、useWebView/webJs/webViewDelayTime、dnsIp、type、serverID、bodyJs 等字段
+  - URL 规则格式：`url,{"option":"value",...}`（JSON 选项）
+  - page 占位符 `<1,2,3>` 替换（page 为 null 时不替换，对齐 Kotlin `page?.let`）
+  - form/query 参数编码（对齐 NetworkUtils.encodedQuery/encodedForm + notNeedEncodingQuery/notNeedEncodingForm 字符集）
+  - 绝对/相对 URL 拼接（Uri.resolve）
+  - baseUrl 更新为解析后 URL 的 base
+  - domain 提取（简化：去 www. 前缀，不使用 PublicSuffixDatabase）
+  - proxy 字段从 headerMap 移除（仅解析不应用）
+  - ConcurrentRateLimiter：书源并发率限制（格式 "N" 或 "N/M"），全局记录表，withLimit 异步等待
+- 明确未实现（JS stub）：
+  - `<js></js>` / `@js:` 块执行（仅识别不执行，保留原字符串）
+  - `{{js}}` 内嵌块执行（仅识别不执行）
+  - `UrlOption.js` 字段执行（仅解析不执行）
+  - `UrlOption.bodyJs` 字段执行（仅解析不执行）
+  - 真实网络请求（仅构造请求参数，不发送）
+  - cookie 持久化（D3）、proxy/TLS/cleartext/ATS（D4）
+  - WebView（仅解析 useWebView 标记）
+  - 真实书源搜索/正文抓取/规则解析主链路（F1）
 - 执行过的命令：
   - `flutter pub get`（成功）
   - `dart format lib test integration_test tool`（成功）
   - `flutter analyze`（成功，No issues found!）
-  - `flutter test`（成功，439/439 passed；D3 新增 43 个测试）
+  - `flutter test`（成功，491/491 passed；D6 新增 101 个测试）
   - `dart run tool/check_module_boundaries.dart`（成功，module boundaries: OK no violations）
-  - `git diff --check`（成功）
-- 未执行检查及原因：未执行 build_runner（D3 不涉及 drift/codegen，复用 C4 cookies 表与 CookieDao）；未执行五平台 build（D3 不要求）。
-- 原项目影响：未修改/删除原 Android 项目任何文件（仅只读参考 CookieManager.kt/CookieStore.kt/CookieDao.kt/NetworkUtils.kt）。
-- 新增依赖：无。
-- 回滚方式：删除 lib/network/cookie/ 下 4 个文件；还原 dio_client.dart/network.dart/service_locator.dart/app_providers.dart 至 D2 状态；删除 test/network/cookie/ 下 3 个测试文件；还原 migration_docs。
-- 风险：低（纯 Dart，无新依赖，无 schema 变更）；合并冲突风险低（仅新增文件 + dio_client/service_locator/app_providers 小幅修改）。
+  - `git diff --check`（成功，无输出）
+- 未执行检查及原因：未执行 build_runner（D6 无 drift/freezed codegen）；未执行五平台 build（D6 不要求）
+- 原项目影响：未修改/删除原 Android 项目任何文件（仅只读参考 AnalyzeUrl.kt / CustomUrl.kt / NetworkUtils.kt / ConcurrentRateLimiter.kt / RequestMethod.kt）
+- 新增依赖：无
+- 回滚方式：删除 4 个新源文件（request_method/url_utils/concurrent_rate_limiter/analyze_url）+ 3 个测试文件；还原 rule_engine.dart barrel；还原 migration_docs 3 个文档
+- 风险：低（纯解析 + stub，无网络副作用）；JS stub 需 F1 接入 ScriptEngine 后才能完整工作

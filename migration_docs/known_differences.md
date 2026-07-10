@@ -489,6 +489,36 @@
 - 降级/替代方案：如需完整属性，后续可扩展 `_parseSetCookie` 解析 domain/path；当前对齐 Android `CookieStore` 的按域名合并存储行为。
 - 状态：已确认（D3 实现）。
 
+## 第七阶段补充：D6 AnalyzeUrl 实现差异
+
+### [D60] getSubDomain 简化实现（不使用 PublicSuffixDatabase）
+- 差异点：原 Android 使用 Google Guava `PublicSuffixDatabase.get().getEffectiveTldPlusOne(host)` 处理复杂域名后缀（如 `.com.cn`、`.co.uk`）；Flutter 侧 D6 简化为仅去除 `www.` 前缀。
+- 影响平台：五平台（仅 cookie 域名匹配差异）
+- 影响：对于非 `www` 前缀的子域名（如 `api.example.com`）或多级 TLD（如 `example.com.cn`），子域名提取结果与原 Android 不一致，可能导致 cookie 保存/读取域不匹配。
+- 降级/替代方案：D3（cookie 持久化）实现时引入 `public_suffix` Dart 包补充完整 TLD 处理；或书源实测后按需补充。
+- 状态：D6 实现定；D3 cookie 行为待 D3 验证。
+
+### [D61] 非 UTF-8 charset 编码暂回退 UTF-8
+- 差异点：原 Android `encodeParams` 支持任意 `Charset`（GBK/Big5/Latin1 等）；Flutter 侧 D6 `encodeQuery`/`encodeForm` 对非 UTF-8 charset 暂回退到 UTF-8 编码。
+- 影响平台：五平台
+- 影响：使用 GBK/Big5 等非 UTF-8 charset 的书源，URL query/form 编码结果与原 Android 不一致，可能导致搜索/请求参数被服务器拒绝。
+- 降级/替代方案：F 阶段书源实测后，按需引入 `gbk_codec`/`big5_codec` Dart 包补充多 charset 支持。
+- 状态：D6 实现定；待 F 阶段实测验证。
+
+### [D62] AnalyzeUrl JS 执行为 stub（不执行）
+- 差异点：原 Android AnalyzeUrl 通过 Rhino 执行 `<js></js>`/`@js:`/`{{js}}`/`UrlOption.js`/`UrlOption.bodyJs` 等 JS 块；Flutter 侧 D6 仅识别这些块但不执行，保留原字符串。
+- 影响平台：五平台
+- 影响：含 JS 的书源 URL 规则无法正确解析（URL 保留 JS 原文），导致请求失败。这是预期行为——D6 不依赖 JS 引擎。
+- 降级/替代方案：F1 AnalyzeRule 接入 ScriptEngine（E8/E9）后，回填 JS 执行逻辑到 AnalyzeUrl。
+- 状态：D6 stub 定；F1 接入 ScriptEngine 后完整实现。
+
+### [D63] ConcurrentRateLimiter 全局记录表非持久化
+- 差异点：原 Android `ConcurrentRateLimiter.concurrentRecordMap` 为 JVM 静态 ConcurrentHashMap（进程级）；Flutter 侧 D6 `ConcurrentRateLimiter.records` 为静态 Map（isolate 级），同一 isolate 内共享。
+- 影响平台：五平台
+- 影响：不同 isolate 间的书源并发计数不共享（如主 isolate 与后台任务 isolate）；与原 Android JVM 行为基本一致（JVM 内共享）。
+- 降级/替代方案：如后续后台任务需跨 isolate 共享并发计数，改用 `isolate_name_server` 或平台 channel 同步。
+- 状态：D6 实现定；待后台任务（D3/I 阶段）验证。
+
 ## 归档差异（Closed by scope reduction）
 > 保留记录，标注关闭原因；不删除。
 
