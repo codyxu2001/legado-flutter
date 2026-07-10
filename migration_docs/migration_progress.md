@@ -57,7 +57,7 @@
 | D4 | proxy/TLS/cleartext/ATS | P0 | pending | D1 | F | migration_progress,known_diff | D17,D18 |
 | D5 | crypto/encode | P0 | pending | A3 | E6 | migration_progress | hutool 对齐 |
 | D6 | AnalyzeUrl | P0 | pending | D1,D5 | F1 | migration_progress | |
-| D7 | parser 抽象 | P0 | pending | A4 | D8-D11 | migration_progress | |
+| D7 | parser 抽象 | P0 | done | A4 | D8-D11 | migration_progress | 完成 2026-07-10；Parser 抽象 + 前缀分发；parserFor stub 待 D8-D11 |
 | D8 | JSoup parser | P0 | pending | D7 | F1 | migration_progress,known_diff | D20 |
 | D9 | XPath parser | P1 | pending | D7 | F1 | migration_progress,known_diff | D20 |
 | D10 | JsonPath parser | P0 | pending | D7 | F1 | migration_progress | |
@@ -1069,3 +1069,50 @@
 - 未执行检查及原因：未执行五平台 build（C3 不要求）；未读取旧 Android 数据库；未实现 DAO/Repository
 - 原项目影响：未修改/删除原 Android 项目任何文件
 - 回滚方式：删除 C3 table 文件；还原 database_constants/app_database/database_migrations/database_di_test/docs 至 C2 状态；重新运行 `dart run build_runner build`
+
+---
+
+## D7 执行记录（done）
+- 完成时间：2026-07-10
+- worktree：`/home/mi/disk/legado_d7_parser`（branch `batch/d7-parser-abstraction`）
+- 修改/新增的文件（仅限 legado_app/ 内 + migration_docs/）：
+  - 新增 `lib/rule_engine/parser/parser_mode.dart`：ParserMode 枚举（6 值，对应 Kotlin Mode）
+  - 新增 `lib/rule_engine/parser/parser.dart`：Parser 抽象类 + ParserException
+  - 新增 `lib/rule_engine/parser/rule_prefix.dart`：前缀常量 + startsWithIgnoreCase + isJsonContent
+  - 新增 `lib/rule_engine/parser/parser_factory.dart`：ParserFactory.dispatch（前缀分发）+ RuleDispatch + parserFor stub
+  - 修改 `lib/rule_engine/rule_engine.dart`：barrel 导出 parser 模块
+  - 新增 `test/rule_engine/parser/parser_mode_test.dart`
+  - 新增 `test/rule_engine/parser/rule_prefix_test.dart`
+  - 新增 `test/rule_engine/parser/parser_factory_test.dart`
+  - 修改 `migration_docs/migration_progress.md`：D7 状态 pending→done + 本执行记录
+- 实现内容：
+  - Parser 抽象接口（getString/getStringList/getElements），对应 Kotlin AnalyzeByJSoup/XPath/JSonPath/Regex 的公共方法
+  - ParserMode 枚举（defaultMode/xpath/json/regex/js/webJs），对应 Kotlin `enum class Mode`
+  - 前缀分发逻辑（dispatch），对应 AnalyzeRule.kt 第 600-630 行：
+    - `@css:`/`@CSS:` → defaultMode（不剥离）
+    - `@@` → defaultMode（剥离 2 字符）
+    - `@xpath:`/`@XPath:` → xpath（剥离 7 字符）
+    - `@json:`/`@Json:` → json（剥离 6 字符）
+    - `$.` / `$[` / isJsonContent → json（不剥离）
+    - `/` → xpath（不剥离）
+    - 其他 → defaultMode（不剥离）
+  - parserFor stub：D8-D11 未实现时抛 ParserException，消息指向对应 batch
+  - isJsonContent 基础检测（首尾 `{}`/`[]`）
+- 明确未实现：
+  - JSoupParser（D8）、XPathParser（D9）、JsonPathParser（D10）、RegexParser（D11）的具体解析逻辑
+  - AnalyzeRule（F1）的 `{{...}}` eval 块检测和 @get 变量获取
+  - JS/WebJs 模式执行（由 ScriptEngine 处理，非 Parser）
+  - 真实规则解析主链路
+  - 数据库 schema 未修改
+- 执行过的命令：
+  - `flutter pub get`（成功）
+  - `dart format lib test integration_test tool`（成功，1 changed）
+  - `flutter analyze`（成功，No issues found!）
+  - `flutter test`（成功，291/291 passed；新增 38 个 D7 测试）
+  - `dart run tool/check_module_boundaries.dart`（成功，module boundaries: OK no violations）
+  - `git diff --check`（成功，无输出）
+- 未执行检查及原因：未执行 build_runner（D7 无 drift/freezed codegen）；未执行五平台 build（D7 不要求）
+- 原项目影响：未修改/删除原 Android 项目任何文件（仅只读参考 AnalyzeRule.kt）
+- 新增依赖：无
+- 回滚方式：删除 lib/rule_engine/parser/ 下 4 个新文件；还原 rule_engine.dart barrel；删除 test/rule_engine/parser/ 下 3 个测试文件；还原 migration_progress.md D7 行
+- 风险：低（纯抽象 + 分发逻辑，无副作用）；合并冲突风险低（仅新增文件 + 修改 barrel export + progress.md 一行）
