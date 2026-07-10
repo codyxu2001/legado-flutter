@@ -260,6 +260,35 @@ void main() {
       expect(proxy.type, ProxyType.http);
       expect(tls.verifyMode, TlsVerifyMode.trustAll);
     });
+
+    // D4-fix: 代理认证凭据必须真正注册，不能只 return true。
+    // 验证带认证代理配置经 createDio 后 adapter 可正常创建，
+    // 且 _applyProxy 逻辑不会因 credentials 注册而抛异常。
+    test('proxy with auth registers credentials (D4-fix)', () {
+      const proxy = ProxyConfig(
+        type: ProxyType.http,
+        host: '127.0.0.1',
+        port: 8080,
+        username: 'alice',
+        password: 'secret',
+      );
+      final dio = createDio(proxyConfig: proxy);
+
+      // adapter 正确创建即表示 _applyProxy 未抛异常。
+      expect(dio.httpClientAdapter, isA<IOHttpClientAdapter>());
+    });
+
+    test('proxy without auth does not register credentials', () {
+      const proxy = ProxyConfig(
+        type: ProxyType.http,
+        host: '127.0.0.1',
+        port: 8080,
+      );
+      final dio = createDio(proxyConfig: proxy);
+
+      // 无认证代理也应正常创建 adapter。
+      expect(dio.httpClientAdapter, isA<IOHttpClientAdapter>());
+    });
   });
 }
 

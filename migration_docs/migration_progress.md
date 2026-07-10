@@ -55,7 +55,7 @@
 | D2 | interceptor | P0 | done | D1 | D3 | migration_progress | 完成 2026-07-10；5 拦截器链 |
 | D3 | cookie 持久化 | P0 | done | C4,D1 | E5,H5 | migration_progress,known_diff | 完成 2026-07-10；CookieStore + CookieInterceptor + domain_utils |
 | D4 | proxy/TLS/cleartext/ATS | P0 | done | D1 | F | migration_progress,known_diff | D17,D18 |
-| D5 | crypto/encode | P0 | pending | A3 | E6 | migration_progress | hutool 对齐 |
+| D5 | crypto/encode | P0 | done | A3 | E6 | migration_progress | 完成 2026-07-10；CryptoService（AES/DES/RSA/Base64/MD5/SHA/HMAC）+ JsEncodeUtils 委托 CryptoService；hutool 对齐 |
 | D6 | AnalyzeUrl | P0 | done | D1,D5 | F1 | migration_progress | 完成 2026-07-10；AnalyzeUrl + UrlOption + ConcurrentRateLimiter + url_utils；JS stub |
 | D7 | parser 抽象 | P0 | done | A4 | D8-D11 | migration_progress | 完成 2026-07-10；Parser 抽象 + 前缀分发；parserFor stub 待 D8-D11 |
 | D8 | JSoup parser | P0 | done | D7 | F1 | migration_progress,known_diff | D20 |

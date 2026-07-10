@@ -1,4 +1,4 @@
-import 'dart:io' show HttpClient;
+import 'dart:io' show HttpClient, HttpClientBasicCredentials;
 
 import 'package:dio/dio.dart';
 import 'package:dio/io.dart';
@@ -108,7 +108,8 @@ IOHttpClientAdapter _createAdapter({
 /// - 代理认证：`Proxy-Authorization` header（对齐 `Credentials.basic`）。
 ///
 /// Dart 的 `HttpClient` 通过 `findProxy` + PAC 字符串配置代理。
-/// 认证通过 `authenticateProxy` 回调注入。
+/// 认证通过 `authenticateProxy` 回调注入，回调内调用 `addProxyCredentials`
+/// 注册 `HttpClientBasicCredentials`，否则 407 重试仍无凭据。
 void _applyProxy(HttpClient client, ProxyConfig proxy) {
   // io.HttpClient 使用 findProxy + PAC 格式字符串。
   // 对齐 io.HttpClient 的 PROXY 指令格式。
@@ -117,6 +118,12 @@ void _applyProxy(HttpClient client, ProxyConfig proxy) {
   // 代理认证（对齐 Android proxyAuthenticator + Credentials.basic）。
   if (proxy.hasAuth) {
     client.authenticateProxy = (host, port, scheme, realm) {
+      client.addProxyCredentials(
+        host,
+        port,
+        realm ?? '',
+        HttpClientBasicCredentials(proxy.username, proxy.password),
+      );
       return Future.value(true);
     };
   }
