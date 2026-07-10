@@ -394,14 +394,14 @@
 > 历史差异不删除，仅标记关闭原因。
 
 ## 新增范围变更记录
-### [D46] 范围缩减：仅找书/管理书/文本阅读
+### [D69] 范围缩减：仅找书/管理书/文本阅读
 - 差异点：本轮 Flutter 版本范围缩减，移除漫画/音频/视频/TTS/弹幕/歌词。
 - 影响平台：五平台
 - 影响：大幅缩减工作量与依赖；产品主线 = 找书→加书架/管理→目录/正文→文本阅读。
 - 降级/替代方案：见各文档「范围变更 v2」节。
 - 状态：规划定。
 
-### [D47] dio 拦截器模型与 OkHttp 差异（D2 记录）
+### [D70] dio 拦截器模型与 OkHttp 差异（D2 记录）
 - 差异点：OkHttp 区分 `addInterceptor`（应用拦截器）与 `addNetworkInterceptor`（网络拦截器，每个重试/重定向都执行）；dio 仅有 `interceptors`（等价应用拦截器），无网络拦截器概念。Android `HttpHelper.kt` 的 cookieJar 用 `addNetworkInterceptor` 实现，dio 中需用普通拦截器替代。
 - 影响平台：五平台
 - 影响：cookie 持久化（D3）在 dio 中需用普通拦截器 + 手动 load/save，不能依赖网络拦截器的重试感知行为。DecompressInterceptor 的实际解压依赖 `dart:io` HttpClient `autoUncompress`（默认 true），而非手动 GZIPInputStream/InflaterInputStream；行为基本等价，但 raw deflate（非 zlib 包装）边界情况可能不同。
@@ -581,14 +581,14 @@
 
 ## 第七阶段补充：D11 RegexParser 实现差异
 
-### [D52] RegexParser 三方法语义与 AnalyzeByRegex 映射
+### [D71] RegexParser 三方法语义与 AnalyzeByRegex 映射
 - 差异点：原 Android `AnalyzeByRegex` 仅提供 `getElement`/`getElements` 两个方法（返回组列表），不提供 `getString`/`getStringList`；`AnalyzeRule.getStringList` 中 Regex 模式实际走 `else -> rule`（返回规则字符串本身），未调用 AnalyzeByRegex。D11 的 RegexParser 为对齐 D7 Parser 抽象（getString/getStringList/getElements 三方法），为 Regex 模式补齐了 getString/getStringList 语义。
 - 影响平台：五平台
 - 影响：RegexParser.getString 返回末尾正则首个匹配（有捕获组返回组 1，否则返回组 0）；getStringList 返回所有匹配的组 1/组 0。与原 Android `AnalyzeRule.getStringList` 对 Regex 的 `else -> rule` 行为不同——原行为几乎不使用 Regex getStringList，D11 补齐为可用语义，后续 F1 AnalyzeRule 实现时需确认是否保留此增强。
 - 降级/替代方案：保留 D11 增强语义；若 F1 发现书源依赖原 `else -> rule` 行为，在 AnalyzeRule 层单独处理，不影响 RegexParser。
 - 状态：已确认（D11 实现）。
 
-### [D53] RegexParser getElements 对齐 AnalyzeByRegex.getElements
+### [D72] RegexParser getElements 对齐 AnalyzeByRegex.getElements
 - 差异点：D11 `getElements` 对齐 `AnalyzeByRegex.getElements`，末尾正则每条匹配返回全部捕获组 `[0..groupCount]`（组 0 = 整段匹配，未参与的可选组返回空字符串 `''`），与 Java `resM.group(g) ?: ""` 行为一致。
 - 影响平台：五平台
 - 影响：无行为差异，一比一对齐。

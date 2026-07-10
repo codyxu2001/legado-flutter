@@ -1297,7 +1297,7 @@
 - 基于 D1/D2 网络骨架和 C4 CookieDao，实现 cookie 持久化基础能力，对齐 Android `CookieManager` + `CookieStore`。
 - 对齐 Android 源：`help/http/CookieManager.kt`、`CookieStore.kt`、`data/dao/CookieDao.kt`、`utils/NetworkUtils.kt`（getSubDomain/getBaseUrl）。
 - 新增文件：
-  - `legado_app/lib/network/cookie/domain_utils.dart`：getSubDomain / getBaseUrl / isIPAddress（eTLD+1 启发式近似，见 known_differences D52）
+  - `legado_app/lib/network/cookie/domain_utils.dart`：getSubDomain / getBaseUrl / isIPAddress（eTLD+1 启发式近似，见 known_differences D57）
   - `legado_app/lib/network/cookie/cookie_store.dart`：CookieStore（持久 via CookieDao + 会话内存 + cookieToMap/mapToCookie/mergeCookies + getCookie/setCookie/replaceCookie/removeCookie/removeCookieKey/getKey/clear + 4096 trim）
   - `legado_app/lib/network/cookie/cookie_interceptor.dart`：CookieInterceptor（dio Interceptor，请求注入 Cookie 头、响应解析 Set-Cookie 区分持久/会话）
   - `legado_app/lib/network/cookie/cookie.dart`：barrel export
@@ -1327,7 +1327,7 @@
   - 新增 `test/rule_engine/concurrent_rate_limiter_test.dart`：并发限流器单测
   - 新增 `test/rule_engine/analyze_url_test.dart`：AnalyzeUrl 解析单测
   - 修改 `migration_docs/migration_progress.md`：D6 状态 pending→done + 本执行记录
-  - 修改 `migration_docs/known_differences.md`：补充 D52-D55 差异条目
+  - 修改 `migration_docs/known_differences.md`：补充 D60-D63 差异条目
   - 修改 `migration_docs/risk_register.md`：更新 D6 相关风险
 - 实现内容：
   - AnalyzeUrl 解析书源 URL 规则字符串，提取：URL、method（GET/POST/HEAD）、headerMap、body（form/json/raw）、charset、retry、useWebView/webJs/webViewDelayTime、dnsIp、type、serverID、bodyJs 等字段
@@ -1372,7 +1372,7 @@
   - 修改 `test/rule_engine/parser/parser_factory_test.dart`：defaultMode 测试从期望抛异常改为期望返回 JSoupParser
   - 修改 `pubspec.yaml`：新增 `html: ^0.15.5` 依赖
   - 修改 `migration_docs/migration_progress.md`：D8 状态 pending→done + 本执行记录
-  - 修改 `migration_docs/known_differences.md`：补充 [D52] D8 规则拆分简化
+  - 修改 `migration_docs/known_differences.md`：补充 [D64] D8 规则拆分简化
 - 实现内容：
   - CSS 选择器模式（`@css:` 前缀）：`querySelectorAll` + 结果提取（text/ownText/html/all/textNodes/@attr）
   - 旧式规则模式（`@` 分隔多层）：`tag.` / `class.` / `id.` / `text.` / `children.` 前缀 + CSS selector fallback
@@ -1385,7 +1385,7 @@
   - AnalyzeRule（F1）的 `{{...}}` eval 块、`@get` 变量、`put/get` 规则变量
   - JS/WebJs 模式执行（由 ScriptEngine 处理）
   - 真实规则解析主链路
-  - 规则拆分中的引号/括号平衡处理（F1 迁移 RuleAnalyzer 后替换，见 [D52]）
+  - 规则拆分中的引号/括号平衡处理（F1 迁移 RuleAnalyzer 后替换，见 [D64]）
   - 数据库 schema 未修改
 - 执行过的命令：
   - `flutter pub get`（成功，Changed 2 dependencies: html + csslib）
