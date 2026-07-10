@@ -3,8 +3,8 @@ import 'package:get_it/get_it.dart';
 
 import '../../data/database/app_database.dart';
 import '../../data/database/database_connection.dart';
-import '../../js_engine/impl/mock_script_engine.dart';
 import '../../js_engine/script_engine.dart';
+import '../../js_engine/script_engine_factory.dart';
 import '../../network/cookie/cookie.dart';
 import '../../network/crypto/crypto_service.dart';
 import '../../network/crypto/crypto_service_impl.dart';
@@ -130,6 +130,9 @@ Future<void> configureDependencies() async {
     getIt.registerSingleton<CryptoService>(CryptoServiceImpl());
   }
   if (!getIt.isRegistered<ScriptEngine>()) {
-    getIt.registerFactory<ScriptEngine>(() => MockScriptEngine());
+    const factory = ScriptEngineFactory();
+    getIt.registerFactory<ScriptEngine>(
+      () => factory.create(mode: ScriptEngineMode.auto),
+    );
   }
 }

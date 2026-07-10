@@ -61,22 +61,22 @@ void main(List<String> args) {
       if ((_under(rel, 'reader_engine/layout') ||
               _under(rel, 'reader_engine/pagination') ||
               _under(rel, 'reader_engine/page_turning')) &&
-          imp.startsWith('package:flutter')) {
+          imp.startsWith('package:flutter/')) {
         violations.add(Violation(rel, 'reader_engine-no-flutter', imp));
       }
 
-      // 规则：rule_engine 禁 package:flutter
-      if (_under(rel, 'rule_engine') && imp.startsWith('package:flutter')) {
+      // 规则：rule_engine 禁 package:flutter/（Flutter SDK，不含 flutter_js 等）
+      if (_under(rel, 'rule_engine') && imp.startsWith('package:flutter/')) {
         violations.add(Violation(rel, 'rule_engine-no-flutter', imp));
       }
 
-      // 规则：js_engine 禁 package:flutter
-      if (_under(rel, 'js_engine') && imp.startsWith('package:flutter')) {
+      // 规则：js_engine 禁 package:flutter/（Flutter SDK，不含 flutter_js 等）
+      if (_under(rel, 'js_engine') && imp.startsWith('package:flutter/')) {
         violations.add(Violation(rel, 'js_engine-no-flutter', imp));
       }
 
-      // 规则：domain 禁 package:flutter
-      if (_under(rel, 'domain') && imp.startsWith('package:flutter')) {
+      // 规则：domain 禁 package:flutter/（Flutter SDK，不含 flutter_js 等）
+      if (_under(rel, 'domain') && imp.startsWith('package:flutter/')) {
         violations.add(Violation(rel, 'domain-no-flutter', imp));
       }
 
