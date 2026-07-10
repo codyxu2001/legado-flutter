@@ -43,7 +43,7 @@
 | C5 | DAO batch 2 | P1 | done | C3 | I阶段 | migration_progress | 完成 2026-07-10；高级查询/分页/聚合/批量操作；不新增表 |
 | C6 | TypeConverter | P0 | done | C2 | C7 | migration_progress | 完成 2026-07-10；typed rule models + BookSourceType + ReadConfig；排除 TTS/audio 字段 |
 | C7 | Room v1-v89 migration 映射 | P0 | done | C6 | C8 | migration_progress,known_diff | 完成 2026-07-10；legacy Room v89 schema mapping；22 relations (21 tables + 1 view)；不读取旧库、不实现导入 |
-| C8 | schema diff/migration test | P0 | pending | C7 | C9,J7 | migration_progress | |
+| C8 | schema diff/migration test | P0 | done | C7 | C9,J7 | migration_progress | 完成 2026-07-10；schema diff/validator；22 legacy relations 完整 diff；0 errors；不读取旧库、不修改 schema |
 | C9 | LegacyDbImporter | P0 | pending | B2,C8 | J7 | migration_progress,known_diff,model_map | 跳过漫画/音视频/TTS D45 |
 | C10 | SharedPreferences/settings | P0 | pending | B1 | G8,I14 | migration_progress | 移除 TTS 项 |
 | C11 | 备份恢复数据兼容 | P1 | pending | C4,B2 | I13 | migration_progress | |
@@ -1624,3 +1624,56 @@
 - 原项目影响：未修改/删除原 Android 项目任何文件
 - 回滚方式：删除 6 个新增文件；还原 js_engine.dart barrel；还原 service_locator.dart ScriptEngine 注册；还原 check_module_boundaries.dart；从 pubspec.yaml 移除 flutter_js 依赖并 pub get；还原 migration_docs
 - 风险：中（D38 flutter_js 桌面成熟度，Linux 已验证可用，Android/iOS/macOS/Windows 待实测）；合并冲突风险低（仅新增文件 + 修改 barrel/DI/factory + pubspec）
+
+## C8 执行记录（done）
+- 完成时间：2026-07-10
+- worktree：`/home/mi/disk/legado_c8_schema_diff`（branch `batch/c8-schema-diff`）
+- 范围：基于 C7 的 legacyRoomSchema / columnMappings，对比当前 Flutter drift schema，建立 schema diff / migration validation 结果。C8 不是 LegacyDbImporter，不执行真实导入。
+- 对齐 Android 源：仅只读参考 C7 产出的 `legacy_room_schema.dart`（对齐 AppDatabase.kt @Database version=89）+ Flutter drift 表定义 `lib/data/database/tables/*.dart` + 生成文件 `app_database.g.dart`
+- 新增文件：
+  - `lib/data/database/legacy/flutter_schema_metadata.dart`：Flutter drift schema 元数据（16 张表、完整列定义、主键、唯一约束、autoIncrement 标记）
+  - `lib/data/database/legacy/legacy_schema_diff.dart`：schema diff model（LegacyColumnDiffKind / LegacyTableDiffKind / ImporterReadiness / LegacyColumnDiff / LegacyTableDiff / LegacySchemaDiffResult）
+  - `lib/data/database/legacy/legacy_schema_validator.dart`：schema validator（validateLegacySchema() → LegacySchemaDiffResult；对 22 legacy relations 完整 diff；检查 missing/renamed/deferred/ignored；分类 C9 importer readiness）
+  - `test/data/database/legacy/legacy_schema_diff_test.dart`：40 个测试（schema version、in-scope diff、out-of-scope 处理、deferred 处理、column diff、importer readiness、flutter metadata、未知 target 检测）
+- 修改文件：
+  - `lib/data/database/legacy/legacy.dart`：barrel export 新增 3 个文件
+- 实现内容：
+  - Flutter drift schema 元数据完整定义 16 张表（app_metadata / book_sources / books / book_groups / book_group_members / book_chapters / book_chapter_contents / bookmarks / reading_progress / search_history / replace_rules / cookies / cache_entries / txtTocRules / searchBooks / readRecord）
+  - 每张表的列定义包括 SQL 列名、Dart getter 名、存储类型、主键、NOT NULL、默认值、autoIncrement
+  - schema diff 支持 7 种列级 diff 类型：matched / renamed / missingFlutterColumn / deferred / ignoredOutOfScope / ignoredDeprecated / unsupported
+  - schema diff 支持 6 种表级 diff 类型：matched / renamed / missingFlutterTable / deferred / ignoredOutOfScope / ignored
+  - C9 importer readiness 4 级分类：readyToImport / importWithFieldLoss / needsSpecialConversion / mustSkip
+  - camelCase → snake_case 自动转换判断（legacy Room Kotlin 属性名 → drift SQL 列名）
+  - 验证结果：22 legacy relations 完整 diff，0 errors，所有 in-scope 表的 flutterTable 目标都存在于 drift schema
+  - 主键差异检测：chapters 复合键(url, bookUrl) → autoIncrement id + UNIQUE(book_url, chapter_url)；bookmarks time PK → autoIncrement id
+  - 表名重命名检测：chapters → book_chapters、search_keywords → search_history、caches → cache_entries
+  - out-of-scope 表（httpTTS/rssSources/rssArticles/rssReadRecords/rssStars/dictRules/ruleSubs/book_sources_part）全部标记 mustSkip，不产生 missing schema 错误
+  - deferred 表（servers/keyboardAssists）全部标记 mustSkip
+- 明确未实现：
+  - 不读取真实旧数据库文件
+  - 不实现 LegacyDbImporter（C9）
+  - 不执行数据导入
+  - 不修改 Flutter drift 新库 schema（不新增表、不新增列、不改 schemaVersion）
+  - 不把 drift schemaVersion 改成 89
+  - 不新增 out-of-scope Flutter 表
+  - 不实现 Repository、UI
+- 执行过的命令：
+  - `flutter pub get`（成功）
+  - `dart format lib test integration_test tool`（4 changed）
+  - `dart fix --apply`（16 fixes：prefer_const_constructors）
+  - `flutter analyze`（成功，No issues found）
+  - `flutter test`（成功，927 passed, 2 skipped，较基线 887 新增 40 个测试）
+  - `dart run tool/check_module_boundaries.dart`（成功，module boundaries: OK）
+  - `git diff --check`（成功，EXIT=0）
+- 未执行检查及原因：未执行 build_runner（C8 无 drift/freezed codegen）；未执行五平台 build（C8 不要求）
+- 原项目影响：未修改/删除原 Android 项目任何文件
+- 新增依赖：无
+- 回滚方式：删除新增的 3 个 lib 文件 + 1 个 test 文件；还原 legacy.dart barrel；还原 migration_progress.md C8 行
+- 风险：低（纯 Dart 元数据 + diff 逻辑，无运行时副作用）；合并冲突风险低（仅新增 legacy/ 目录文件 + 修改 barrel + 文档）
+- 后续 C9 依赖说明：
+  - C9 LegacyDbImporter 可调用 `validateLegacySchema()` 获取完整 diff 结果
+  - `result.readyTables` 列出可直接导入的表
+  - `result.specialConversionTables` 列出需要特殊转换的表（chapters 复合键→UNIQUE、bookmarks time PK→autoIncrement id）
+  - `result.fieldLossTables` 列出会丢失字段的表（deferred/ignored 列）
+  - `result.skippedTables` 列出必须跳过的表（out-of-scope/deferred）
+  - `result.errors` 列出所有验证错误（应为空）
