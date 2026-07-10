@@ -5,6 +5,7 @@ import '../../data/database/app_database.dart';
 import '../../data/database/database_connection.dart';
 import '../../js_engine/impl/mock_script_engine.dart';
 import '../../js_engine/script_engine.dart';
+import '../../network/cookie/cookie.dart';
 import '../../network/crypto/crypto_service.dart';
 import '../../network/crypto/crypto_service_impl.dart';
 import '../../network/dio_client.dart';
@@ -68,8 +69,15 @@ Future<void> configureDependencies() async {
       ),
     );
   }
+  if (!getIt.isRegistered<CookieStore>()) {
+    getIt.registerLazySingleton<CookieStore>(
+      () => CookieStore(getIt<AppDatabase>().cookieDao),
+    );
+  }
   if (!getIt.isRegistered<Dio>()) {
-    getIt.registerLazySingleton<Dio>(() => createDio());
+    getIt.registerLazySingleton<Dio>(
+      () => createDio(cookieStore: getIt<CookieStore>()),
+    );
   }
   if (!getIt.isRegistered<FileService>()) {
     getIt.registerSingleton<FileService>(FileServiceImpl(getIt<PathService>()));

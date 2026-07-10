@@ -429,6 +429,29 @@
 - 降级/替代方案：DAO 删除方法重命名为 `deleteByKey`/`deleteByUrl`/`deleteById`/`deleteByBookUrl` 等。
 - 状态：已确认（C4 实现）。
 
+## 第七阶段补充：D3 cookie 持久化实现差异
+
+### [D52] eTLD+1 域名提取使用启发式近似而非完整 PublicSuffixDatabase
+- 差异点：Android `NetworkUtils.getSubDomain` 使用 OkHttp `PublicSuffixDatabase.getEffectiveTldPlusOne(host)` 计算二级域名（eTLD+1），内置完整公共后缀列表；Flutter 无等价离线库，D3 用一份常见两段 TLD 后缀表（`com.cn`/`co.uk` 等 ~30 条）做启发式近似，命中取最后三段，否则取最后两段。
+- 影响平台：五平台（仅 cookie 域名归类，无运行时差异）
+- 影响：极少数非常见多段 TLD（如某些 ccTLD 二级域）可能归类为最后两段而非三段，导致 cookie 域名 key 与 Android 略有差异；不影响 cookie 读写主链路功能（cookie 仍按一致的 key 存取）。
+- 降级/替代方案：如需完整对齐，后续可引入 `public_suffix` Dart 包；当前近似覆盖主链路常见书源域名。
+- 状态：已确认（D3 实现）。
+
+### [D53] cookie 持久化未使用 dio_cookie_jar，改用自定义 CookieInterceptor
+- 差异点：迁移计划 D3 原列「dio_cookie_jar + drift CookieDao」，实际未引入 `dio_cookie_jar`/`cookie_jar` 依赖；改为自定义 `CookieInterceptor` + `CookieStore`，对齐 Android `CookieManager`/`CookieStore` 的按域名存合并字符串模型（复用 C4 `cookies` 表 schema：`url` + `cookie` 文本）。
+- 影响平台：五平台
+- 影响：`dio_cookie_jar` 的 `PersistCookieJar` 按 Cookie 对象（name/value/domain/path/expires 等）存储，与现有 `cookies` 表（按域名存合并字符串）schema 不匹配；自定义实现保持 schema 一致，且与 Android 行为对齐（持久/会话分离、4096 trim、按 eTLD+1 归并）。
+- 降级/替代方案：若后续需标准 CookieJar 语义（如 WebView 双向同步 H5），可在 H5 引入 `dio_cookie_jar` 适配层，与 D3 CookieStore 并存。
+- 状态：已确认（D3 实现）。
+
+### [D54] Set-Cookie 解析仅取 name/value 与持久标记，未解析完整属性
+- 差异点：Android 使用 OkHttp `Cookie.parseAll` 解析 Set-Cookie 全部属性（domain/path/expires/maxAge/secure/httpOnly/sameSite）；D3 的 `_parseSetCookie` 仅提取首段 `name=value` 与是否持久（含 `Expires`/`Max-Age`），不解析 domain/path/sameSite 等属性。
+- 影响平台：五平台
+- 影响：cookie 按 eTLD+1 统一归并存储，不按 Set-Cookie 的 domain/path 属性细分；对绝大多数书源场景足够（书源请求按二级域名共享 cookie），但不支持 path 级别隔离与 SameSite 策略。
+- 降级/替代方案：如需完整属性，后续可扩展 `_parseSetCookie` 解析 domain/path；当前对齐 Android `CookieStore` 的按域名合并存储行为。
+- 状态：已确认（D3 实现）。
+
 ## 归档差异（Closed by scope reduction）
 > 保留记录，标注关闭原因；不删除。
 

@@ -4,6 +4,7 @@ import 'package:get_it/get_it.dart';
 
 import '../../data/database/app_database.dart';
 import '../../data/database/database_connection.dart';
+import '../../network/cookie/cookie.dart';
 import '../platform/services/background_task_service.dart';
 import '../platform/services/deep_link_service.dart';
 import '../platform/services/file_association_service.dart';
@@ -38,6 +39,11 @@ final Provider<AppDatabase> appDatabaseProvider = Provider<AppDatabase>(
 /// Dio HTTP 客户端 provider。
 final Provider<Dio> dioProvider = Provider<Dio>(
   (ref) => ref.read(getItProvider)<Dio>(),
+);
+
+/// CookieStore 抽象 provider（D3）。
+final Provider<CookieStore> cookieStoreProvider = Provider<CookieStore>(
+  (ref) => ref.read(getItProvider)<CookieStore>(),
 );
 
 /// TrayService 抽象 provider。
