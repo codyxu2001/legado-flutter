@@ -597,3 +597,54 @@
 
 ## 仍然有效（新范围内保留）的差异
 D01 Cronet、D02 Firebase 桌面、D03 QS 磁贴、D04 S Pen、D05 电池白名单、D06 iOS 不可自更新、D07 rar/7z、D08 AVIF（仅阅读封面，非漫画）、D09 BackstageWebView 桌面（书源登录/调试）、D10 ContentProvider 桌面 IPC、D13 文件路径/权限、D14 前台服务/保活（仅下载/缓存/Web 服务/导入导出）、D16 多图标、D17 cleartext/ATS、D18 桌面代理、D19 JS 引擎行为、D20 XPath/正则方言、D21 Web 服务防火墙、D22 Linux 桌面环境（托盘/依赖）、D23 阅读器自研、D24 sora→Flutter 编辑器、D25 VectorDrawable、D26 Preference XML、D29 阅读菜单浮层、D30 自定义控件、D32 JsExtensions 102 方法、D33 Room v89、D34 协程取消、D35 Int64 精度、D36 状态管理、D37 阅读器纯 Dart 自绘、D38 flutter_js 桌面、D39 桌面 WebView、D41 audio_service 桌面(Closed)、D42 桌面 ExternalApi HTTP、D44 PROCESS_TEXT 桌面、D45 旧库导入。
+
+## C7 差异：legacy Room v89 schema mapping 与 Flutter drift 的结构差异
+
+### [D73] Room v89 schema 与 Flutter drift schema 完全独立
+- 差异点：legacy Room schema version=89（`legacyRoomSchemaVersion` 常量），Flutter drift schemaVersion=3（`DatabaseConstants.currentSchemaVersion`）。两者是完全独立的版本号空间：Room v89 是旧 Android 库的 schema 版本，包含 1-89 共 88 次迁移（含 9 次 fallbackToDestructiveMigrationFrom + 34 次 AutoMigration 43-89）；Flutter drift 从 v1 起步，C1→v1、C2→v2、C3→v3。C7 不通过 drift migration 直接升级到 89，也不把 drift schemaVersion 改成 89。
+- 影响平台：五平台（仅 schema 元数据，无运行时差异）
+- 影响：LegacyDbImporter（C9）需要独立处理 v89→Flutter v3 的表/字段映射，不依赖 drift 的 onUpgrade 链。
+- 降级/替代方案：C7 建立的 `legacyRoomSchema` 元数据 + `columnMappings()` 为 C9 提供映射基础；C8 schema diff 对比 legacy 与 drift 的差异。
+- 状态：已确认（C7 实现）。
+
+### [D74] legacy 表名与 Flutter drift 表名不完全一致
+- 差异点：部分 legacy Room 表名与 Flutter drift 表名不同，需要名称映射：
+  - `chapters`（Room）→ `book_chapters`（drift）：避免与通用 chapters 混淆
+  - `search_keywords`（Room）→ `search_history`（drift）：语义更清晰
+  - `caches`（Room）→ `cache_entries`（drift）：避免与 dart cache 概念混淆
+  - 其余表名一致：books / book_groups / book_sources / replace_rules / searchBooks / cookies / bookmarks / txtTocRules / readRecord
+- 影响平台：五平台（仅导入时名称映射）
+- 影响：C9 LegacyDbImporter 必须使用 `flutterTableFor(legacyName)` 查询目标表名，不能假设名称一致。
+- 降级/替代方案：`legacy_room_mapping.dart` 提供 `flutterTableFor()` / `flutterColumnFor()` 查询函数。
+- 状态：已确认（C7 实现）。
+
+### [D75] legacy 主键策略与 Flutter drift 不完全一致
+- 差异点：
+  - `book_groups.groupId`（Long PK）→ `book_groups.id`（Int64 PK）：字段重命名
+  - `bookmarks.time`（Long PK）→ `bookmarks.id`（autoIncrement PK）：Flutter 重构为自增 id，time 改为 created_at 列
+  - `replace_rules.id`（Long autoGenerate PK）→ `replace_rules.id`（Int autoIncrement PK）：Long→Int，可能截断超大 id（实际不会发生，id 用 currentTimeMillis）
+  - `chapters` 复合 PK (url, bookUrl) → `book_chapters` 自增 id + UNIQUE(book_url, chapter_url)：Flutter 用自增 id 作为 PK，原复合键改为唯一约束
+  - `searchBooks.bookUrl`（String PK）→ `searchBooks.bookUrl`（String PK）：一致
+  - `readRecord` 复合 PK (deviceId, bookName) → 一致
+- 影响平台：五平台（仅导入时主键处理）
+- 影响：C9 导入 bookmarks 时需丢弃 time 作为 PK 的语义，改用 autoIncrement；导入 chapters 时原 (url, bookUrl) 复合键转为 UNIQUE 约束。
+- 降级/替代方案：`legacy_room_mapping.dart` 标记了这些差异，C9 按映射处理。
+- 状态：已确认（C7 实现）。
+
+### [D76] legacy 部分字段标记为 deferredToLaterBatch
+- 差异点：部分 in-scope legacy 表的字段在 Flutter drift schema 中没有对应列，C7 标记为 `deferredToLaterBatch`，由 C8 决定是否扩展 Flutter schema 或在导入时丢弃：
+  - `books`：customCoverUrl / customIntro / charset / lastCheckCount / durVolumeIndex / chapterInVolumeIndex / originOrder / variable / readConfig / syncTime / wordCount（11 字段）
+  - `book_sources`：bookUrlPattern / jsLib / enabledCookieJar / concurrentRate / loginUi / loginCheckJs / coverDecodeJs / bookSourceComment / respondTime / weight / exploreScreen / ruleExplore / eventListener / customButton（14 字段）
+  - `chapters`：tag / start / end / startFragmentId / endFragmentId / variable（6 字段）
+  - `bookmarks`：time / bookName / bookAuthor（3 字段，因 Flutter 重构为 bookUrl FK）
+- 影响平台：五平台（仅导入时字段处理）
+- 影响：这些字段在 legacy 库中有数据，但 Flutter schema 暂未存储。C9 导入时需决定：丢弃（数据丢失）、扩展 schema（C8）、或存入 JSON 扩展列。
+- 降级/替代方案：C8 schema diff 将生成完整差异报告；C9 按报告决定每个字段的处理策略。
+- 状态：待确认（C8/C9 决策）。
+
+### [D77] BookChapterReview / ReplaceBook / BookProgress / ReadRecordShow 不是 Room 持久化对象
+- 差异点：原 Android `data/entities/` 下有 4 个 data class 没有 @Entity 注解，不是 Room 持久化对象：`BookChapterReview`（段评关联）、`ReplaceBook`（替换书籍临时对象）、`BookProgress`（WebDav 同步进度）、`ReadRecordShow`（阅读记录展示）。它们在 model_mapping_table.md 中被列出但实际不进入数据库。
+- 影响平台：五平台
+- 影响：C7 legacy schema 不包含这 4 个对象；C9 LegacyDbImporter 无需处理它们。
+- 降级/替代方案：无。
+- 状态：已确认（C7 勘误）。

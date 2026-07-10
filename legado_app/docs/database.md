@@ -225,3 +225,42 @@ C5 为 C4 已有的 15 个 DAO 添加了高级查询能力，不新增表、不�
   - CacheDao：deleteSourceVariables 批量清理
   - BookGroupDao：canAddGroup、getUnusedId
   - ReplaceRuleDao：findByIds、summary 聚合、noGroup
+
+## C7 legacy Room v89 schema mapping
+
+C7 建立旧 Android Room v89 数据库的 schema 元数据，为 C8 schema diff 和 C9 LegacyDbImporter 做准备。C7 不读取真实旧数据库，不实现导入，不修改 Flutter drift schema。
+
+### 关键文件
+- `lib/data/database/legacy/legacy_room_schema.dart`：完整 legacy schema 定义
+- `lib/data/database/legacy/legacy_room_table.dart`：表/视图元数据 + scope 分类
+- `lib/data/database/legacy/legacy_room_column.dart`：列元数据 + mappingKind 分类
+- `lib/data/database/legacy/legacy_migration_scope.dart`：in-scope/out-of-scope 枚举
+- `lib/data/database/legacy/legacy_room_mapping.dart`：映射查询帮助函数
+- `lib/data/database/legacy/legacy.dart`：barrel export
+
+### legacy schema version
+- `legacyRoomSchemaVersion = 89`（常量，描述旧库版本）
+- Flutter drift `schemaVersion` 保持 `3` 不变（`DatabaseConstants.currentSchemaVersion`）
+- 两者是完全独立的版本号空间
+
+### legacy relations（22）
+- 21 张 @Entity 表 + 1 个 @DatabaseView（book_sources_part）
+- 来源：`app/src/main/java/io/legado/app/data/AppDatabase.kt` @Database(version=89, entities=[21], views=[BookSourcePart])
+
+### scope 分类
+- inScope（12）：books / book_groups / book_sources / chapters / replace_rules / searchBooks / search_keywords / cookies / bookmarks / txtTocRules / readRecord / caches
+- outOfScope（8）：httpTTS / rssSources / rssArticles / rssReadRecords / rssStars / dictRules / ruleSubs / book_sources_part(view)
+- deferred（2）：servers（C11/I13）/ keyboardAssists（I10/G9）
+
+### column mappingKind
+- mapsToFlutterColumn：有对应 Flutter drift 列
+- ignoredBecauseOutOfScope：TTS/RSS/dict/ruleSub/manga/audio/video 字段
+- ignoredBecauseDeprecated：废弃字段
+- deferredToLaterBatch：in-scope 但 Flutter 暂无对应列，由 C8/C9 决定
+
+### 映射查询
+- `flutterTableFor(legacyName)`：旧表名 → 新表名
+- `flutterColumnFor(legacyTable, legacyColumn)`：旧列名 → 新列名
+- `columnMappings()`：所有列级映射
+- `flutterTargetTableNames()`：所有 Flutter 目标表名
+- `isKnownFlutterTable(name)`：是否为已知 Flutter 表

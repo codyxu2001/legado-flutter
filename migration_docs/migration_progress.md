@@ -42,7 +42,7 @@
 | C4 | DAO batch 1 | P0 | done | C2 | F/I阶段 | migration_progress | 完成 2026-07-10；15 个 DAO；不实现 Repository |
 | C5 | DAO batch 2 | P1 | done | C3 | I阶段 | migration_progress | 完成 2026-07-10；高级查询/分页/聚合/批量操作；不新增表 |
 | C6 | TypeConverter | P0 | done | C2 | C7 | migration_progress | 完成 2026-07-10；typed rule models + BookSourceType + ReadConfig；排除 TTS/audio 字段 |
-| C7 | Room v1-v89 migration 映射 | P0 | pending | C6 | C8 | migration_progress,known_diff | D33 |
+| C7 | Room v1-v89 migration 映射 | P0 | done | C6 | C8 | migration_progress,known_diff | 完成 2026-07-10；legacy Room v89 schema mapping；22 relations (21 tables + 1 view)；不读取旧库、不实现导入 |
 | C8 | schema diff/migration test | P0 | pending | C7 | C9,J7 | migration_progress | |
 | C9 | LegacyDbImporter | P0 | pending | B2,C8 | J7 | migration_progress,known_diff,model_map | 跳过漫画/音视频/TTS D45 |
 | C10 | SharedPreferences/settings | P0 | pending | B1 | G8,I14 | migration_progress | 移除 TTS 项 |
@@ -1519,3 +1519,55 @@
 - 新增依赖：无（Dart `RegExp` 为内置）
 - 回滚方式：删除 regex_parser.dart 与 regex_parser_test.dart；还原 parser_factory.dart 的 regex 分支为 stub；还原 rule_engine.dart barrel；还原 parser_factory_test.dart 的 regex 测试为 stub 期望；还原 migration_progress.md D11 行
 - 风险：低（纯 Dart RegExp，无副作用）；合并冲突风险低（仅 parser_factory.dart 与其他 parser batch 共享，合并时需注意 regex 分支已实现）
+
+## C7 执行记录（done）
+- 完成时间：2026-07-10
+- worktree：`/home/mi/disk/legado_c7_room_mapping`（branch `batch/c7-room-mapping`）
+- 范围：建立旧 Android Room v89 数据库 schema mapping / legacy schema definition，为后续 C8 schema diff 和 C9 LegacyDbImporter 做准备。C7 不是导入旧库，也不执行迁移。
+- 对齐 Android 源：`app/src/main/java/io/legado/app/data/AppDatabase.kt`（@Database version=89, entities=21, views=1, autoMigrations 43-89）+ `app/src/main/java/io/legado/app/data/entities/*.kt`（21 个 @Entity + 1 个 @DatabaseView BookSourcePart）
+- 新增文件：
+  - `lib/data/database/legacy/legacy_room_column.dart`：LegacyRoomColumn 元数据 + LegacyColumnType + LegacyColumnMappingKind（mapsToFlutterColumn / ignoredBecauseOutOfScope / ignoredBecauseDeprecated / deferredToLaterBatch）
+  - `lib/data/database/legacy/legacy_room_table.dart`：LegacyRoomTable 元数据 + LegacyTableScope（inScope / outOfScope / deferred / ignored）+ LegacyRelationKind（table / view）
+  - `lib/data/database/legacy/legacy_migration_scope.dart`：OutOfScopeArea 枚举（tts/rss/dict/ruleSubscription/manga/audio/video/lyrics/danmaku/fullMediaSession）+ InScopeArea 枚举（bookSource/book/bookGroup/bookChapter/contentCache/bookmark/readingProgress/searchHistory/searchCache/cookie/replaceRule/txtTocRule/readRecord/cache）
+  - `lib/data/database/legacy/legacy_room_schema.dart`：完整 legacy Room v89 schema 定义（legacyRoomSchemaVersion=89；22 个 relations；每个表/视图的列元数据 + 字段映射）
+  - `lib/data/database/legacy/legacy_room_mapping.dart`：映射查询帮助函数（flutterTableFor / flutterColumnFor / columnMappings / flutterTargetTableNames / outOfScopeTableNames / deferredTableNames / knownFlutterTables / isKnownFlutterTable）
+  - `lib/data/database/legacy/legacy.dart`：barrel export
+  - `test/data/database/legacy/legacy_room_schema_test.dart`：schema 测试（version=89、drift version≠89、22 relations、in-scope 覆盖、out-of-scope 标记、deferred 标记、映射非空）
+  - `test/data/database/legacy/legacy_room_mapping_test.dart`：mapping 测试（tablesWithFlutterCounterpart、columnMappings、flutterTableFor/flutterColumnFor、knownFlutterTables、LegacyRoomTable/LegacyRoomColumn helpers）
+- 实现内容：
+  - legacy schema version 明确标记为 89（legacyRoomSchemaVersion 常量）
+  - Flutter drift schemaVersion 保持不变（DatabaseConstants.currentSchemaVersion=3，未被改成 89）
+  - 22 个 legacy relations 完整定义：21 张 @Entity 表 + 1 个 @DatabaseView（book_sources_part）
+  - 每个 legacy 表标记 scope：inScope（12 张 MVP 主链路表）/ outOfScope（8 张 TTS/RSS/dict/ruleSub/view）/ deferred（2 张 servers/keyboardAssists）
+  - 每个 legacy 字段标记 mappingKind：mapsToFlutterColumn / ignoredBecauseOutOfScope / ignoredBecauseDeprecated / deferredToLaterBatch
+  - MVP 主链路 12 张表全部有 flutterTable 映射：books / book_groups / book_sources / chapters(→book_chapters) / replace_rules / searchBooks / search_keywords(→search_history) / cookies / bookmarks / txtTocRules / readRecord / caches(→cache_entries)
+  - out-of-scope 8 张表/视图明确标记为 outOfScope 且所有列标记为 ignoredBecauseOutOfScope：httpTTS / rssSources / rssArticles / rssReadRecords / rssStars / dictRules / ruleSubs / book_sources_part(view)
+  - deferred 2 张表标记为 deferred 且所有列标记为 deferredToLaterBatch：servers(C11/I13) / keyboardAssists(I10/G9)
+  - 字段映射覆盖关键字段：books.bookUrl→book_url、books.type→type、book_sources.bookSourceUrl→source_url、chapters.url→chapter_url、chapters.bookUrl→book_url、search_keywords.word→keyword 等
+  - out-of-scope 字段明确排除：chapters.imgUrl(漫画/图片)、book_sources.ruleReview(段评)、Book.ReadConfig 的 TTS 字段（通过 deferred 标记，由 C8/C9 决定是否补 Flutter 列）
+- 明确未实现：
+  - 不读取真实旧数据库文件
+  - 不实现 LegacyDbImporter（C9）
+  - 不执行数据导入
+  - 不修改 Flutter drift 新库 schema（不新增表、不新增列、不改 schemaVersion）
+  - 不把 drift schemaVersion 改成 89
+  - 不新增 out-of-scope Flutter 表
+  - 不恢复 TTS/RSS/字典/规则订阅/漫画/音视频字段到 Flutter 新库
+  - 不实现 Repository、UI
+- 执行过的命令：
+  - `flutter pub get`（成功，Got dependencies）
+  - `dart format lib test integration_test tool`（5 changed）
+  - `dart fix --apply`（27 fixes：22 prefer_const_constructors + 4 prefer_single_quotes + 1 directives_ordering）
+  - `flutter analyze`（成功，No issues found）
+  - `flutter test`（成功，856/856 passed，较基线 800 新增 56 个测试）
+  - `dart run tool/check_module_boundaries.dart`（成功，module boundaries: OK）
+  - `git diff --check`（成功，EXIT=0）
+- 未执行检查及原因：未执行 build_runner（C7 无 drift/freezed codegen，纯 Dart 元数据）；未执行五平台 build（C7 不要求）
+- 原项目影响：未修改/删除原 Android 项目任何文件（仅只读参考 AppDatabase.kt + entities/*.kt）
+- 新增依赖：无
+- 回滚方式：删除 `lib/data/database/legacy/` 整个目录 + `test/data/database/legacy/` 整个目录；还原 migration_docs/migration_progress.md C7 行；还原 migration_docs/known_differences.md；还原 legado_app/docs/database.md；还原 legado_app/docs/database_schema.md
+- 风险：低（纯 Dart 元数据，无运行时副作用）；合并冲突风险低（仅新增 legacy/ 目录 + 修改文档）
+- 后续 C8/C9 依赖说明：
+  - C8 schema diff 可基于 `legacyRoomSchema` 遍历 in-scope 表，对比 `flutterTargetTableNames()` 与实际 drift schema，生成 diff 报告
+  - C9 LegacyDbImporter 可基于 `columnMappings()` 遍历旧列→新列映射，对 out-of-scope 表跳过，对 deferred 表跳过或按需扩展
+  - C8 需注意：部分 in-scope 旧表字段标记为 deferredToLaterBatch（如 books.readConfig/variable/customCoverUrl 等），C8 需决定是否扩展 Flutter schema 或在导入时丢弃
