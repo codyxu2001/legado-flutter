@@ -13,6 +13,7 @@ import '../platform/impl/file/file_service_impl.dart';
 import '../platform/impl/path/path_service_impl.dart';
 import '../platform/impl/permission/permission_service_impl.dart';
 import '../platform/impl/platform_info/platform_info_service_impl.dart';
+import '../platform/impl/platform_network/platform_network_config_impl.dart';
 import '../platform/impl/share/share_service_impl.dart';
 import '../platform/services/background_task_service.dart';
 import '../platform/services/clipboard_service.dart';
@@ -23,6 +24,7 @@ import '../platform/services/notification_service.dart';
 import '../platform/services/path_service.dart';
 import '../platform/services/permission_service.dart';
 import '../platform/services/platform_info_service.dart';
+import '../platform/services/platform_network_config.dart';
 import '../platform/services/process_text_service.dart';
 import '../platform/services/share_service.dart';
 import '../platform/services/tray_service.dart';
@@ -68,8 +70,17 @@ Future<void> configureDependencies() async {
       ),
     );
   }
+  if (!getIt.isRegistered<PlatformNetworkConfig>()) {
+    getIt.registerSingleton<PlatformNetworkConfig>(PlatformNetworkConfigImpl());
+  }
   if (!getIt.isRegistered<Dio>()) {
-    getIt.registerLazySingleton<Dio>(() => createDio());
+    final networkConfig = getIt<PlatformNetworkConfig>();
+    getIt.registerLazySingleton<Dio>(
+      () => createDio(
+        proxyConfig: networkConfig.resolvedSystemProxy,
+        tlsConfig: networkConfig.tlsConfig,
+      ),
+    );
   }
   if (!getIt.isRegistered<FileService>()) {
     getIt.registerSingleton<FileService>(FileServiceImpl(getIt<PathService>()));

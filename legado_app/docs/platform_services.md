@@ -228,3 +228,34 @@ DatabaseConnectionFactory 位于 `lib/data/database/database_connection.dart`，
 C1 不读取 `legacyDbPath()`，不接旧 Android 数据库路径，不执行 LegacyDbImporter。Room v89 兼容和旧库导入留后续 C batch。
 
 详见 `docs/database.md`。
+
+---
+
+## D4 补充：PlatformNetworkConfig（proxy / TLS / cleartext / ATS）
+
+### PlatformNetworkConfig 职责
+PlatformNetworkConfig 提供跨平台的代理、TLS、cleartext、ATS 配置能力。抽象位于 `services/platform_network_config.dart`，真实实现位于 `impl/platform_network/platform_network_config_impl.dart`，测试 fake 位于 `impl/platform_network/fake_platform_network_config.dart`。
+
+### 代理配置（D18）
+- 桌面端（Windows/macOS/Linux）：读取 `HTTPS_PROXY` > `HTTP_PROXY` > `ALL_PROXY` 环境变量（大小写兼容），经 `ProxyConfig.tryParse` 解析为 Android 风格字符串 `(http|socks4|socks5)://(host):(port)(@user@pass)?`。
+- 移动端（Android/iOS）：返回 null（对齐 Android 不读环境变量行为）。
+- `ProxyConfig` 模型位于 `lib/network/proxy_config.dart`，解析正则对齐 Android `HttpHelper.getProxyClient`（端口 `\d{2,5}`）。
+
+### TLS 配置
+- 默认 `TlsConfig.defaultConfig`（信任所有证书，对齐 Android `SSLHelper.unsafeTrustManager`）。
+- dio 通过 `IOHttpClientAdapter.createHttpClient` 注入 `badCertificateCallback = (_, _, _) => true`。
+- 书源常用自签名证书，信任所有证书是书源兼容的刚需。
+
+### cleartext / ATS 配置
+- Android：`android/app/src/main/res/xml/network_security_config.xml`（`cleartextTrafficPermitted=true`）+ AndroidManifest `usesCleartextTraffic=true` + `networkSecurityConfig` 引用。
+- iOS：`ios/Runner/Info.plist` 的 `NSAppTransportSecurity`（`NSAllowsArbitraryLoads=true` + `NSAllowsArbitraryLoadsInWebContent=true`）。
+- 桌面：无限制。
+
+### DI 集成
+- `service_locator.dart`：`PlatformNetworkConfig` 注册为 singleton；`Dio` lazy 注册时自动注入 `resolvedSystemProxy` + `tlsConfig`。
+- `app_providers.dart`：暴露 `platformNetworkConfigProvider`。
+
+### 留到后续 batch
+- cookie 持久化（D3）、AnalyzeUrl（D6）、Cronet（D01，待 F 阶段实测）、五平台真实网络请求 smoke test（J5）。
+
+详见 `docs/platform_services.md` 本节 + `migration_docs/known_differences.md` D17/D18。
