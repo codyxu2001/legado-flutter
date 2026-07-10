@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:legado_app/rule_engine/parser/parser.dart';
 import 'package:legado_app/rule_engine/parser/parser_factory.dart';
 import 'package:legado_app/rule_engine/parser/parser_mode.dart';
+import 'package:legado_app/rule_engine/parser/regex_parser.dart';
 
 void main() {
   const ParserFactory factory = ParserFactory();
@@ -184,7 +185,7 @@ void main() {
     });
   });
 
-  group('ParserFactory.parserFor — D8-D11 未实现 stub', () {
+  group('ParserFactory.parserFor — D8/D9/D10 未实现 stub + D11 已实现', () {
     test('defaultMode 抛 ParserException 指向 D8', () {
       expect(
         () => factory.parserFor(ParserMode.defaultMode, '<html></html>'),
@@ -234,19 +235,9 @@ void main() {
       );
     });
 
-    test('regex 抛 ParserException 指向 D11', () {
-      expect(
-        () => factory.parserFor(ParserMode.regex, 'text'),
-        throwsA(
-          isA<ParserException>()
-              .having((ParserException e) => e.mode, 'mode', ParserMode.regex)
-              .having(
-                (ParserException e) => e.message,
-                'message',
-                contains('D11'),
-              ),
-        ),
-      );
+    test('regex 返回 RegexParser（D11 已实现）', () {
+      final Parser parser = factory.parserFor(ParserMode.regex, 'text');
+      expect(parser, isA<RegexParser>());
     });
 
     test('js 抛 ParserException（非 parser 模式）', () {

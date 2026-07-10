@@ -6,4 +6,5 @@
 export 'parser/parser.dart';
 export 'parser/parser_factory.dart';
 export 'parser/parser_mode.dart';
+export 'parser/regex_parser.dart';
 export 'parser/rule_prefix.dart';

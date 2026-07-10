@@ -1,5 +1,6 @@
 import 'parser.dart';
 import 'parser_mode.dart';
+import 'regex_parser.dart';
 import 'rule_prefix.dart';
 
 /// 规则分发结果。
@@ -103,13 +104,15 @@ class ParserFactory {
   /// [mode] 解析模式（仅接受 4 种 parser 模式）。
   /// [content] 待解析内容（HTML/JSON/文本等，类型由具体 parser 定义）。
   ///
-  /// 当前为 D7 抽象层，具体 parser 实现见：
+  /// 已实现：
+  /// - D11: RegexParser（regex）
+  ///
+  /// 待实现：
   /// - D8: JSoupParser（defaultMode）
   /// - D9: XPathParser
   /// - D10: JsonPathParser
-  /// - D11: RegexParser
   ///
-  /// 在 D8-D11 完成前，调用此方法抛 [ParserException]。
+  /// `js` / `webJs` 模式不走 Parser，调用时抛 [ParserException]。
   Parser parserFor(ParserMode mode, Object content) {
     switch (mode) {
       case ParserMode.defaultMode:
@@ -119,7 +122,7 @@ class ParserFactory {
       case ParserMode.json:
         throw ParserException('JsonPathParser 未实现，见 D10 batch', mode: mode);
       case ParserMode.regex:
-        throw ParserException('RegexParser 未实现，见 D11 batch', mode: mode);
+        return RegexParser(content);
       case ParserMode.js:
         throw ParserException(
           'js 模式不走 Parser，应由 AnalyzeRule 委托 ScriptEngine 执行',

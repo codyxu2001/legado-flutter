@@ -91,7 +91,7 @@
 - 描述：jsoup CSS、JsoupXpath 方言、json-path、Java Pattern 正则。
 - 影响：部分书源规则依赖方言特性，Dart 库可能不兼容。
 - 缓解：html+csslib+json_path 包 + 不兼容项走 JS 引擎兜底。
-- 状态：待确认（JsoupXpath 方言使用范围）。
+- 状态：待确认（JsoupXpath 方言使用范围）。Regex 部分 D11 已实现（Dart RegExp），编译失败抛 ParserException 走 JS 兜底（见 D20/D52/D53）。
 
 ### R13. 加解密 API 对齐（hutool-crypto）
 - 描述：JS 书源通过 JsExtensions 调 hutool-crypto 加解密。
