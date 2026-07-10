@@ -184,7 +184,7 @@ void main() {
     });
   });
 
-  group('ParserFactory.parserFor — D8-D11 未实现 stub', () {
+  group('ParserFactory.parserFor — D8/D10/D11 未实现 stub', () {
     test('defaultMode 抛 ParserException 指向 D8', () {
       expect(
         () => factory.parserFor(ParserMode.defaultMode, '<html></html>'),
@@ -204,19 +204,13 @@ void main() {
       );
     });
 
-    test('xpath 抛 ParserException 指向 D9', () {
-      expect(
-        () => factory.parserFor(ParserMode.xpath, '<html></html>'),
-        throwsA(
-          isA<ParserException>()
-              .having((ParserException e) => e.mode, 'mode', ParserMode.xpath)
-              .having(
-                (ParserException e) => e.message,
-                'message',
-                contains('D9'),
-              ),
-        ),
+    test('xpath 返回 XPathParser（D9 已实现）', () {
+      final Parser parser = factory.parserFor(
+        ParserMode.xpath,
+        '<html><body><div>hi</div></body></html>',
       );
+      expect(parser, isA<Parser>());
+      expect(parser.getString('//div'), 'hi');
     });
 
     test('json 抛 ParserException 指向 D10', () {

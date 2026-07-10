@@ -51,6 +51,9 @@ dependencies:
   async: ^2.13.1
   rxdart: ^0.28.0
   equatable: ^2.1.0
+  html: ^0.15.5
+  xpath_selector: ^3.0.2
+  xpath_selector_html_parser: ^3.0.1
   window_manager: ^0.5.2
   device_info_plus: ^12.4.0
   package_info_plus: ^9.0.1

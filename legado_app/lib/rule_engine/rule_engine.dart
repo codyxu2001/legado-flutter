@@ -7,3 +7,4 @@ export 'parser/parser.dart';
 export 'parser/parser_factory.dart';
 export 'parser/parser_mode.dart';
 export 'parser/rule_prefix.dart';
+export 'parser/xpath_parser.dart';

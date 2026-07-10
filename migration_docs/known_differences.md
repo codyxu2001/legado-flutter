@@ -155,7 +155,16 @@
 - 影响平台：五平台
 - 影响：依赖方言的书源规则解析失败。
 - 降级/替代方案：html+csslib+json_path 对齐；不兼容项走 JS 引擎兜底（用 jsoup 等价 JS 库或正则）。
-- 状态：待确认。
+- 状态：D9 已确认部分差异（见下）；D11 正则待确认。
+
+#### D9 实测方言差异（xpath_selector_html_parser 3.0.1 vs JsoupXpath）
+- 已支持：`//tag`、`//tag[@attr="val"]`、`//tag/@attr`、`//tag[1]`、`//tag[last()]`、`contains(@attr,"val")`、`[@attr^="val"]`/`[@attr$="val"]`/`[@attr*="val"]`（CSS 风格扩展）
+- 不支持（查询失败→返回空结果）：
+  - `[@attr]` 属性存在性谓词（JsoupXpath 支持）
+  - `[@attr!=""]` 属性非空断言（JsoupXpath 支持）
+- XML 内容处理：Android 对 `<?xml` 使用 Jsoup xmlParser（保留原始标签不强制 HTML 语义）；Dart `html` 包无独立 XML parser，统一用 HTML parse，可能对自闭合标签/命名空间处理不同
+- 规则分割（&&/||/%%）：已对齐 RuleAnalyzer.splitRule 语义（引号/括号保护、首分隔符锁定），行为一致
+- 缓解：不支持的谓词可用 `contains(@attr,"")` 或 `@attr="val"` 等价改写；无法改写的走 JS 兜底（待 E2）
 
 ### [D21] 内置 Web 服务局域网访问/防火墙
 - 差异点：NanoHTTPD → shelf；桌面绑定 0.0.0.0 可能触发防火墙提示。
