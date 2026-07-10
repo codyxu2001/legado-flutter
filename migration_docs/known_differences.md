@@ -324,7 +324,7 @@
 - 影响平台：Windows / macOS / Linux
 - 影响：若桌面不可用，须 fallback 自研 `legado/js_engine` 原生 JS 桥，增加工作量。
 - 降级/替代方案：首选 flutter_js；桌面 fallback 自研桥（JavaScriptCore on macOS/iOS、QuickJS on Windows/Linux），Dart 侧 ScriptEngine 接口不变。
-- 状态：待实测。
+- 状态：E2 已接入 flutter_js 0.8.7，实现 FlutterJsScriptEngine + capability 探测。Linux FFI 库（libquickjs_c_bridge_plugin.so）因 tray_manager 系统依赖缺失致 build 失败而未实际加载，10 测试 skip。Android/iOS/macOS/Windows 未在本环境构建。桌面真实可用性仍待实测（需在对应平台安装系统依赖并构建后验证）。
 
 ### [D39] 桌面 WebView 首选 flutter_inappwebview（含 headless）
 - 差异点：第二阶段初判桌面 WebView 须自研 PV；第五阶段实测发现 flutter_inappwebview 支持 Windows/macOS/Linux + headless（利于 BackstageWebView），优于 webview_flutter。

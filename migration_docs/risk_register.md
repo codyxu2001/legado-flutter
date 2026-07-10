@@ -10,7 +10,7 @@
 - 影响：迁移后若 JS 执行行为或 JsExtensions API 不一比一对齐，**全部现有书源 JS 规则失效**，这是 legado 的核心资产。
 - 五平台：Rhino 纯 Java 仅 JVM；Dart 侧需选 JS 运行时（flutter_js/QuickJS、JavaScriptCore、V8），各平台运行时行为差异大。
 - 缓解：在第五阶段（flutter-platform-bridge）专项设计 JS 引擎桥，逐方法对齐 JsExtensions；建立 JS 规则兼容性测试集。
-- 状态：待确认（JsExtensions 完整方法清单、RhinoWrapFactory 语义细节需进一步提取）。
+- 状态：待确认（JsExtensions 完整方法清单、RhinoWrapFactory 语义细节需进一步提取）。E2 已接入 flutter_js 0.8.7 + FlutterJsScriptEngine + capability 探测 + factory auto/mock 回退；Linux FFI 库未实际加载（tray_manager 系统依赖缺失致 build 失败），桌面真实可用性仍待实测。
 
 ### R2. Cronet 网络栈
 - 描述：使用 Chromium Cronet（预编译 so，Android 专有打包）作为 OkHttp 拦截器，提供 HTTP/2、QUIC、TLS 行为。
