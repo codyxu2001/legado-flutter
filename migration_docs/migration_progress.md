@@ -69,7 +69,7 @@
 | E1 | ScriptEngine 抽象 | P0 | done | A4 | E2-E9,F1 | migration_progress | 完成 2026-07-10；ScriptEngine 接口 + MockScriptEngine + ScriptResult/Exception |
 | E2 | flutter_js 五平台实测 | P0 | done-partial | E1 | E3-E9 | migration_progress,known_diff,risk,plugin | 完成 2026-07-10；flutter_js 0.8.7 接入 + FlutterJsScriptEngine + capability 探测 + factory；仅 Linux runtime 真实验证通过（LIBQUICKJSC_TEST_PATH 指向预编译 .so，QuickJsRuntime2 + eval 1+1=2 + JSON/function/error 全通过，825 passed 2 skipped）；Android/iOS/macOS/Windows 待对应环境验证 |
 | E3 | JsExtensions 102 方法范围重判 | P0 | done | E1 | E4-E7 | migration_progress,known_diff,api_contract | 完成 2026-07-10；94 唯一方法 catalog（67 JsExtensions + 27 JsEncodeUtils）；openVideoPlayer outOfScope；t2s/s2t inScope（非听书 TTS）；E4(4)/E5(8)/E6(40+)/E7(13+)/later(8)/excluded(1) |
-| E4 | JsExtensions 接口分类 | P0 | pending | E3 | E5-E7 | migration_progress | t2s/s2t 保留 |
+| E4 | JsExtensions 接口分类 | P0 | done | E3 | E5-E7 | migration_progress | 4 core methods 实现；@JavascriptInterface 复核完成；getSource 返回 map 快照 |
 | E5 | JsExtensions 实现1(网络/cookie) | P0 | pending | E4,D1,D3 | E8,F2 | migration_progress,known_diff | |
 | E6 | JsExtensions 实现2(文件/编码/加解密) | P0 | pending | E4,B2,D5 | E8 | migration_progress | |
 | E7 | JsExtensions 实现3(解析/日志/调试/WebView登录) | P0 | pending | E4 | E8,F8,H3 | migration_progress,known_diff | D09 |
@@ -2017,3 +2017,58 @@
   - `dart run tool/check_module_boundaries.dart`（成功，module boundaries: OK）
   - `git diff --check`（成功，EXIT=0）
 - 风险：低；合并冲突风险低（仅修改 legacy/ 目录文件 + 测试文件 + 文档）
+
+## E4 执行记录（done）
+- 完成时间：2026-07-13
+- worktree：`/home/mi/disk/legado_e4_js_extensions_core`（branch `batch/e4-js-extensions-core`）
+- 范围：实现 E3 catalog 中 E4 的 4 个 core methods（getSource / getTag / toNumChapter / toURL），不实现 E5-E7 的网络/Cookie/WebView/文件/加解密方法。
+- 对齐 Android 源：
+  - `app/src/main/java/io/legado/app/help/JsExtensions.kt`（getSource/getTag/toNumChapter/toURL 定义）
+  - `app/src/main/java/io/legado/app/model/analyzeRule/AnalyzeRule.kt`（getSource/getTag override）
+  - `app/src/main/java/io/legado/app/data/entities/BaseSource.kt`（getSource 返回 this）
+  - `app/src/main/java/io/legado/app/utils/JsURL.kt`（toURL 返回 JsURL）
+  - `app/src/main/java/io/legado/app/constant/AppPattern.kt`（titleNumPattern = `第(.+?)章`）
+  - `app/src/main/java/io/legado/app/utils/StringUtils.kt`（stringToInt / chineseNumToInt / fullToHalf）
+- 新增文件：
+  - `lib/js_engine/extensions/js_core_extensions.dart`：JsCoreExtensions 类（4 个 core methods + invoke 统一调用入口）
+  - `lib/js_engine/extensions/js_extension_context.dart`：JsExtensionContext（从 AnalyzeRuleContext 适配）
+  - `lib/js_engine/extensions/js_extension_error.dart`：错误模型（unknownMethod/invalidArguments/missingContext/conversionError）
+  - `lib/js_engine/extensions/js_url.dart`：JsUrl（对应 Android JsURL）
+  - `test/js_engine/extensions/js_core_extensions_test.dart`：4 方法 + invoke + 错误模型测试
+  - `test/js_engine/extensions/js_url_test.dart`：JsUrl 字段解析测试
+  - `test/js_engine/extensions/e4_javascript_interface_audit_test.dart`：@JavascriptInterface 全量复核测试
+- 修改文件：
+  - `lib/js_engine/extensions/extensions.dart`：barrel 新增 E4 导出
+- @JavascriptInterface 全量复核结果：
+  - 全仓库 grep @JavascriptInterface 总数：114
+  - E3 catalog 覆盖：JsExtensions.kt(46) + JsEncodeUtils.kt(20) + BaseSource.kt(9) + WebJsExtensions.kt(12) + CacheManager.kt(9) + RssSource.kt(2) + 其他 = 114
+  - E3 catalog 中 94 unique 方法（JsExtensions 67 + JsEncodeUtils 27），无重复
+  - getSource / getTag 在 Android 中无 @JavascriptInterface 注解（JsExtensions interface 中声明的 abstract 方法），但 Rhino 暴露所有 public 方法，E3 catalog 分类正确
+  - toURL 在 Android 中无 @JavascriptInterface 注解，但作为 JsExtensions.kt 的 public fun 被 Rhino 暴露
+  - toNumChapter 有 @JavascriptInterface 注解
+  - E3 catalog 无需修正
+- 实现细节：
+  - getSource()：返回 JSON map 快照（bookSourceUrl/tag/key），不返回可变 Dart 对象，不暴露 header/loginUrl 等敏感字段
+  - getTag()：优先级 显式 tag > source.tag > source.bookSourceUrl > null（对齐 AnalyzeRuleContext.tag）
+  - toNumChapter()：正则 `第(.+?)章` + stringToInt（fullToHalf + parseInt + chineseNumToInt），支持中文数字但不支持罗马数字
+  - toURL()：返回 JsUrl（host/origin/pathname/searchParams），复用 Dart Uri，排除默认端口（80/443）
+  - invoke()：统一调用入口，支持 unknownMethod/invalidArguments 错误分类
+- 明确未实现：
+  - E5（ajax/get/post/head/connect/ajaxAll/ajaxTestAll/getCookie）
+  - E6（文件/编码/加解密 40+ 方法）
+  - E7（日志/调试/WebView 13+ 方法）
+  - 完整 JsExtensions 102 methods
+  - 真实网络请求
+  - WebView 登录
+  - JS bridge 注册（只建立 invoke 协议，不绑定 flutter_js）
+- 执行过的命令：
+  - `flutter pub get`（成功）
+  - `dart format lib test integration_test tool`（1 changed）
+  - `flutter analyze`（成功，No issues found）
+  - `flutter test`（成功，1152 passed, 2 skipped，较 F1 基线 1091 新增 61 个测试）
+  - `dart run tool/check_module_boundaries.dart`（成功，module boundaries: OK）
+  - `git diff --check`（成功，EXIT=0）
+- 未执行检查及原因：未执行 build_runner（E4 无 drift/freezed codegen）；未执行五平台 build（E4 不要求）
+- 原项目影响：未修改/删除原 Android 项目任何文件（仅只读参考 JsExtensions.kt / AnalyzeRule.kt / BaseSource.kt / JsURL.kt / AppPattern.kt / StringUtils.kt）
+- 新增依赖：无
+- 风险：低（getSource 返回 map 快照而非可调用对象，与 Android 行为不同，记录在 known_differences D103；getTag fallback 到 bookSourceUrl 而非 ruleName，记录在 D104；toURL 使用 Dart Uri 而非 java.net.URL，默认端口处理不同，记录在 D105）

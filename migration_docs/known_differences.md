@@ -791,3 +791,33 @@ D01 Cronet、D02 Firebase 桌面、D03 QS 磁贴、D04 S Pen、D05 电池白名�
 - 影响：恢复章节索引和页内位置；不恢复 page 级别进度（legacy 无此数据）。
 - 降级/替代方案：无。
 - 状态：已确认（C9-fix3 实现）。
+
+## E4 差异：JsExtensions core methods
+
+### [D102] @JavascriptInterface 注解覆盖范围（E4 复核）
+- 差异点：全仓库 grep `@JavascriptInterface` 共 114 处。E3 catalog 覆盖 JsExtensions.kt(46) + JsEncodeUtils.kt(20) + BaseSource.kt(9) + WebJsExtensions.kt(12) + CacheManager.kt(9) + RssSource.kt(2) + 其他 = 114。E3 catalog 中 94 unique 方法（JsExtensions 67 + JsEncodeUtils 27），无重复。getSource / getTag 在 Android 中无 @JavascriptInterface 注解（JsExtensions interface 中声明的 abstract 方法）；toURL 在 Android 中无 @JavascriptInterface 注解（JsExtensions.kt 中的普通 fun）；toNumChapter 有 @JavascriptInterface 注解。Rhino 不要求 @JavascriptInterface，所有 public 方法都暴露给 JS，E3 catalog 分类正确，无需修正。
+- 影响平台：五平台
+- 影响：E3 catalog 准确性确认，无遗漏
+- 降级/替代方案：无
+- 状态：已确认（E4 复核）
+
+### [D103] getSource 返回 map 快照而非可调用对象（E4）
+- 差异点：Android `JsExtensions.getSource()` 返回 `BaseSource?` 对象，JS 可调用 `source.xxx()` 方法（如 `source.getTag()` / `source.getHeaderMap()` / `source.evalJS()`）。Flutter flutter_js 不能把 Dart 对象暴露给 JS，E4 `getSource()` 返回 JSON-serializable map 快照（仅包含 bookSourceUrl / tag / key 三个字段），JS 只能读取字段，不能调用方法。
+- 影响平台：五平台
+- 影响：JS 中 `source.getHeaderMap()` / `source.evalJS()` / `source.put()` / `source.get()` 等方法调用不可用。这些方法在 E5-E7 后由其他 bridge 注入（如 `java` 对象 / `cache` 对象）。
+- 降级/替代方案：E5-E7 实现时，通过 JS bridge 注入 `source` 对象的代理（host object），支持方法调用。
+- 状态：已确认（E4 实现）
+
+### [D104] getTag fallback 到 bookSourceUrl 而非 ruleName（E4）
+- 差异点：Android `AnalyzeRule.getTag()` 返回 `source?.getTag() ?: ruleName`。其中 `source.getTag()` 返回 `bookSourceName`（BookSource.getTag()）。F1 `AnalyzeRuleContext.tag` 的 fallback 是：显式 tag > source.tag > source.bookSourceUrl > null。E4 `getTag()` 使用 context.tag，fallback 到 `source.bookSourceUrl` 而非 Android 的 `ruleName`。
+- 影响平台：五平台
+- 影响：当 source 为 null 且 ruleName 非空时，Android 返回 ruleName，E4 返回 null。
+- 降级/替代方案：F2+ AnalyzeRule 实例化时传入 ruleName 作为显式 tag。
+- 状态：已确认（E4 实现）
+
+### [D105] toURL 使用 Dart Uri 而非 java.net.URL（E4）
+- 差异点：Android `JsURL` 使用 `java.net.URL` 解析，port > 0 时附加端口。Dart `Uri` 对 https:// 默认端口 443 会返回 `port=443`，http:// 默认端口 80 返回 `port=80`。E4 `JsUrl` 排除 scheme 默认端口（http=80, https=443），使 origin 不附加默认端口，对齐 Android 行为。
+- 影响平台：五平台
+- 影响：对非法 URL 的处理可能不同。java.net.URL 对相对路径抛 MalformedURLException；Dart Uri.parse 不抛，但后续访问 host 可能为空。
+- 降级/替代方案：E4 对无法解析的 baseUrl 抛 JsExtensionError(conversionError)。
+- 状态：已确认（E4 实现）

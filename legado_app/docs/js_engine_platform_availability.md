@@ -115,3 +115,37 @@ E3 完成了 JsExtensions / JsEncodeUtils 的范围重判与分批规划，产�
 - JsEncodeUtils 全部：replacedByExistingService + 依赖 D5 CryptoService
 - WebView 6 方法：requiresWebView + E7，依赖 H3/H5
 - 字体/rar/7z 8 方法：deferred + later
+
+## E4 JsExtensions core methods
+
+E4 实现了 4 个 core methods，不依赖 flutter_js runtime，纯 Dart 实现。
+
+### 实现文件
+- `lib/js_engine/extensions/js_core_extensions.dart`：JsCoreExtensions 类
+- `lib/js_engine/extensions/js_extension_context.dart`：JsExtensionContext
+- `lib/js_engine/extensions/js_extension_error.dart`：错误模型
+- `lib/js_engine/extensions/js_url.dart`：JsUrl
+
+### 方法实现
+| 方法 | Android 签名 | E4 行为 |
+|---|---|---|
+| getSource | `fun getSource(): BaseSource?` | 返回 map 快照（bookSourceUrl/tag/key），不返回可调用对象 |
+| getTag | `fun getTag(): String?` | 显式 tag > source.tag > source.bookSourceUrl > null |
+| toNumChapter | `fun toNumChapter(s: String?): String?` | 正则 `第(.+?)章` + stringToInt（支持中文数字，不支持罗马数字） |
+| toURL | `fun toURL(url, baseUrl): JsURL` | 返回 JsUrl（host/origin/pathname/searchParams），排除默认端口 |
+
+### @JavascriptInterface 复核结论
+- 全仓库 114 个 @JavascriptInterface 注解
+- E3 catalog 94 unique 方法无重复
+- getSource/getTag/toURL 无 @JavascriptInterface 注解，但 Rhino 暴露所有 public 方法
+- E3 catalog 分类正确，无需修正
+
+### 调用协议
+- `JsCoreExtensions.invoke(method, args)` 统一入口
+- 错误分类：unknownMethod / invalidArguments / missingContext / conversionError
+- 不直接绑定 flutter_js API
+
+### E5-E7 仍未实现
+- E5：ajax/get/post/head/connect/ajaxAll/ajaxTestAll/getCookie
+- E6：文件/编码/加解密 40+ 方法
+- E7：日志/调试/WebView 13+ 方法
