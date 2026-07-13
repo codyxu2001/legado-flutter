@@ -727,4 +727,21 @@ D01 Cronet、D02 Firebase 桌面、D03 QS 磁贴、D04 S Pen、D05 电池白名�
 - 降级/替代方案：无（安全要求）。
 - 状态：已确认（C9-fix 实现）。
 
+## C9-fix2 差异：全表幂等性与导入计划一致性
+
+### [D88] replace_rules 内容指纹幂等性（C9-fix2）
+- 差异点：C9-fix 中 `replace_rules` 使用 `ON CONFLICT DO NOTHING`，但由于 autoIncrement `id` 从不冲突，重复导入会插入新行。C9-fix2 改为使用内容指纹预检查：导入前查询目标库是否已存在相同业务内容的行（name, group, pattern, replacement, scope, exclude_scope, scope_title, scope_content, enabled, is_regex, timeout_millisecond, sort_order 全部匹配），存在则跳过。
+- 影响平台：五平台（仅导入逻辑）
+- 影响：重复导入 replace_rules 不再产生重复行；不同内容的规则仍能分别导入；不新增数据库列或 UNIQUE 约束。
+- 降级/替代方案：无（不修改 schema 的前提下唯一方案）。
+- 状态：已确认（C9-fix2 实现）。
+
+### [D89] book_group_members / book_chapter_contents / reading_progress 不是 legacy 导入对象（C9-fix2）
+- 差异点：`book_group_members`、`book_chapter_contents`、`reading_progress` 是 Flutter-native 表，在旧 Android Room v89 schema 中没有对应的 @Entity 表（`legacyRoomSchema` 不包含它们）。因此它们不在 C9 导入计划中，也不在"支持导入的表"列表中。
+- 影响平台：五平台（仅导入范围）
+- 影响：这三个表的数据不会被 C9 LegacyDbImporter 导入。`reading_progress` 在 Flutter 中替代 legacy 的 `durChapterTime`（已映射到 `books.last_read_time`）。`book_group_members` 在 Flutter 中替代 legacy 的 `Book.group` 位标记（位运算解析为多对多关系）。`book_chapter_contents` 是 Flutter 新增的章节正文缓存表，legacy 使用文件系统存储正文。
+- 降级/替代方案：无（这些表的数据在 legacy 中通过其他方式存储）。
+- 状态：已确认（C9-fix2 确认）。
+
+
 

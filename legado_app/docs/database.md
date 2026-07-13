@@ -334,7 +334,7 @@ C9-fix 修复了 C9 初版的安全问题，移除了所有 `INSERT OR REPLACE` 
 | searchBooks | PK(book_url) | ON CONFLICT DO UPDATE (COALESCE) |
 | search_history | PK(keyword) | ON CONFLICT DO UPDATE (COALESCE) |
 | cookies | PK(url) | ON CONFLICT DO UPDATE (COALESCE) |
-| replace_rules | (无自然唯一键) | ON CONFLICT DO NOTHING |
+| replace_rules | (无自然唯一键) | 内容指纹预检查 skip (C9-fix2) |
 | txtTocRules | PK(id) | ON CONFLICT DO UPDATE (COALESCE) |
 | readRecord | PK(device_id, book_name) | ON CONFLICT DO UPDATE (COALESCE) |
 | cache_entries | PK(key) | ON CONFLICT DO UPDATE (COALESCE) |
@@ -344,5 +344,23 @@ C9-fix 新增 `legacy_import_plan.dart`，定义显式导入顺序：
 1. book_sources → 2. book_groups → 3. books → 4. chapters → 5. bookmarks → 6. searchBooks → 7. search_keywords → 8. cookies → 9. replace_rules → 10. txtTocRules → 11. readRecord → 12. caches
 
 `validateImportPlan()` 检查所有 in-scope 表都在计划中，未知表会报错。
+
+## C9-fix2 replace_rules 内容指纹幂等性
+
+`replace_rules` 表使用 autoIncrement `id` 主键，无自然唯一键。C9-fix2 实现内容指纹预检查幂等性：
+
+- 导入前查询目标库是否已存在相同业务内容的行
+- 指纹覆盖所有 legacy-mapped 业务字段（排除 autoIncrement id）：name, group, pattern, replacement, scope, exclude_scope, scope_title, scope_content, enabled, is_regex, timeout_millisecond, sort_order
+- 存在相同指纹的行则跳过（rowsSkipped）
+- 不新增数据库列、不新增 UNIQUE 约束、不修改 schemaVersion
+
+## C9-fix2 非导入对象
+
+以下 Flutter-native 表在 legacy Room v89 中没有对应 @Entity 表，不在 C9 导入计划中：
+
+- `book_group_members`: Flutter 新增，替代 legacy `Book.group` 位标记（位运算解析为多对多关系）
+- `book_chapter_contents`: Flutter 新增，legacy 使用文件系统存储章节正文
+- `reading_progress`: Flutter 新增，legacy 的阅读进度通过 `books.durChapterTime` 字段存储（已映射到 `books.last_read_time`）
+
 
 

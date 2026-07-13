@@ -214,6 +214,11 @@ C9 实现了以下特殊转换，不修改 C7 mapping 元数据，而是在 impo
 ### bookmarks 幂等策略
 - 策略: pre-check `(book_url, chapter_index, position)`，已存在则 skip
 
+### replace_rules 幂等策略（C9-fix2）
+- 策略: 内容指纹预检查（所有 legacy-mapped 业务字段，排除 autoIncrement id）
+- 指纹字段: name, group, pattern, replacement, scope, exclude_scope, scope_title, scope_content, enabled, is_regex, timeout_millisecond, sort_order
+- 存在相同指纹的行则跳过；不新增 UNIQUE 约束
+
 ### 表名映射
 - `chapters` → `book_chapters`
 - `search_keywords` → `search_history`
@@ -222,4 +227,10 @@ C9 实现了以下特殊转换，不修改 C7 mapping 元数据，而是在 impo
 ### 跳过的表（out-of-scope / deferred）
 - out-of-scope: httpTTS / rssSources / rssArticles / rssReadRecords / rssStars / dictRules / ruleSubs / book_sources_part
 - deferred: servers / keyboardAssists
+
+### 非导入对象（Flutter-native 表，无 legacy 对应表）
+- book_group_members: Flutter 新增，替代 legacy `Book.group` 位标记
+- book_chapter_contents: Flutter 新增，legacy 使用文件系统存储正文
+- reading_progress: Flutter 新增，替代 legacy `durChapterTime`（已映射到 `books.last_read_time`）
+
 

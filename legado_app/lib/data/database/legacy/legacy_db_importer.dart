@@ -130,9 +130,20 @@ class LegacyDbImporter {
         // bookAuthor (no bookUrl), Flutter has bookUrl FK. We resolve the
         // bookUrl by looking up (bookName, bookAuthor) in the already-imported
         // books table.
+        //
+        // replace_rules requires a special idempotency handler: it has an
+        // autoIncrement id with no natural unique constraint, so ON CONFLICT
+        // DO NOTHING cannot detect duplicate business content. We pre-check
+        // by a content fingerprint of all legacy-mapped business columns.
         final LegacyTableImportResult result;
         if (legacyTable.name == 'bookmarks') {
           result = await _importBookmarks(
+            sourceDb: sourceDb,
+            legacyTable: legacyTable,
+            options: options,
+          );
+        } else if (legacyTable.name == 'replace_rules') {
+          result = await _importReplaceRules(
             sourceDb: sourceDb,
             legacyTable: legacyTable,
             options: options,
@@ -599,6 +610,228 @@ class LegacyDbImporter {
         .get();
     if (result.isEmpty) return null;
     return result.first.data['book_url'] as String?;
+  }
+
+  /// Special handler for the legacy `replace_rules` table (C9-fix2).
+  ///
+  /// `replace_rules` has an autoIncrement `id` primary key with no natural
+  /// UNIQUE constraint. The generic `ON CONFLICT DO NOTHING` strategy cannot
+  /// detect duplicate business content (it only conflicts on PK, which is
+  /// autoIncrement and never conflicts). This handler implements idempotency
+  /// by pre-checking a content fingerprint of all legacy-mapped business
+  /// columns before each INSERT.
+  ///
+  /// The fingerprint covers every legacy-mapped business field (excluding
+  /// the autoIncrement `id`): name, group, pattern, replacement, scope,
+  /// exclude_scope, scope_title, scope_content, enabled, is_regex,
+  /// timeout_millisecond, sort_order.
+  ///
+  /// If a row with the same fingerprint already exists in the target, the
+  /// legacy row is skipped (counted as rowsSkipped). This makes repeated
+  /// imports idempotent without modifying the drift schema or adding a
+  /// UNIQUE constraint.
+  Future<LegacyTableImportResult> _importReplaceRules({
+    required Database sourceDb,
+    required LegacyRoomTable legacyTable,
+    required LegacyDbImportOptions options,
+  }) async {
+    const flutterTable = 'replace_rules';
+    const specialConversionNote =
+        'autoIncrement id; idempotency by content fingerprint pre-check '
+        '(name, group, pattern, replacement, scope, exclude_scope, '
+        'scope_title, scope_content, enabled, is_regex, '
+        'timeout_millisecond, sort_order)';
+
+    // Check if source table exists.
+    final tableExists = _tableExists(sourceDb, legacyTable.name);
+    if (!tableExists) {
+      return LegacyTableImportResult(
+        legacyTable: legacyTable.name,
+        flutterTable: flutterTable,
+        rowsRead: 0,
+        rowsImported: 0,
+        rowsSkipped: 0,
+        rowsFailed: 0,
+        fieldLosses: <String>[],
+      );
+    }
+
+    final sourceColumns = _getSourceColumns(sourceDb, legacyTable.name);
+
+    // Build the list of mapped columns that exist in the source.
+    final availableMappedColumns = legacyTable.mappedColumns
+        .where((c) => sourceColumns.contains(c.name))
+        .toList();
+    // Field losses for unmapped columns present in source.
+    final actualFieldLosses = <String>[];
+    for (final col in legacyTable.unmappedColumns) {
+      if (sourceColumns.contains(col.name)) {
+        actualFieldLosses.add(
+          '${legacyTable.name}.${col.name}: ${_fieldLossReason(col)}',
+        );
+      }
+    }
+
+    if (availableMappedColumns.isEmpty) {
+      return LegacyTableImportResult(
+        legacyTable: legacyTable.name,
+        flutterTable: flutterTable,
+        rowsRead: 0,
+        rowsImported: 0,
+        rowsSkipped: 0,
+        rowsFailed: 0,
+        fieldLosses: actualFieldLosses,
+        error: 'No mappable columns found in source replace_rules',
+      );
+    }
+
+    // Business columns for fingerprint (exclude autoIncrement id).
+    // These are the legacy column names that map to flutter business columns.
+    final fingerprintColumns = availableMappedColumns
+        .where((c) => c.name != 'id')
+        .toList();
+
+    final legacyColNames = availableMappedColumns
+        .map((c) => '"${c.name}"')
+        .join(', ');
+    final selectSql = 'SELECT $legacyColNames FROM "${legacyTable.name}"';
+    final rows = sourceDb.select(selectSql);
+
+    // DryRun: just count.
+    if (options.dryRun) {
+      return LegacyTableImportResult(
+        legacyTable: legacyTable.name,
+        flutterTable: flutterTable,
+        rowsRead: rows.length,
+        rowsImported: rows.length,
+        rowsSkipped: 0,
+        rowsFailed: 0,
+        fieldLosses: actualFieldLosses,
+        specialConversion: specialConversionNote,
+      );
+    }
+
+    // Compute extra required columns (created_at/updated_at not in legacy).
+    final flutterColNames = availableMappedColumns
+        .map((c) => '"${c.flutterColumn!}"')
+        .toList();
+    final extraColumns = _computeExtraRequiredColumns(
+      flutterTable,
+      flutterColNames,
+    );
+
+    var rowsImported = 0;
+    var rowsFailed = 0;
+    var rowsSkipped = 0;
+
+    try {
+      await _targetDb.transaction(() async {
+        for (final row in rows) {
+          try {
+            // Build fingerprint values from business columns (excluding id).
+            final fingerprintValues = <dynamic>[];
+            for (final col in fingerprintColumns) {
+              fingerprintValues.add(_normalizeFingerprintValue(row[col.name]));
+            }
+
+            // Check if a row with the same fingerprint already exists.
+            // We compare all business columns (excluding id).
+            final whereParts = <String>[];
+            final whereValues = <Variable<Object>>[];
+            for (final col in fingerprintColumns) {
+              // Quote column name to handle SQL keywords like "group".
+              final flutterCol = '"${col.flutterColumn!}"';
+              final normalized = _normalizeFingerprintValue(row[col.name]);
+              if (normalized == null) {
+                whereParts.add('$flutterCol IS NULL');
+              } else {
+                whereParts.add('$flutterCol = ?');
+                whereValues.add(Variable<Object>(normalized));
+              }
+            }
+            final whereClause = whereParts.join(' AND ');
+            final existing = await _targetDb
+                .customSelect(
+                  'SELECT count(*) as c FROM $flutterTable WHERE $whereClause',
+                  variables: whereValues,
+                )
+                .getSingle();
+            if ((existing.data['c'] as int) > 0) {
+              rowsSkipped++;
+              continue;
+            }
+
+            // Insert the new row.
+            final values = <dynamic>[];
+            for (final col in availableMappedColumns) {
+              values.add(row[col.name]);
+            }
+            for (final ec in extraColumns) {
+              values.add(ec.$2);
+            }
+            final allColumns = [
+              ...flutterColNames,
+              ...extraColumns.map((e) => '"${e.$1}"'),
+            ];
+            final placeholders = List.filled(allColumns.length, '?').join(', ');
+            final colList = allColumns.join(', ');
+            final sql =
+                'INSERT INTO $flutterTable ($colList) '
+                'VALUES ($placeholders)';
+            await _targetDb.customStatement(sql, values);
+            rowsImported++;
+          } catch (e) {
+            rowsFailed++;
+            if (options.stopOnError) {
+              throw LegacyImportTransactionException(
+                'Row import failed for replace_rules: $e',
+                cause: e,
+              );
+            }
+          }
+        }
+      });
+    } catch (e) {
+      return LegacyTableImportResult(
+        legacyTable: legacyTable.name,
+        flutterTable: flutterTable,
+        rowsRead: rows.length,
+        rowsImported: rowsImported,
+        rowsSkipped: rowsSkipped,
+        rowsFailed: rowsFailed,
+        fieldLosses: actualFieldLosses,
+        specialConversion: specialConversionNote,
+        error: e.toString(),
+      );
+    }
+
+    return LegacyTableImportResult(
+      legacyTable: legacyTable.name,
+      flutterTable: flutterTable,
+      rowsRead: rows.length,
+      rowsImported: rowsImported,
+      rowsSkipped: rowsSkipped,
+      rowsFailed: rowsFailed,
+      fieldLosses: actualFieldLosses,
+      specialConversion: specialConversionNote,
+    );
+  }
+
+  /// Normalizes a value for fingerprint comparison.
+  ///
+  /// Coerces integers stored as strings to int for consistent comparison.
+  /// Returns null for null values (so they can be compared with IS NULL).
+  Object? _normalizeFingerprintValue(Object? value) {
+    if (value == null) return null;
+    if (value is int) return value;
+    if (value is String) {
+      // Try to parse as int for consistent comparison with INTEGER columns.
+      final parsed = int.tryParse(value);
+      if (parsed != null) return parsed;
+      return value;
+    }
+    if (value is num) return value.toInt();
+    return value;
   }
 
   /// Checks if a table exists in the source database.

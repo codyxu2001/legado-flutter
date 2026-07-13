@@ -904,7 +904,9 @@ void main() {
       final cookie = await targetDb
           .customSelect(
             'SELECT * FROM cookies WHERE url = ?',
-            variables: <Variable<Object>>[const Variable<String>('http://keep.com')],
+            variables: <Variable<Object>>[
+              const Variable<String>('http://keep.com'),
+            ],
           )
           .getSingle();
       expect(cookie.data['cookie'], 'a=b'); // Updated from legacy.
@@ -1123,10 +1125,548 @@ void main() {
         final newCookie = await targetDb
             .customSelect(
               'SELECT * FROM cookies WHERE url = ?',
-              variables: <Variable<Object>>[const Variable<String>('http://new.com')],
+              variables: <Variable<Object>>[
+                const Variable<String>('http://new.com'),
+              ],
             )
             .get();
         expect(newCookie.length, 1);
+      },
+    );
+
+    // C9-fix2: replace_rules idempotency tests.
+
+    test(
+      'C9-fix2 1. replace_rules row count does not increase after 3 imports',
+      () async {
+        final fixture = buildLegacyFixture(
+          userVersion: 89,
+          tableData: {
+            'replace_rules': [
+              {
+                'id': 1,
+                'name': 'Rule1',
+                'group': null,
+                'pattern': 'old',
+                'replacement': 'new',
+                'scope': null,
+                'scopeTitle': 0,
+                'scopeContent': 1,
+                'excludeScope': null,
+                'isEnabled': 1,
+                'isRegex': 1,
+                'timeoutMillisecond': 3000,
+                'sortOrder': 0,
+              },
+              {
+                'id': 2,
+                'name': 'Rule2',
+                'group': 'g1',
+                'pattern': 'foo',
+                'replacement': 'bar',
+                'scope': 'src1',
+                'scopeTitle': 1,
+                'scopeContent': 0,
+                'excludeScope': 'ex1',
+                'isEnabled': 0,
+                'isRegex': 0,
+                'timeoutMillisecond': 5000,
+                'sortOrder': 1,
+              },
+            ],
+          },
+        );
+        addTearDown(fixture.dispose);
+
+        final importer = LegacyDbImporter(targetDb);
+        await importer.import(LegacyDbImportOptions(sourcePath: fixture.path));
+        final count1 = await targetDb
+            .customSelect('SELECT count(*) as c FROM replace_rules')
+            .getSingle();
+        expect(count1.data['c'], 2);
+
+        await importer.import(LegacyDbImportOptions(sourcePath: fixture.path));
+        final count2 = await targetDb
+            .customSelect('SELECT count(*) as c FROM replace_rules')
+            .getSingle();
+        expect(
+          count2.data['c'],
+          2,
+          reason: 'row count increased after 2nd import',
+        );
+
+        await importer.import(LegacyDbImportOptions(sourcePath: fixture.path));
+        final count3 = await targetDb
+            .customSelect('SELECT count(*) as c FROM replace_rules')
+            .getSingle();
+        expect(
+          count3.data['c'],
+          2,
+          reason: 'row count increased after 3rd import',
+        );
+      },
+    );
+
+    test(
+      'C9-fix2 2. Identical replace_rules are skipped on re-import',
+      () async {
+        final fixture = buildLegacyFixture(
+          userVersion: 89,
+          tableData: {
+            'replace_rules': [
+              {
+                'id': 1,
+                'name': 'Skip',
+                'group': null,
+                'pattern': 'p',
+                'replacement': 'r',
+                'scope': null,
+                'scopeTitle': 0,
+                'scopeContent': 1,
+                'excludeScope': null,
+                'isEnabled': 1,
+                'isRegex': 1,
+                'timeoutMillisecond': 3000,
+                'sortOrder': 0,
+              },
+            ],
+          },
+        );
+        addTearDown(fixture.dispose);
+
+        final importer = LegacyDbImporter(targetDb);
+        final report1 = await importer.import(
+          LegacyDbImportOptions(sourcePath: fixture.path),
+        );
+        final rrResult1 = report1.tableResults.firstWhere(
+          (r) => r.legacyTable == 'replace_rules',
+        );
+        expect(report1.success, isTrue, reason: report1.errors.join('; '));
+        expect(rrResult1.rowsImported, 1);
+        expect(rrResult1.rowsSkipped, 0);
+
+        // Re-import: should skip.
+        final report2 = await importer.import(
+          LegacyDbImportOptions(sourcePath: fixture.path),
+        );
+        final rrResult2 = report2.tableResults.firstWhere(
+          (r) => r.legacyTable == 'replace_rules',
+        );
+        expect(rrResult2.rowsImported, 0, reason: 'rule was re-inserted');
+        expect(
+          rrResult2.rowsSkipped,
+          1,
+          reason: 'identical rule was not skipped',
+        );
+      },
+    );
+
+    test(
+      'C9-fix2 3. Different replace_rules are imported separately',
+      () async {
+        final fixture1 = buildLegacyFixture(
+          userVersion: 89,
+          tableData: {
+            'replace_rules': [
+              {
+                'id': 1,
+                'name': 'RuleA',
+                'group': null,
+                'pattern': 'pa',
+                'replacement': 'ra',
+                'scope': null,
+                'scopeTitle': 0,
+                'scopeContent': 1,
+                'excludeScope': null,
+                'isEnabled': 1,
+                'isRegex': 1,
+                'timeoutMillisecond': 3000,
+                'sortOrder': 0,
+              },
+            ],
+          },
+        );
+        addTearDown(fixture1.dispose);
+
+        final importer = LegacyDbImporter(targetDb);
+        await importer.import(LegacyDbImportOptions(sourcePath: fixture1.path));
+
+        // Import a DIFFERENT rule.
+        final fixture2 = buildLegacyFixture(
+          userVersion: 89,
+          tableData: {
+            'replace_rules': [
+              {
+                'id': 2,
+                'name': 'RuleB',
+                'group': null,
+                'pattern': 'pb',
+                'replacement': 'rb',
+                'scope': null,
+                'scopeTitle': 0,
+                'scopeContent': 1,
+                'excludeScope': null,
+                'isEnabled': 1,
+                'isRegex': 1,
+                'timeoutMillisecond': 3000,
+                'sortOrder': 0,
+              },
+            ],
+          },
+        );
+        addTearDown(fixture2.dispose);
+
+        final report2 = await importer.import(
+          LegacyDbImportOptions(sourcePath: fixture2.path),
+        );
+        final rrResult2 = report2.tableResults.firstWhere(
+          (r) => r.legacyTable == 'replace_rules',
+        );
+        expect(
+          rrResult2.rowsImported,
+          1,
+          reason: 'different rule was not imported',
+        );
+        expect(
+          rrResult2.rowsSkipped,
+          0,
+          reason: 'different rule was incorrectly skipped',
+        );
+
+        final count = await targetDb
+            .customSelect('SELECT count(*) as c FROM replace_rules')
+            .getSingle();
+        expect(count.data['c'], 2);
+      },
+    );
+
+    test(
+      'C9-fix2 4. Existing replace_rules are not deleted or overwritten',
+      () async {
+        // Pre-insert a rule directly.
+        await targetDb.customStatement(
+          'INSERT INTO replace_rules '
+          '("name", "group", "pattern", "replacement", "scope", '
+          '"scope_title", "scope_content", "exclude_scope", "enabled", '
+          '"is_regex", "timeout_millisecond", "sort_order") '
+          'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+          <dynamic>[
+            'PreExisting',
+            null,
+            'prepattern',
+            'prereplacement',
+            null,
+            0,
+            1,
+            null,
+            1,
+            1,
+            3000,
+            0,
+          ],
+        );
+
+        // Import a different rule (should not affect the pre-existing one).
+        final fixture = buildLegacyFixture(
+          userVersion: 89,
+          tableData: {
+            'replace_rules': [
+              {
+                'id': 1,
+                'name': 'NewRule',
+                'group': null,
+                'pattern': 'newpattern',
+                'replacement': 'newreplacement',
+                'scope': null,
+                'scopeTitle': 0,
+                'scopeContent': 1,
+                'excludeScope': null,
+                'isEnabled': 1,
+                'isRegex': 1,
+                'timeoutMillisecond': 3000,
+                'sortOrder': 0,
+              },
+            ],
+          },
+        );
+        addTearDown(fixture.dispose);
+
+        final importer = LegacyDbImporter(targetDb);
+        await importer.import(LegacyDbImportOptions(sourcePath: fixture.path));
+
+        // Verify the pre-existing rule is unchanged.
+        final pre = await targetDb
+            .customSelect(
+              'SELECT * FROM replace_rules WHERE name = ?',
+              variables: <Variable<Object>>[
+                const Variable<String>('PreExisting'),
+              ],
+            )
+            .getSingle();
+        expect(pre.data['pattern'], 'prepattern');
+        expect(pre.data['replacement'], 'prereplacement');
+      },
+    );
+
+    test(
+      'C9-fix2 5. replace_rules imported/skipped counts are correct',
+      () async {
+        final fixture = buildLegacyFixture(
+          userVersion: 89,
+          tableData: {
+            'replace_rules': [
+              {
+                'id': 1,
+                'name': 'R1',
+                'group': null,
+                'pattern': 'p1',
+                'replacement': 'r1',
+                'scope': null,
+                'scopeTitle': 0,
+                'scopeContent': 1,
+                'excludeScope': null,
+                'isEnabled': 1,
+                'isRegex': 1,
+                'timeoutMillisecond': 3000,
+                'sortOrder': 0,
+              },
+              {
+                'id': 2,
+                'name': 'R2',
+                'group': null,
+                'pattern': 'p2',
+                'replacement': 'r2',
+                'scope': null,
+                'scopeTitle': 0,
+                'scopeContent': 1,
+                'excludeScope': null,
+                'isEnabled': 1,
+                'isRegex': 1,
+                'timeoutMillisecond': 3000,
+                'sortOrder': 1,
+              },
+            ],
+          },
+        );
+        addTearDown(fixture.dispose);
+
+        final importer = LegacyDbImporter(targetDb);
+        final report1 = await importer.import(
+          LegacyDbImportOptions(sourcePath: fixture.path),
+        );
+        final rr1 = report1.tableResults.firstWhere(
+          (r) => r.legacyTable == 'replace_rules',
+        );
+        expect(rr1.rowsImported, 2);
+        expect(rr1.rowsSkipped, 0);
+        expect(rr1.rowsRead, 2);
+
+        final report2 = await importer.import(
+          LegacyDbImportOptions(sourcePath: fixture.path),
+        );
+        final rr2 = report2.tableResults.firstWhere(
+          (r) => r.legacyTable == 'replace_rules',
+        );
+        expect(rr2.rowsImported, 0);
+        expect(rr2.rowsSkipped, 2);
+        expect(rr2.rowsRead, 2);
+      },
+    );
+
+    // C9-fix2: Import plan consistency tests.
+
+    test(
+      'C9-fix2 6. Import plan covers all in-scope legacy relations',
+      () async {
+        final errors = validateImportPlan();
+        expect(
+          errors,
+          isEmpty,
+          reason: 'Plan has validation errors: ${errors.join("; ")}',
+        );
+      },
+    );
+
+    test('C9-fix2 7. Import plan has no duplicate entries', () async {
+      final names = legacyImportPlan.map((e) => e.legacyTable).toList();
+      final uniqueNames = names.toSet();
+      expect(
+        names.length,
+        uniqueNames.length,
+        reason: 'Duplicate entries in plan',
+      );
+    });
+
+    test(
+      'C9-fix2 8. books is ordered before bookmarks in import plan',
+      () async {
+        final booksOrder = legacyImportPlan.firstWhere(
+          (e) => e.legacyTable == 'books',
+        );
+        final bookmarksOrder = legacyImportPlan.firstWhere(
+          (e) => e.legacyTable == 'bookmarks',
+        );
+        expect(booksOrder.order, lessThan(bookmarksOrder.order));
+        expect(bookmarksOrder.dependsOn, contains('books'));
+      },
+    );
+
+    test(
+      'C9-fix2 9. books is ordered before chapters in import plan',
+      () async {
+        final booksOrder = legacyImportPlan.firstWhere(
+          (e) => e.legacyTable == 'books',
+        );
+        final chaptersOrder = legacyImportPlan.firstWhere(
+          (e) => e.legacyTable == 'chapters',
+        );
+        expect(booksOrder.order, lessThan(chaptersOrder.order));
+        expect(chaptersOrder.dependsOn, contains('books'));
+      },
+    );
+
+    test('C9-fix2 10. Support list matches actual import plan', () async {
+      // The plan should contain exactly these 12 tables:
+      // book_sources, book_groups, books, chapters, bookmarks, searchBooks,
+      // search_keywords, cookies, replace_rules, txtTocRules, readRecord,
+      // caches.
+      final planned = legacyImportPlan.map((e) => e.legacyTable).toSet();
+      expect(planned.length, 12);
+      expect(planned, contains('book_sources'));
+      expect(planned, contains('book_groups'));
+      expect(planned, contains('books'));
+      expect(planned, contains('chapters'));
+      expect(planned, contains('bookmarks'));
+      expect(planned, contains('searchBooks'));
+      expect(planned, contains('search_keywords'));
+      expect(planned, contains('cookies'));
+      expect(planned, contains('replace_rules'));
+      expect(planned, contains('txtTocRules'));
+      expect(planned, contains('readRecord'));
+      expect(planned, contains('caches'));
+
+      // book_group_members and book_chapter_contents are NOT in the plan
+      // (they are Flutter-native tables with no legacy counterpart).
+      expect(planned, isNot(contains('book_group_members')));
+      expect(planned, isNot(contains('book_chapter_contents')));
+      expect(planned, isNot(contains('reading_progress')));
+    });
+
+    test(
+      'C9-fix2 11. importedTables matches executed plan on success',
+      () async {
+        final fixture = buildComprehensiveFixture();
+        addTearDown(fixture.dispose);
+
+        final importer = LegacyDbImporter(targetDb);
+        final report = await importer.import(
+          LegacyDbImportOptions(sourcePath: fixture.path),
+        );
+
+        expect(report.success, isTrue, reason: report.errors.join('; '));
+        // The importedTables should be a subset of the plan.
+        for (final t in report.importedTables) {
+          expect(
+            legacyImportPlan.any((e) => e.legacyTable == t),
+            isTrue,
+            reason: 'importedTables contains "$t" not in plan',
+          );
+        }
+      },
+    );
+
+    test(
+      'C9-fix2 12. Full idempotency: 3 imports of all in-scope tables',
+      () async {
+        final fixture = buildComprehensiveFixture();
+        addTearDown(fixture.dispose);
+
+        final importer = LegacyDbImporter(targetDb);
+
+        await importer.import(LegacyDbImportOptions(sourcePath: fixture.path));
+        // Capture row counts for key tables.
+        final books1 = await targetDb
+            .customSelect('SELECT count(*) as c FROM books')
+            .getSingle();
+        final bookSources1 = await targetDb
+            .customSelect('SELECT count(*) as c FROM book_sources')
+            .getSingle();
+        final chapters1 = await targetDb
+            .customSelect('SELECT count(*) as c FROM book_chapters')
+            .getSingle();
+        final bookmarks1 = await targetDb
+            .customSelect('SELECT count(*) as c FROM bookmarks')
+            .getSingle();
+        final cookies1 = await targetDb
+            .customSelect('SELECT count(*) as c FROM cookies')
+            .getSingle();
+        final replaceRules1 = await targetDb
+            .customSelect('SELECT count(*) as c FROM replace_rules')
+            .getSingle();
+
+        // 2nd import.
+        await importer.import(LegacyDbImportOptions(sourcePath: fixture.path));
+        final books2 = await targetDb
+            .customSelect('SELECT count(*) as c FROM books')
+            .getSingle();
+        final bookSources2 = await targetDb
+            .customSelect('SELECT count(*) as c FROM book_sources')
+            .getSingle();
+        final chapters2 = await targetDb
+            .customSelect('SELECT count(*) as c FROM book_chapters')
+            .getSingle();
+        final bookmarks2 = await targetDb
+            .customSelect('SELECT count(*) as c FROM bookmarks')
+            .getSingle();
+        final cookies2 = await targetDb
+            .customSelect('SELECT count(*) as c FROM cookies')
+            .getSingle();
+        final replaceRules2 = await targetDb
+            .customSelect('SELECT count(*) as c FROM replace_rules')
+            .getSingle();
+
+        // 3rd import.
+        await importer.import(LegacyDbImportOptions(sourcePath: fixture.path));
+        final books3 = await targetDb
+            .customSelect('SELECT count(*) as c FROM books')
+            .getSingle();
+        final bookSources3 = await targetDb
+            .customSelect('SELECT count(*) as c FROM book_sources')
+            .getSingle();
+        final chapters3 = await targetDb
+            .customSelect('SELECT count(*) as c FROM book_chapters')
+            .getSingle();
+        final bookmarks3 = await targetDb
+            .customSelect('SELECT count(*) as c FROM bookmarks')
+            .getSingle();
+        final cookies3 = await targetDb
+            .customSelect('SELECT count(*) as c FROM cookies')
+            .getSingle();
+        final replaceRules3 = await targetDb
+            .customSelect('SELECT count(*) as c FROM replace_rules')
+            .getSingle();
+
+        // All counts must be stable across 3 imports.
+        expect(books2.data['c'], books1.data['c']);
+        expect(books3.data['c'], books1.data['c']);
+        expect(bookSources2.data['c'], bookSources1.data['c']);
+        expect(bookSources3.data['c'], bookSources1.data['c']);
+        expect(chapters2.data['c'], chapters1.data['c']);
+        expect(chapters3.data['c'], chapters1.data['c']);
+        expect(bookmarks2.data['c'], bookmarks1.data['c']);
+        expect(bookmarks3.data['c'], bookmarks1.data['c']);
+        expect(cookies2.data['c'], cookies1.data['c']);
+        expect(cookies3.data['c'], cookies1.data['c']);
+        expect(
+          replaceRules2.data['c'],
+          replaceRules1.data['c'],
+          reason: 'replace_rules count changed after 2nd import',
+        );
+        expect(
+          replaceRules3.data['c'],
+          replaceRules1.data['c'],
+          reason: 'replace_rules count changed after 3rd import',
+        );
       },
     );
   });

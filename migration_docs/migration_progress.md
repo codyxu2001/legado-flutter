@@ -1823,3 +1823,30 @@
   - `git diff --check`（成功，EXIT=0）
 - 风险：低；合并冲突风险低（仅修改 legacy/ 目录文件 + barrel + 文档）
 
+## C9-fix2 执行记录（done）
+- 完成时间：2026-07-13
+- worktree：`/home/mi/disk/legado_c9_legacy_importer`（branch `batch/c9-legacy-importer`）
+- 范围：补齐 C9 LegacyDbImporter 的全表幂等性与导入计划一致性。修复 replace_rules 不具备幂等性的问题（使用内容指纹预检查）；确认 book_group_members / book_chapter_contents / reading_progress 不是 legacy in-scope relations（Flutter-native 表，无 legacy 对应表），从支持列表中移除；新增全表幂等性测试覆盖 books/book_sources/chapters/bookmarks/cookies/replace_rules。
+- 修改文件：
+  - `lib/data/database/legacy/legacy_db_importer.dart`：新增 `_importReplaceRules` 特殊处理器（内容指纹预检查）；主循环分发 replace_rules 到新处理器
+  - `test/data/database/legacy/legacy_db_importer_test.dart`：新增 12 个 C9-fix2 测试（replace_rules 幂等性 5 个 + 导入计划一致性 7 个）
+- 实现内容：
+  - replace_rules 幂等性：使用所有 legacy-mapped 业务字段（排除 autoIncrement id）组成内容指纹：name, group, pattern, replacement, scope, exclude_scope, scope_title, scope_content, enabled, is_regex, timeout_millisecond, sort_order
+  - 导入前查询目标库是否已存在相同指纹的行，存在则跳过（rowsSkipped）
+  - 不新增数据库列、不新增 UNIQUE 约束、不修改 schemaVersion
+  - 确认 book_group_members / book_chapter_contents / reading_progress 不是 legacy in-scope relations（legacy schema 中无对应表定义），不在导入计划中，不在支持列表中
+  - 导入计划覆盖全部 12 张 in-scope legacy relations：book_sources, book_groups, books, chapters, bookmarks, searchBooks, search_keywords, cookies, replace_rules, txtTocRules, readRecord, caches
+- 明确未修改：
+  - 不修改 Flutter drift schema（不新增表、不新增列、不改 schemaVersion）
+  - 不修改原 Android 项目
+  - 不生成 docx/pdf/xlsx/pptx
+  - R34 风险缩小为"replace_rules 仅按业务内容指纹匹配，不含边缘字段差异（如未来新增字段未纳入指纹）"
+- 执行过的命令：
+  - `flutter pub get`（成功）
+  - `dart format lib test integration_test tool`（1 changed）
+  - `flutter analyze`（成功，No issues found）
+  - `flutter test`（成功，1001 passed, 2 skipped，较 C9-fix 基线 989 新增 12 个测试）
+  - `dart run tool/check_module_boundaries.dart`（成功，module boundaries: OK）
+  - `git diff --check`（成功，EXIT=0）
+- 风险：低；合并冲突风险低（仅修改 legacy_db_importer.dart + 测试文件 + 文档）
+
