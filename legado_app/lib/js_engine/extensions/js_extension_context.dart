@@ -18,7 +18,7 @@
 // - 新增 [ruleName] 字段，对应 Android `AnalyzeRule.ruleName`。
 // - [tag] 的 fallback 顺序对齐 Android `AnalyzeRule.getTag()`：
 //   `source?.getTag() ?: ruleName`，不再回退到 bookSourceUrl。
-// - 详见 known_differences.md D104（已修复）。
+// - 详见 known_differences.md D109（已修复）。
 
 import '../../rule_engine/analyzer/analyze_rule_context.dart';
 import '../../rule_engine/analyzer/analyze_rule_source.dart';

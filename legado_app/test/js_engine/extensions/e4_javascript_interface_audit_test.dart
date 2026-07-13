@@ -6,7 +6,7 @@
 // 3. E4 targetBatch 标记正确
 // 4. @JavascriptInterface 全量复核结果记录
 //
-// 复核结论（见 known_differences.md D102）：
+// 复核结论（见 known_differences.md D107）：
 // - 全仓库 grep @JavascriptInterface 总数: 114
 // - E3 catalog 覆盖：JsExtensions.kt(67) + JsEncodeUtils.kt(27) = 94 unique
 // - getSource / getTag / toURL 在 Android 中无 @JavascriptInterface 注解

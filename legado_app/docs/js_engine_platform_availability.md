@@ -151,7 +151,7 @@ E4 实现了 4 个 core methods，不依赖 flutter_js runtime，纯 Dart 实现
 - AnalyzeRuleContext / JsExtensionContext 新增 `ruleName` 字段
 - getSource 快照新增 `bookSourceName` 字段（4 字段：bookSourceUrl/bookSourceName/tag/key）
 - toURL 改用 D6 `getAbsoluteURL` 统一 URL 解析（不再维护第二套规则）
-- 差异记录：D103（getSource map 快照，保留）/ D104（getTag fallback 已修复）/ D105（toURL 使用 D6 工具，缩小差异）/ D106（bookSourceName 字段新增）
+- 差异记录：D108（getSource map 快照，保留）/ D109（getTag fallback 已修复）/ D110（toURL 使用 D6 工具，缩小差异）/ D111（bookSourceName 字段新增）
 
 ### E5 依赖状态（校正）
 - D1-D11 均已完成（不是 pending）

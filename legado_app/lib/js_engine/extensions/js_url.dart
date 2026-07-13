@@ -11,7 +11,7 @@
 // - 不执行网络请求，纯字符串解析
 //
 // E4-fix：统一使用 D6 URL 工具，避免维护第二套相对 URL 合并规则。
-// 详见 known_differences.md D105（已修复/缩小差异）。
+// 详见 known_differences.md D110（已修复/缩小差异）。
 //
 // 差异（剩余）：
 // - Android JsURL 不暴露 href / protocol / port 单独字段；E4 也不暴露

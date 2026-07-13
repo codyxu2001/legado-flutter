@@ -2071,7 +2071,7 @@
 - 未执行检查及原因：未执行 build_runner（E4 无 drift/freezed codegen）；未执行五平台 build（E4 不要求）
 - 原项目影响：未修改/删除原 Android 项目任何文件（仅只读参考 JsExtensions.kt / AnalyzeRule.kt / BaseSource.kt / JsURL.kt / AppPattern.kt / StringUtils.kt）
 - 新增依赖：无
-- 风险：低（getSource 返回 map 快照而非可调用对象，与 Android 行为不同，记录在 known_differences D103；getTag fallback 到 bookSourceUrl 而非 ruleName，记录在 D104；toURL 使用 Dart Uri 而非 java.net.URL，默认端口处理不同，记录在 D105）
+- 风险：低（getSource 返回 map 快照而非可调用对象，与 Android 行为不同，记录在 known_differences D108；getTag fallback 到 bookSourceUrl 而非 ruleName，记录在 D109；toURL 使用 Dart Uri 而非 java.net.URL，默认端口处理不同，记录在 D110）
 
 ## E4-fix 执行记录（done）
 
@@ -2122,8 +2122,8 @@
 - 修改：`legado_app/test/js_engine/extensions/js_core_extensions_test.dart`（更新 getSource/getTag 测试，新增 E4-fix 测试）
 - 修改：`legado_app/test/rule_engine/analyzer/analyze_rule_test.dart`（更新 tag fallback 测试）
 - 修改：`legado_app/docs/js_engine_platform_availability.md`（E4 章节更新，E5 依赖校正）
-- 修改：`migration_docs/known_differences.md`（D103/D104/D105 更新，新增 D106）
-- 修改：`migration_docs/risk_register.md`（R38 更新）
+- 修改：`migration_docs/known_differences.md`（D108/D109/D110 更新，新增 D111）
+- 修改：`migration_docs/risk_register.md`（R41 更新）
 - 修改：`migration_docs/migration_progress.md`（本记录）
 
 ### 新增测试
@@ -2148,3 +2148,52 @@
 - 未修改原 Android 项目
 - 未生成二进制报告
 - 风险：低（getTag 已对齐 Android；toURL 使用 D6 统一 URL 工具；getSource 新增 bookSourceName 字段向后兼容）
+
+## E4-fix2 执行记录（done）
+
+- 完成时间：2026-07-13
+- 范围：清理 analyze lint（prefer_initializing_formals）、修复 known_differences/risk_register 编号冲突（C10 合并后 D102-D106 / R38-R40 被 C10 占用）
+- base：0c8cf5c12（fix: align E4 source tag semantics）
+
+### 修复内容
+
+1. **flutter analyze lint 修复（2 个 info → 0 issues）**：
+   - `analyze_rule_context.dart:51` — `String? ruleName` + `: _ruleName = ruleName` 改为 `this._ruleName`
+   - `analyze_rule_source.dart:72` — `String? tag` + `: _tag = tag` 改为 `this._tag`
+   - 不改变行为，仅使用 initializing formal 语法
+
+2. **known_differences.md 编号顺延**（C10 占用 D102-D106）：
+   - E4 原 D102 → D107（@JavascriptInterface 注解覆盖范围）
+   - E4 原 D103 → D108（getSource 返回 map 快照）
+   - E4 原 D104 → D109（getTag fallback 对齐 Android ruleName，已修复）
+   - E4 原 D105 → D110（toURL 使用 D6 URL 工具）
+   - E4 原 D106 → D111（AnalyzeRuleSource 新增 bookSourceName 字段）
+
+3. **risk_register.md 编号顺延**（C10 占用 R38-R40）：
+   - E4 原 R38 → R41（getSource 返回 map 快照限制 JS 方法调用）
+   - E4 原 R39 → R42（getTag fallback 错误，已修复）
+
+4. **交叉引用更新**：
+   - migration_progress.md 中 E4/E4-fix 风险行引用 D103→D108、D104→D109、D105→D110
+   - migration_progress.md 中 E4-fix 修改文件清单 D103/D104/D105/D106 → D108/D109/D110/D111、R38→R41
+   - risk_register.md R41 状态行 D103/D106 → D108/D111
+   - risk_register.md R42 状态行 D104 → D109
+   - js_engine_platform_availability.md 差异记录行 D103/D104/D105/D106 → D108/D109/D110/D111
+   - js_core_extensions.dart 注释 D102→D107、D103→D108、D104→D109、D105→D110
+   - js_extension_context.dart 注释 D104→D109
+   - js_url.dart 注释 D105→D110
+   - analyze_rule_context.dart 注释 D104→D109
+   - analyze_rule_source.dart 注释 D104→D109
+   - e4_javascript_interface_audit_test.dart 注释 D102→D107
+
+### 验证结果
+- `flutter pub get`（成功）
+- `dart format lib test integration_test tool`（0 changed）
+- `flutter analyze`（No issues found!）
+- `flutter test`（1157 passed, 2 skipped）
+- `dart run tool/check_module_boundaries.dart`（module boundaries: OK）
+- `git diff --check`（成功）
+- D 编号重复检查：`grep -oE '^### \[D[0-9]+\]' | sort | uniq -d` 无输出
+- R 编号重复检查：`grep -oE '^### R[0-9]+\.' | sort | uniq -d` 无输出
+- 未修改原 Android 项目
+- 未生成二进制报告

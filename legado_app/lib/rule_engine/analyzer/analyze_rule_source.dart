@@ -16,7 +16,7 @@
 //   即书源名称（bookSourceName / sourceName），而不是 bookSourceUrl。
 // - AnalyzeRuleContext.tag 的 fallback 顺序对齐 Android AnalyzeRule.getTag()：
 //   `source?.getTag() ?: ruleName`，不再回退到 bookSourceUrl。
-// - 详见 known_differences.md D104（已修复）。
+// - 详见 known_differences.md D109（已修复）。
 
 /// AnalyzeRule 上下文所需的最小书源抽象。
 ///
@@ -66,10 +66,10 @@ class SimpleAnalyzeRuleSource implements AnalyzeRuleSource {
   const SimpleAnalyzeRuleSource({
     this.bookSourceUrl,
     this.bookSourceName,
-    String? tag,
+    this._tag,
     this.key,
     this.variableMap,
-  }) : _tag = tag;
+  });
 
   @override
   final String? bookSourceUrl;
@@ -83,7 +83,7 @@ class SimpleAnalyzeRuleSource implements AnalyzeRuleSource {
   String? get tag {
     // 对齐 Android BaseSource.getTag()：
     // BookSource.getTag() 返回 bookSourceName
-    // 仅当显式传入 tag 时才覆盖（用于测试或特殊场景）
+    // 仅当显式传入 _tag 时才覆盖（用于测试或特殊场景）
     if (_tag != null) return _tag;
     return bookSourceName;
   }

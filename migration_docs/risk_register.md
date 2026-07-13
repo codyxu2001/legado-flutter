@@ -302,16 +302,16 @@ R2 Cronet（待确认书源依赖度，默认退化 dio）、R6 前台服务/保
 - 缓解：C9-fix3 测试覆盖了字段映射、无阅读数据跳过、重复导入幂等、目标更新保护、无效索引 warning。不完整的字段记录在 D101。
 - 状态：已确认（C9-fix3 实现，低风险，字段丢失已文档化）。
 
-### R38. getSource 返回 map 快照限制 JS 方法调用（E4）
+### R41. getSource 返回 map 快照限制 JS 方法调用（E4）
 - 描述：Android `getSource()` 返回 BaseSource 对象，JS 可调用 `source.xxx()` 方法。E4 `getSource()` 返回 JSON map 快照，JS 只能读取字段，不能调用方法。如果书源规则中使用 `source.getHeaderMap()` / `source.evalJS()` / `source.put()` / `source.get()` 等方法调用，E4 无法支持。
 - 影响：使用 source 方法调用的书源规则在 E4 阶段不可用。这些方法在 E5-E7 后由其他 bridge 注入。
 - 五平台：五平台
 - 缓解：E5-E7 实现时通过 JS bridge 注入 source 代理对象（host object）；E4 测试覆盖了 getSource 不暴露敏感字段。E4-fix 新增 bookSourceName 字段到快照，使 getSource 包含安全的书源名称。
-- 状态：已确认（E4 实现，E4-fix 更新新增 bookSourceName 字段，低风险，差异记录在 D103/D106）
+- 状态：已确认（E4 实现，E4-fix 更新新增 bookSourceName 字段，低风险，差异记录在 D108/D111）
 
-### R39. getTag fallback 错误（E4-fix 已修复）
+### R42. getTag fallback 错误（E4-fix 已修复）
 - 描述：E4 原实现中 `getTag()` 的 fallback 顺序错误地使用 `source.bookSourceUrl` 替代 Android 的 `ruleName`，导致当 source 为 null 且 ruleName 非空时行为与 Android 不一致。
 - 影响：E4 原实现可能在 source 为 null 时返回错误的 tag（bookSourceUrl 而非 ruleName）。E4-fix 已修复此问题。
 - 五平台：五平台
 - 缓解：E4-fix 对齐 Android `AnalyzeRule.getTag() = source?.getTag() ?: ruleName`，新增 `AnalyzeRuleContext.ruleName` 和 `JsExtensionContext.ruleName` 字段，新增 `AnalyzeRuleSource.bookSourceName` 字段。测试覆盖了所有 fallback 路径。
-- 状态：已修复（E4-fix 实现，差异记录在 D104，原风险已消除）
+- 状态：已修复（E4-fix 实现，差异记录在 D109，原风险已消除）

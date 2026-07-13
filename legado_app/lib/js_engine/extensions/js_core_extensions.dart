@@ -6,7 +6,7 @@
 // - fun toNumChapter(s: String?): String?
 // - fun toURL(url: String, baseUrl: String? = null): JsURL
 //
-// @JavascriptInterface 复核结论（见 known_differences.md D102）：
+// @JavascriptInterface 复核结论（见 known_differences.md D107）：
 // - getSource / getTag 在 Android 中无 @JavascriptInterface 注解
 //   (JsExtensions interface 中声明的 abstract 方法)
 // - toURL 在 Android 中无 @JavascriptInterface 注解
@@ -14,7 +14,7 @@
 // Rhino 不要求 @JavascriptInterface，所有 public 方法都暴露给 JS；
 // 因此这 4 个方法都被 JS 调用，E3 catalog 分类正确。
 //
-// 关键差异（见 known_differences.md D103）：
+// 关键差异（见 known_differences.md D108）：
 // - Android getSource() 返回 BaseSource 对象，JS 可调用 source.xxx()
 // - Flutter flutter_js 不能把 Dart 对象暴露给 JS
 // - E4 getSource() 返回 JSON-serializable 快照 map（只读字段）
@@ -105,7 +105,7 @@ class JsCoreExtensions {
   ///
   /// 对应 Android `JsExtensions.getSource(): BaseSource?`。
   ///
-  /// 差异（见 known_differences.md D103）：
+  /// 差异（见 known_differences.md D108）：
   /// - Android 返回 BaseSource 对象，JS 可调用 source.xxx()
   /// - Flutter 返回 JSON map 快照，JS 只能读取字段，不能调用方法
   ///
@@ -139,7 +139,7 @@ class JsCoreExtensions {
   /// 4. null
   ///
   /// E4-fix：不再回退到 source.bookSourceUrl。
-  /// 详见 known_differences.md D104（已修复）。
+  /// 详见 known_differences.md D109（已修复）。
   String? getTag() => _context.tag;
 
   /// 将 `第X章` 中的 X 转为阿拉伯数字。
@@ -197,7 +197,7 @@ class JsCoreExtensions {
   ///
   /// 不执行网络请求。
   ///
-  /// 差异（见 known_differences.md D105）：
+  /// 差异（见 known_differences.md D110）：
   /// - Android 使用 java.net.URL，Flutter 使用 Dart Uri
   /// - java.net.URL 对非法 URL 抛 MalformedURLException；
   ///   Dart Uri.parse 不抛，但后续访问 host 可能为空

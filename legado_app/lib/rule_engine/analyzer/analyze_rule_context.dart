@@ -35,7 +35,7 @@ import 'rule_variable_store.dart';
 /// - 新增 [ruleName] 字段，对应 Android `AnalyzeRule.ruleName`（setRuleName 设置）。
 /// - [tag] 的 fallback 顺序对齐 Android `AnalyzeRule.getTag()`：
 ///   `source?.getTag() ?: ruleName`，不再回退到 bookSourceUrl。
-/// - 详见 known_differences.md D104（已修复）。
+/// - 详见 known_differences.md D109（已修复）。
 class AnalyzeRuleContext {
   AnalyzeRuleContext({
     AnalyzeRuleSource? source,
@@ -46,9 +46,8 @@ class AnalyzeRuleContext {
     required this._scriptEngine,
     ParserFactory? parserFactory,
     AnalyzeRuleDiagnosticSink? diagnostics,
-    String? ruleName,
+    this._ruleName,
   }) : _source = source,
-       _ruleName = ruleName,
        _variables = RuleVariableStore(
          initial: initialVariables,
          source: source,
