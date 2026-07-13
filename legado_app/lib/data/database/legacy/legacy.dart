@@ -13,6 +13,7 @@ export 'legacy_db_import_exception.dart';
 export 'legacy_db_import_options.dart';
 export 'legacy_db_import_report.dart';
 export 'legacy_db_importer.dart';
+export 'legacy_import_plan.dart';
 export 'legacy_migration_scope.dart';
 export 'legacy_room_column.dart';
 export 'legacy_room_mapping.dart';

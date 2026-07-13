@@ -7,8 +7,13 @@
 /// - Opens the source database in **read-only** mode (never modifies source).
 /// - Validates `PRAGMA user_version` equals 89 before importing.
 /// - Calls [validateLegacySchema] (C8) to ensure mapping is error-free.
+/// - Validates [legacyImportPlan] covers all in-scope tables (C9-fix).
+/// - Uses the explicit [legacyImportPlan] order (C9-fix), not schema order.
 /// - Uses the C7 [legacyRoomSchema] mapping to translate columns.
 /// - Writes to the target [AppDatabase] within a single transaction.
+/// - **Non-destructive**: never uses INSERT OR REPLACE / DELETE / DROP.
+///   Uses ON CONFLICT(...) DO UPDATE with COALESCE to preserve target values,
+///   or ON CONFLICT DO NOTHING to skip existing rows.
 /// - Fatal errors trigger a full transaction rollback.
 /// - Non-fatal field losses are recorded in the report.
 /// - Out-of-scope and deferred tables are skipped.
@@ -28,6 +33,7 @@ import 'flutter_schema_metadata.dart';
 import 'legacy_db_import_exception.dart';
 import 'legacy_db_import_options.dart';
 import 'legacy_db_import_report.dart';
+import 'legacy_import_plan.dart';
 import 'legacy_room_column.dart';
 import 'legacy_room_schema.dart';
 import 'legacy_room_table.dart';
@@ -79,7 +85,13 @@ class LegacyDbImporter {
         throw LegacySchemaValidationException(schemaDiff.errors);
       }
 
-      // 6. Build per-table import plan.
+      // 5b. Validate explicit import plan (C9-fix).
+      final planErrors = validateImportPlan();
+      if (planErrors.isNotEmpty) {
+        throw LegacySchemaValidationException(planErrors);
+      }
+
+      // 6. Build per-table import results using explicit import plan order.
       final tableResults = <LegacyTableImportResult>[];
       final importedTables = <String>[];
       final skippedTables = <String>[];
@@ -87,6 +99,8 @@ class LegacyDbImporter {
       final specialConversions = <String>[];
       final errors = <String>[];
 
+      // Track skipped out-of-scope / deferred tables (not in the plan).
+      final plannedNames = legacyImportPlan.map((e) => e.legacyTable).toSet();
       for (final legacyTable in legacyRoomSchema) {
         if (legacyTable.scope == LegacyTableScope.outOfScope ||
             legacyTable.scope == LegacyTableScope.deferred ||
@@ -94,13 +108,24 @@ class LegacyDbImporter {
           skippedTables.add(legacyTable.name);
           continue;
         }
-
-        // In-scope table with flutter target.
+        // In-scope but without a Flutter counterpart.
         if (!legacyTable.hasFlutterCounterpart) {
           skippedTables.add(legacyTable.name);
           continue;
         }
+        // In-scope with Flutter counterpart but NOT in the plan: this is
+        // an error that must not be silently ignored (C9-fix requirement).
+        if (!plannedNames.contains(legacyTable.name)) {
+          errors.add(
+            'In-scope table "${legacyTable.name}" has a Flutter counterpart '
+            'but is missing from legacyImportPlan',
+          );
+        }
+      }
 
+      // Import tables in explicit plan order (C9-fix).
+      final orderedTables = orderedInScopeTables();
+      for (final legacyTable in orderedTables) {
         // Bookmarks requires a special conversion: legacy has bookName +
         // bookAuthor (no bookUrl), Flutter has bookUrl FK. We resolve the
         // bookUrl by looking up (bookName, bookAuthor) in the already-imported
@@ -315,6 +340,7 @@ class LegacyDbImporter {
               values: values,
               strategy: strategy,
               legacyTable: legacyTable,
+              legacyMappedColumns: flutterColNames,
             );
 
             if (inserted) {
@@ -642,42 +668,65 @@ class LegacyDbImporter {
   }
 
   /// Inserts a single row into the target database.
+  ///
+  /// C9-fix: This method is **non-destructive**. It never uses
+  /// INSERT OR REPLACE, DELETE, or DROP. Depending on the strategy:
+  /// - [insertOnConflictUpdate]: INSERT ... ON CONFLICT(...) DO UPDATE SET
+  ///   with COALESCE(excluded.col, table.col) so that null legacy values
+  ///   do NOT overwrite existing target values. Only legacy-mapped columns
+  ///   are included in the UPDATE SET; extra required columns (e.g.
+  ///   created_at, updated_at) are only used for the INSERT, preserving
+  ///   target values for existing rows.
+  /// - [insertOnConflictDoNothing]: INSERT ... ON CONFLICT DO NOTHING
+  ///   (skip if any conflict).
+  /// - [insertWithPreCheck]: pre-check by business key, skip if exists.
   Future<bool> _insertRow({
     required String flutterTable,
     required List<String> columns,
     required List<dynamic> values,
     required _UpsertStrategy strategy,
     required LegacyRoomTable legacyTable,
+    required List<String> legacyMappedColumns,
   }) async {
     final placeholders = List.filled(columns.length, '?').join(', ');
     final colList = columns.join(', ');
 
     switch (strategy.kind) {
-      case _UpsertKind.insertOrReplace:
-        final sql =
-            'INSERT OR REPLACE INTO $flutterTable ($colList) '
-            'VALUES ($placeholders)';
-        await _targetDb.customStatement(sql, values);
-        return true;
-
-      case _UpsertKind.insertOrIgnore:
-        final sql =
-            'INSERT OR IGNORE INTO $flutterTable ($colList) '
-            'VALUES ($placeholders)';
-        await _targetDb.customStatement(sql, values);
-        return true;
-
       case _UpsertKind.insertOnConflictUpdate:
-        // For chapters: use UNIQUE(book_url, chapter_url)
+        // Non-destructive UPSERT: ON CONFLICT(conflictCols) DO UPDATE SET
+        // only legacy-mapped columns, using COALESCE to preserve target
+        // values when legacy is null.
         final conflictCols = strategy.conflictColumns!.join(', ');
+        // Build UPDATE SET only from legacy-mapped columns (not extra
+        // required columns like created_at/updated_at).
+        final mappedColSet = legacyMappedColumns.toSet();
         final updateCols = columns
+            .where((c) => mappedColSet.contains(c))
             .where((c) => !strategy.conflictColumns!.contains(c))
-            .map((c) => '$c = excluded.$c')
+            .map((c) {
+              // c is like '"book_url"', we need the unquoted name for
+              // COALESCE reference and the quoted name for the SET clause.
+              final unquoted = c.replaceAll('"', '');
+              return '$c = COALESCE(excluded.$c, $flutterTable.$unquoted)';
+            })
             .join(', ');
+        final sql = updateCols.isEmpty
+            ? 'INSERT INTO $flutterTable ($colList) '
+                  'VALUES ($placeholders) '
+                  'ON CONFLICT($conflictCols) DO NOTHING'
+            : 'INSERT INTO $flutterTable ($colList) '
+                  'VALUES ($placeholders) '
+                  'ON CONFLICT($conflictCols) DO UPDATE SET $updateCols';
+        await _targetDb.customStatement(sql, values);
+        return true;
+
+      case _UpsertKind.insertOnConflictDoNothing:
+        // Skip if any conflict (PK or UNIQUE). Truly non-destructive:
+        // never modifies existing rows.
         final sql =
             'INSERT INTO $flutterTable ($colList) '
             'VALUES ($placeholders) '
-            'ON CONFLICT($conflictCols) DO UPDATE SET $updateCols';
+            'ON CONFLICT DO NOTHING';
         await _targetDb.customStatement(sql, values);
         return true;
 
@@ -724,23 +773,28 @@ class LegacyDbImporter {
     }
   }
 
-  /// Determines the upsert strategy for a table.
+  /// Determines the non-destructive upsert strategy for a table (C9-fix).
+  ///
+  /// Every strategy here avoids INSERT OR REPLACE / DELETE / DROP.
+  /// Conflict targets are based on the actual Flutter drift schema's
+  /// primary keys and UNIQUE constraints (see [flutterDriftSchema]).
   _UpsertStrategy _upsertStrategy(
     LegacyRoomTable legacyTable,
     String flutterTable,
   ) {
-    // chapters -> book_chapters: composite PK -> autoIncrement + UNIQUE
+    // chapters -> book_chapters: autoIncrement id + UNIQUE(book_url, chapter_url)
     if (legacyTable.name == 'chapters') {
       return const _UpsertStrategy(
         kind: _UpsertKind.insertOnConflictUpdate,
         conflictColumns: ['book_url', 'chapter_url'],
         note:
             'composite PK (url, bookUrl) -> autoIncrement id + '
-            'UNIQUE(book_url, chapter_url)',
+            'UNIQUE(book_url, chapter_url); non-destructive COALESCE UPSERT',
       );
     }
 
-    // bookmarks -> bookmarks: time PK -> autoIncrement id
+    // bookmarks -> bookmarks: autoIncrement id, no UNIQUE
+    // Uses pre-check by (book_url, chapter_index, position) in _importBookmarks.
     if (legacyTable.name == 'bookmarks') {
       return const _UpsertStrategy(
         kind: _UpsertKind.insertWithPreCheck,
@@ -751,49 +805,93 @@ class LegacyDbImporter {
       );
     }
 
-    // book_chapter_contents: UNIQUE(book_url, chapter_url)
-    if (legacyTable.name == 'book_chapter_contents' ||
-        flutterTable == 'book_chapter_contents') {
+    // book_sources: autoIncrement id + UNIQUE(source_url)
+    if (legacyTable.name == 'book_sources') {
       return const _UpsertStrategy(
         kind: _UpsertKind.insertOnConflictUpdate,
-        conflictColumns: ['book_url', 'chapter_url'],
-        note: 'UNIQUE(book_url, chapter_url) upsert',
+        conflictColumns: ['source_url'],
+        note: 'UNIQUE(source_url); non-destructive COALESCE UPSERT',
       );
     }
 
-    // Tables with natural primary key: INSERT OR REPLACE.
-    // cookies(url), books(book_url), book_groups(id), book_sources(source_url),
-    // search_history(keyword), readRecord(device_id, book_name),
-    // cache_entries(key), txtTocRules(id), searchBooks(book_url)
-    if (legacyTable.name == 'cookies' ||
-        legacyTable.name == 'books' ||
-        legacyTable.name == 'book_groups' ||
-        legacyTable.name == 'book_sources' ||
-        legacyTable.name == 'search_keywords' ||
-        legacyTable.name == 'readRecord' ||
-        legacyTable.name == 'caches' ||
-        legacyTable.name == 'txtTocRules' ||
-        legacyTable.name == 'searchBooks') {
-      return const _UpsertStrategy(kind: _UpsertKind.insertOrReplace);
+    // Tables with natural PK (non-autoIncrement): ON CONFLICT(pk) DO UPDATE.
+    // These use the PK as the conflict target.
+    // books(book_url), book_groups(id), searchBooks(book_url),
+    // search_history(keyword), cookies(url), cache_entries(key),
+    // txtTocRules(id), readRecord(device_id, book_name)
+    if (legacyTable.name == 'books') {
+      return const _UpsertStrategy(
+        kind: _UpsertKind.insertOnConflictUpdate,
+        conflictColumns: ['book_url'],
+        note: 'PK(book_url); non-destructive COALESCE UPSERT',
+      );
+    }
+    if (legacyTable.name == 'book_groups') {
+      return const _UpsertStrategy(
+        kind: _UpsertKind.insertOnConflictUpdate,
+        conflictColumns: ['id'],
+        note: 'PK(id); non-destructive COALESCE UPSERT',
+      );
+    }
+    if (legacyTable.name == 'searchBooks') {
+      return const _UpsertStrategy(
+        kind: _UpsertKind.insertOnConflictUpdate,
+        conflictColumns: ['book_url'],
+        note: 'PK(book_url); non-destructive COALESCE UPSERT',
+      );
+    }
+    if (legacyTable.name == 'search_keywords') {
+      return const _UpsertStrategy(
+        kind: _UpsertKind.insertOnConflictUpdate,
+        conflictColumns: ['keyword'],
+        note: 'PK(keyword); non-destructive COALESCE UPSERT',
+      );
+    }
+    if (legacyTable.name == 'cookies') {
+      return const _UpsertStrategy(
+        kind: _UpsertKind.insertOnConflictUpdate,
+        conflictColumns: ['url'],
+        note: 'PK(url); non-destructive COALESCE UPSERT',
+      );
+    }
+    if (legacyTable.name == 'caches') {
+      return const _UpsertStrategy(
+        kind: _UpsertKind.insertOnConflictUpdate,
+        conflictColumns: ['key'],
+        note: 'PK(key); non-destructive COALESCE UPSERT',
+      );
+    }
+    if (legacyTable.name == 'txtTocRules') {
+      return const _UpsertStrategy(
+        kind: _UpsertKind.insertOnConflictUpdate,
+        conflictColumns: ['id'],
+        note: 'PK(id); non-destructive COALESCE UPSERT',
+      );
+    }
+    if (legacyTable.name == 'readRecord') {
+      return const _UpsertStrategy(
+        kind: _UpsertKind.insertOnConflictUpdate,
+        conflictColumns: ['device_id', 'book_name'],
+        note: 'PK(device_id, book_name); non-destructive COALESCE UPSERT',
+      );
     }
 
-    // replace_rules: no natural unique key, use INSERT OR IGNORE
-    // (autoIncrement id, duplicates acceptable for replace rules)
+    // replace_rules: autoIncrement id, no natural unique key.
+    // ON CONFLICT DO NOTHING (skip if PK conflict; new rows get new id).
+    // Note: this table is NOT idempotent by nature (no natural key);
+    // re-import will insert new rows with new ids.
     if (legacyTable.name == 'replace_rules') {
       return const _UpsertStrategy(
-        kind: _UpsertKind.insertOrIgnore,
-        note: 'autoIncrement id; no natural unique key, insert all',
+        kind: _UpsertKind.insertOnConflictDoNothing,
+        note: 'autoIncrement id; no natural unique key; ON CONFLICT DO NOTHING',
       );
     }
 
-    // book_group_members: composite PK (book_url, group_id)
-    if (legacyTable.name == 'book_group_members' ||
-        flutterTable == 'book_group_members') {
-      return const _UpsertStrategy(kind: _UpsertKind.insertOrReplace);
-    }
-
-    // Default: INSERT OR REPLACE
-    return const _UpsertStrategy(kind: _UpsertKind.insertOrReplace);
+    // Default: ON CONFLICT DO NOTHING (safest non-destructive strategy).
+    return const _UpsertStrategy(
+      kind: _UpsertKind.insertOnConflictDoNothing,
+      note: 'default: ON CONFLICT DO NOTHING (non-destructive)',
+    );
   }
 
   String _fieldLossReason(LegacyRoomColumn col) {
@@ -839,16 +937,16 @@ class _UpsertStrategy {
   final String? note;
 }
 
-/// Kind of upsert operation.
+/// Kind of upsert operation (C9-fix: all non-destructive).
 enum _UpsertKind {
-  /// INSERT OR REPLACE (for tables with natural PK).
-  insertOrReplace,
-
-  /// INSERT OR IGNORE (for tables with autoIncrement, no natural unique key).
-  insertOrIgnore,
-
-  /// INSERT ... ON CONFLICT DO UPDATE (for tables with UNIQUE constraints).
+  /// INSERT ... ON CONFLICT(...) DO UPDATE SET with COALESCE.
+  /// Non-destructive: only updates legacy-mapped columns, preserves
+  /// target values when legacy is null.
   insertOnConflictUpdate,
+
+  /// INSERT ... ON CONFLICT DO NOTHING.
+  /// Non-destructive: skips existing rows entirely.
+  insertOnConflictDoNothing,
 
   /// INSERT with pre-check to skip duplicates (for tables without unique keys).
   insertWithPreCheck,

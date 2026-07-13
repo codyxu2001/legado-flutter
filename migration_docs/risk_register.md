@@ -268,9 +268,17 @@ R2 Cronet（待确认书源依赖度，默认退化 dio）、R6 前台服务/保
 - 状态：已确认（C9 实现，低风险）。
 
 ### R33. LegacyDbImporter 未在真实用户数据库上验证（C9）
-- 描述：C9 使用临时 SQLite fixture 测试，未在真实用户 Room v89 数据库上验证。真实数据库可能存在 fixture 未覆盖的数据变体（如 NULL 值、异常类型、部分缺失列）。
+- 描述：C9 使用临时 SQLite fixture 测试，未在真实用户 Room v89 数据库上验证。真实数据库可能存在 fixture 未覆盖的数据变体（如 NULL 值、异常类型、部分缺失列）。C9-fix 保留了此风险，并增加了非破坏性导入策略的测试覆盖（10 个新测试）。
 - 影响：真实导入时可能遇到 fixture 未覆盖的类型转换错误。
 - 五平台：五平台
-- 缓解：C9 的 `_coerceInt` 辅助函数处理了 int/String/num 类型转换；J7 阶段可用真实数据库（如有）补充集成测试。
+- 缓解：C9 的 `_coerceInt` 辅助函数处理了 int/String/num 类型转换；C9-fix 的 COALESCE 策略确保 legacy null 不覆盖目标库已有值；J7 阶段可用真实数据库（如有）补充集成测试。WAL sidecar 和损坏数据库场景留到 J7。
 - 状态：待确认（J7 阶段补充真实数据库测试）。
+
+### R34. LegacyDbImporter replace_rules 不具备自然幂等性（C9-fix）
+- 描述：`replace_rules` 表使用 autoIncrement `id` 作为主键，无自然唯一键。C9-fix 使用 `ON CONFLICT DO NOTHING` 策略，但由于 INSERT 不包含 `id`（由 autoIncrement 自动分配），不会产生 PK 冲突。因此重复导入 `replace_rules` 会插入新行，不具备自然幂等性。
+- 影响：重复导入同一 legacy 数据库会导致 replace_rules 表出现重复规则行。
+- 五平台：五平台（仅导入逻辑）
+- 缓解：已在代码注释和文档中明确记录。用户如需幂等性，可在导入前手动清理 replace_rules，或在 J7 阶段扩展 replace_rules 的唯一约束（如 name+pattern+replacement 组合键）。
+- 状态：已确认（C9-fix 实现，低风险，文档记录）。
+
 

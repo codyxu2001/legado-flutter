@@ -708,3 +708,23 @@ D01 Cronet、D02 Firebase 桌面、D03 QS 磁贴、D04 S Pen、D05 电池白名�
 - 降级/替代方案：无（autoIncrement 主键策略）；`time` 值保留在 `created_at` 中，不丢失。
 - 状态：已确认（C9 实现）。
 
+## C9-fix 差异：非破坏性导入策略
+
+### [D86] LegacyDbImporter 不使用 INSERT OR REPLACE（C9-fix）
+- 差异点：C9 初版使用 `INSERT OR REPLACE` 导入 cookies/books/book_sources 等表。SQLite `REPLACE` 会先 DELETE 旧行再 INSERT 新行，可能破坏外键关系、触发 DELETE 行为、重置 autoIncrement、覆盖目标库已有字段。C9-fix 移除所有 `INSERT OR REPLACE` 和 `INSERT OR IGNORE`，改为：
+  - 有 PK/UNIQUE 的表：`ON CONFLICT(pk_or_unique) DO UPDATE SET col = COALESCE(excluded.col, table.col)`，仅更新 legacy-mapped 列，保留目标库已有值
+  - 无自然唯一键的表（replace_rules）：`ON CONFLICT DO NOTHING`（跳过冲突）
+  - bookmarks：pre-check `(book_url, chapter_index, position)` 后 skip
+- 影响平台：五平台（仅导入逻辑）
+- 影响：导入不会删除或重建目标库已有行；目标库的 target-only 字段（如 created_at/updated_at）不被覆盖；legacy null 不覆盖目标库已有有效值。
+- 降级/替代方案：无（安全要求）。
+- 状态：已确认（C9-fix 实现）。
+
+### [D87] LegacyDbImporter 使用显式导入计划（C9-fix）
+- 差异点：C9 初版依赖 `legacyRoomSchema` 的声明顺序导入表。C9-fix 新增 `legacyImportPlan` 显式导入计划，不依赖 schema 声明顺序。导入顺序：book_sources → book_groups → books → chapters → bookmarks → searchBooks → search_keywords → cookies → replace_rules → txtTocRules → readRecord → caches。`validateImportPlan()` 检查所有 in-scope 表都在计划中。
+- 影响平台：五平台（仅导入逻辑）
+- 影响：保证 FK 依赖顺序（books 在 chapters/bookmarks 之前）；未知 in-scope 表会被检测并报告错误。
+- 降级/替代方案：无（安全要求）。
+- 状态：已确认（C9-fix 实现）。
+
+

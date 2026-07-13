@@ -1788,3 +1788,38 @@
   - C11 备份恢复可复用 LegacyDbImporter 的导入流程
   - bookmarks bookUrl lookup 策略依赖 books 表先导入（schema 顺序保证 books 在 bookmarks 之前）
 
+## C9-fix 执行记录（done）
+- 完成时间：2026-07-13
+- worktree：`/home/mi/disk/legado_c9_legacy_importer`（branch `batch/c9-legacy-importer`）
+- 范围：修复 C9 LegacyDbImporter 的非破坏性导入策略。移除所有 `INSERT OR REPLACE` 和 `INSERT OR IGNORE`，改为基于 drift schema 真实 PK/UNIQUE 的非破坏性 UPSERT；新增显式导入计划（`legacyImportPlan`）不依赖 schema 声明顺序；确保目标库已有字段不被 legacy null/default 覆盖。
+- 新增文件：
+  - `lib/data/database/legacy/legacy_import_plan.dart`：显式导入计划（`LegacyImportPlanEntry` + `legacyImportPlan` 常量 + `validateImportPlan()` + `orderedInScopeTables()`）
+- 修改文件：
+  - `lib/data/database/legacy/legacy_db_importer.dart`：移除 `_UpsertKind.insertOrReplace` 和 `_UpsertKind.insertOrIgnore`；新增 `_UpsertKind.insertOnConflictDoNothing`；`_insertRow` 使用 `ON CONFLICT(...) DO UPDATE SET col = COALESCE(excluded.col, table.col)` 非破坏性 UPSERT；`_upsertStrategy` 为每张表定义基于真实 PK/UNIQUE 的冲突策略；主循环使用 `orderedInScopeTables()` 按显式顺序导入
+  - `lib/data/database/legacy/legacy.dart`：barrel export 新增 `legacy_import_plan.dart`
+  - `test/data/database/legacy/legacy_db_importer_test.dart`：新增 10 个 C9-fix 测试
+- 实现内容：
+  - 移除所有 `INSERT OR REPLACE`：不再使用 `_UpsertKind.insertOrReplace`
+  - 移除所有 `INSERT OR IGNORE`：不再使用 `_UpsertKind.insertOrIgnore`
+  - 新增非破坏性 UPSERT：`ON CONFLICT(conflict_cols) DO UPDATE SET col = COALESCE(excluded.col, table.col)`，仅更新 legacy-mapped 列，保留目标库已有值
+  - 新增 `ON CONFLICT DO NOTHING`：用于无自然唯一键的表（replace_rules）
+  - 显式导入计划：12 张 in-scope 表按依赖顺序导入（book_sources → book_groups → books → chapters → bookmarks → searchBooks → search_keywords → cookies → replace_rules → txtTocRules → readRecord → caches）
+  - 导入计划验证：`validateImportPlan()` 检查所有 in-scope 表都在计划中、无重复、依赖顺序正确
+  - 未知 in-scope 表检测：如果 legacy schema 中有 in-scope 表未列入计划，导入报告会包含明确错误
+  - COALESCE 策略：legacy null 不覆盖目标库已有值；extra required 列（created_at/updated_at）不在 UPDATE SET 中，仅用于 INSERT
+  - 每张表的冲突策略基于 drift schema 真实 PK/UNIQUE：books(book_url)、book_sources(source_url)、book_chapters(book_url,chapter_url)、cookies(url)、book_groups(id)、searchBooks(book_url)、search_history(keyword)、cache_entries(key)、txtTocRules(id)、readRecord(device_id,book_name)、replace_rules(ON CONFLICT DO NOTHING)、bookmarks(pre-check skip)
+- 明确未修改：
+  - 不修改 Flutter drift schema（不新增表、不新增列、不改 schemaVersion）
+  - 不修改原 Android 项目
+  - 不生成 docx/pdf/xlsx/pptx
+  - sqlite3 ^3.3.4 版本保持不变（C9 已确认与 drift 兼容）
+- 执行过的命令：
+  - `flutter pub get`（成功）
+  - `dart format lib test integration_test tool`（3 changed）
+  - `dart fix --apply`（8 fixes：prefer_const_constructors）
+  - `flutter analyze`（成功，No issues found）
+  - `flutter test`（成功，989 passed, 2 skipped，较 C9 基线 979 新增 10 个测试）
+  - `dart run tool/check_module_boundaries.dart`（成功，module boundaries: OK）
+  - `git diff --check`（成功，EXIT=0）
+- 风险：低；合并冲突风险低（仅修改 legacy/ 目录文件 + barrel + 文档）
+

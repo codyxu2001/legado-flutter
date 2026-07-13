@@ -312,3 +312,37 @@ C9 实现可测试的 LegacyDbImporter，从旧 Room v89 SQLite 数据库读取�
 - 不改变 schemaVersion（保持为 3）
 - 致命失败回滚目标事务
 
+## C9-fix 非破坏性导入策略
+
+C9-fix 修复了 C9 初版的安全问题，移除了所有 `INSERT OR REPLACE` 和 `INSERT OR IGNORE`。
+
+### 非破坏性 UPSERT
+- 有 PK/UNIQUE 的表：`ON CONFLICT(pk_or_unique) DO UPDATE SET col = COALESCE(excluded.col, table.col)`
+  - 仅更新 legacy-mapped 列（不包含 extra required 列如 created_at/updated_at）
+  - COALESCE 确保 legacy null 不覆盖目标库已有值
+- 无自然唯一键的表（replace_rules）：`ON CONFLICT DO NOTHING`（跳过冲突）
+- bookmarks：pre-check `(book_url, chapter_index, position)` 后 skip
+
+### 每张表的冲突策略
+| 表 | 冲突目标 | 策略 |
+|---|---|---|
+| book_sources | UNIQUE(source_url) | ON CONFLICT DO UPDATE (COALESCE) |
+| book_groups | PK(id) | ON CONFLICT DO UPDATE (COALESCE) |
+| books | PK(book_url) | ON CONFLICT DO UPDATE (COALESCE) |
+| book_chapters | UNIQUE(book_url, chapter_url) | ON CONFLICT DO UPDATE (COALESCE) |
+| bookmarks | (无 UNIQUE) | pre-check skip |
+| searchBooks | PK(book_url) | ON CONFLICT DO UPDATE (COALESCE) |
+| search_history | PK(keyword) | ON CONFLICT DO UPDATE (COALESCE) |
+| cookies | PK(url) | ON CONFLICT DO UPDATE (COALESCE) |
+| replace_rules | (无自然唯一键) | ON CONFLICT DO NOTHING |
+| txtTocRules | PK(id) | ON CONFLICT DO UPDATE (COALESCE) |
+| readRecord | PK(device_id, book_name) | ON CONFLICT DO UPDATE (COALESCE) |
+| cache_entries | PK(key) | ON CONFLICT DO UPDATE (COALESCE) |
+
+### 显式导入计划
+C9-fix 新增 `legacy_import_plan.dart`，定义显式导入顺序：
+1. book_sources → 2. book_groups → 3. books → 4. chapters → 5. bookmarks → 6. searchBooks → 7. search_keywords → 8. cookies → 9. replace_rules → 10. txtTocRules → 11. readRecord → 12. caches
+
+`validateImportPlan()` 检查所有 in-scope 表都在计划中，未知表会报错。
+
+
