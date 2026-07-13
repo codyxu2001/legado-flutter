@@ -356,11 +356,34 @@ C9-fix 新增 `legacy_import_plan.dart`，定义显式导入顺序：
 
 ## C9-fix2 非导入对象
 
-以下 Flutter-native 表在 legacy Room v89 中没有对应 @Entity 表，不在 C9 导入计划中：
+以下 Flutter-native 表在 legacy Room v89 中没有对应 @Entity 表：
 
-- `book_group_members`: Flutter 新增，替代 legacy `Book.group` 位标记（位运算解析为多对多关系）
-- `book_chapter_contents`: Flutter 新增，legacy 使用文件系统存储章节正文
-- `reading_progress`: Flutter 新增，legacy 的阅读进度通过 `books.durChapterTime` 字段存储（已映射到 `books.last_read_time`）
+- `book_chapter_contents`: Flutter 新增，legacy 使用文件系统存储章节正文；不属于 C9 SQLite 导入范围
+
+## C9-fix3 派生导入
+
+以下 Flutter-native 表通过派生步骤从 legacy 字段导入（C9-fix3）：
+
+### book_group_members 派生
+- 从 legacy `Book.group` 位掩码派生（`bitmask & groupId > 0`）
+- 依赖 books + book_groups 先导入
+- 非破坏性：已存在关联跳过；不删除目标库已有关联
+- 未知 group bits 记录 warning
+
+### reading_progress 派生
+- 从 legacy Book 阅读字段派生：
+  - `durChapterIndex` → `chapter_index`
+  - `durChapterPos` → `position`
+  - `durChapterTime` → `updated_at`
+  - `chapterUrl` → null（legacy 无对应字段）
+  - `pageIndex`/`pageCount`/`progress` → 默认值 0
+- 仅对有阅读数据的书创建进度行
+- 非破坏性：若目标 `updated_at >= legacy last_read_time` 则跳过
+- 无效章节索引记录 warning
+
+### 派生步骤顺序
+1. derive_book_group_members (depends on: books, book_groups)
+2. derive_reading_progress (depends on: books, chapters)
 
 
 

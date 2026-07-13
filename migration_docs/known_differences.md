@@ -736,12 +736,41 @@ D01 Cronet、D02 Firebase 桌面、D03 QS 磁贴、D04 S Pen、D05 电池白名�
 - 降级/替代方案：无（不修改 schema 的前提下唯一方案）。
 - 状态：已确认（C9-fix2 实现）。
 
-### [D89] book_group_members / book_chapter_contents / reading_progress 不是 legacy 导入对象（C9-fix2）
-- 差异点：`book_group_members`、`book_chapter_contents`、`reading_progress` 是 Flutter-native 表，在旧 Android Room v89 schema 中没有对应的 @Entity 表（`legacyRoomSchema` 不包含它们）。因此它们不在 C9 导入计划中，也不在"支持导入的表"列表中。
-- 影响平台：五平台（仅导入范围）
-- 影响：这三个表的数据不会被 C9 LegacyDbImporter 导入。`reading_progress` 在 Flutter 中替代 legacy 的 `durChapterTime`（已映射到 `books.last_read_time`）。`book_group_members` 在 Flutter 中替代 legacy 的 `Book.group` 位标记（位运算解析为多对多关系）。`book_chapter_contents` 是 Flutter 新增的章节正文缓存表，legacy 使用文件系统存储正文。
-- 降级/替代方案：无（这些表的数据在 legacy 中通过其他方式存储）。
-- 状态：已确认（C9-fix2 确认）。
+### [D89] book_group_members / book_chapter_contents / reading_progress 派生迁移（C9-fix3 修正）
+- 差异点：
+  - `book_group_members`：Flutter-native 表，legacy 无独立 @Entity。但 legacy `Book.group` 位掩码存储了书籍与分组的关联关系。C9-fix3 从 `Book.group` 位掩码派生 `book_group_members` 行（`bitmask & groupId > 0`）。
+  - `reading_progress`：Flutter-native 表，legacy 无独立 @Entity。但 legacy `Book` 实体的 `durChapterIndex`、`durChapterPos`、`durChapterTime` 字段存储了阅读进度。C9-fix3 从这些字段派生 `reading_progress` 行。
+  - `book_chapter_contents`：Flutter-native 表，legacy 无独立 @Entity 且 legacy 正文存储在文件系统（非数据库）。不属于 C9 SQLite 导入范围，留给后续文件迁移或 C11/J 阶段。
+- 影响平台：五平台（仅导入逻辑）
+- 影响：book_group_members 和 reading_progress 通过派生步骤导入，不丢失分组关联和阅读进度。book_chapter_contents 不导入（正文在文件系统）。
+- 降级/替代方案：无（派生迁移是唯一方案）。
+- 状态：已确认（C9-fix3 实现，修正 C9-fix2 的 D89 描述）。
+
+### [D90] Book.group 位掩码语义（C9-fix3）
+- 差异点：legacy Android `Book.group` 是 Long 位掩码，每个位对应一个 `book_groups.groupId`（正整数，通常是 2 的幂如 1, 2, 4, 8）。A book belongs to group X if `book.group & X.groupId > 0`。特殊分组（负 ID 如 IdAll=-1, IdLocal=-2）不是位掩码的一部分，由 book type 运行时计算。
+- 影响平台：五平台（仅导入逻辑）
+- 影响：C9-fix3 从位掩码派生 book_group_members 关联；未知位（无对应 book_groups 记录）记录为 warning。
+- 降级/替代方案：无。
+- 状态：已确认（C9-fix3 实现，依据原 Android `BookGroupDao.kt` 和 `BookAdapter.kt` 代码）。
+
+### [D91] reading_progress 非破坏性更新策略（C9-fix3）
+- 差异点：C9-fix3 派生 reading_progress 时，若目标库已存在该书的进度行且 `target.updated_at >= legacy.last_read_time`，则跳过（目标更新）。仅当目标为空或目标更旧时才插入/更新。
+- 影响平台：五平台（仅导入逻辑）
+- 影响：导入不会用较旧的 legacy 阅读进度覆盖目标库中更新的进度。
+- 降级/替代方案：无（安全要求）。
+- 状态：已确认（C9-fix3 实现）。
+
+### [D92] reading_progress 字段映射（C9-fix3）
+- 差异点：legacy Book 阅读字段到 Flutter reading_progress 的映射：
+  - `durChapterIndex` → `reading_progress.chapter_index`
+  - `durChapterPos` → `reading_progress.position`
+  - `durChapterTime` → `reading_progress.updated_at`
+  - `chapterUrl` → null（legacy 无对应字段，不伪造）
+  - `pageIndex`/`pageCount`/`progress` → 默认值 0（legacy 无对应字段）
+- 影响平台：五平台（仅导入逻辑）
+- 影响：恢复章节索引和页内位置；不恢复 page 级别进度（legacy 无此数据）。
+- 降级/替代方案：无。
+- 状态：已确认（C9-fix3 实现）。
 
 
 

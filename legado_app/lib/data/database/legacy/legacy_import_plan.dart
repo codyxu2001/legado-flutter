@@ -207,3 +207,96 @@ List<LegacyRoomTable> orderedInScopeTables() {
       .map((e) => byName[e.legacyTable]!)
       .toList();
 }
+
+/// A derived import step (C9-fix3).
+///
+/// Derived steps populate Flutter-native tables that have no direct legacy
+/// counterpart, by transforming data from already-imported legacy tables.
+class LegacyDerivedImportStep {
+  const LegacyDerivedImportStep({
+    required this.name,
+    required this.targetTable,
+    required this.order,
+    required this.dependsOnLegacyTables,
+    this.note,
+  });
+
+  /// Step name (e.g. "derive_book_group_members").
+  final String name;
+
+  /// Target Flutter table (e.g. "book_group_members").
+  final String targetTable;
+
+  /// Execution order (1-based, ascending). Runs AFTER all legacy tables.
+  final int order;
+
+  /// Legacy tables that must be imported before this step runs.
+  final List<String> dependsOnLegacyTables;
+
+  /// Optional note.
+  final String? note;
+}
+
+/// The derived import steps (C9-fix3).
+///
+/// These run AFTER all legacy tables in [legacyImportPlan] are imported.
+/// They populate Flutter-native tables that have no direct legacy @Entity
+/// counterpart but can be derived from legacy fields.
+const List<LegacyDerivedImportStep> legacyDerivedSteps =
+    <LegacyDerivedImportStep>[
+      LegacyDerivedImportStep(
+        name: 'derive_book_group_members',
+        targetTable: 'book_group_members',
+        order: 1,
+        dependsOnLegacyTables: <String>['books', 'book_groups'],
+        note: 'Book.group bitmask → book_group_members rows',
+      ),
+      LegacyDerivedImportStep(
+        name: 'derive_reading_progress',
+        targetTable: 'reading_progress',
+        order: 2,
+        dependsOnLegacyTables: <String>['books', 'chapters'],
+        note:
+            'Book reading fields (durChapterIndex/Pos/Time) → reading_progress',
+      ),
+    ];
+
+/// Validates that [legacyDerivedSteps] dependencies are satisfiable.
+///
+/// Returns a list of error messages (empty if valid).
+List<String> validateDerivedSteps() {
+  final errors = <String>[];
+
+  final plannedLegacy = legacyImportPlan.map((e) => e.legacyTable).toSet();
+  final seenNames = <String>{};
+  final seenOrders = <int>{};
+
+  for (final step in legacyDerivedSteps) {
+    if (seenNames.contains(step.name)) {
+      errors.add('Duplicate derived step name: ${step.name}');
+    }
+    seenNames.add(step.name);
+    if (seenOrders.contains(step.order)) {
+      errors.add('Duplicate derived step order: ${step.order}');
+    }
+    seenOrders.add(step.order);
+
+    for (final dep in step.dependsOnLegacyTables) {
+      if (!plannedLegacy.contains(dep)) {
+        errors.add(
+          'Derived step "${step.name}" depends on legacy table "$dep" '
+          'which is not in legacyImportPlan',
+        );
+      }
+    }
+  }
+
+  return errors;
+}
+
+/// Returns the ordered list of derived steps.
+List<LegacyDerivedImportStep> orderedDerivedSteps() {
+  final sorted = List<LegacyDerivedImportStep>.from(legacyDerivedSteps)
+    ..sort((a, b) => a.order.compareTo(b.order));
+  return sorted;
+}

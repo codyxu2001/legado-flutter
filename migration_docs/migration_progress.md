@@ -1850,3 +1850,32 @@
   - `git diff --check`（成功，EXIT=0）
 - 风险：低；合并冲突风险低（仅修改 legacy_db_importer.dart + 测试文件 + 文档）
 
+## C9-fix3 执行记录（done）
+- 完成时间：2026-07-13
+- worktree：`/home/mi/disk/legado_c9_legacy_importer`（branch `batch/c9-legacy-importer`）
+- 范围：补齐 C9 的派生数据转换。从 legacy `Book.group` 位掩码派生 `book_group_members` 关联表；从 legacy Book 阅读字段（`durChapterIndex`/`durChapterPos`/`durChapterTime`）派生 `reading_progress` 表。修正 C9-fix2 中"book_group_members 和 reading_progress 不迁移"的口径。
+- 修改文件：
+  - `lib/data/database/legacy/legacy_db_import_report.dart`：新增 `LegacyDerivedImportResult` 类；`LegacyDbImportReport` 新增 `derivedResults` 字段
+  - `lib/data/database/legacy/legacy_import_plan.dart`：新增 `LegacyDerivedImportStep` 类、`legacyDerivedSteps` 常量、`validateDerivedSteps()`、`orderedDerivedSteps()`
+  - `lib/data/database/legacy/legacy_db_importer.dart`：新增 `_deriveBookGroupMembers` 和 `_deriveReadingProgress` 方法；主流程在 legacy 表导入后执行派生步骤；新增 `validateDerivedSteps()` 校验
+  - `test/data/database/legacy/legacy_db_importer_test.dart`：新增 14 个 C9-fix3 测试；更新全量幂等性测试覆盖 book_group_members 和 reading_progress
+- 实现内容：
+  - **book_group_members 派生**：读取已导入 books 的 `group_id`（legacy `Book.group` 位掩码），查询 `book_groups` 中 `id > 0` 的用户分组，对每个 `(book, group)` 对检查 `bitmask & groupId > 0`，匹配则插入 `book_group_members`。非破坏性：已存在的关联跳过；不删除目标库已有关联。
+  - **reading_progress 派生**：从已导入 books 读取 `dur_chapter_index`、`dur_chapter_pos`、`last_read_time`，写入 `reading_progress` 表。仅对有阅读数据的书（`last_read_time > 0 OR dur_chapter_index > 0 OR dur_chapter_pos > 0`）创建进度行。非破坏性：若目标 `reading_progress.updated_at >= legacy last_read_time` 则跳过（目标更新）。
+  - **显式派生步骤**：`legacyDerivedSteps` 定义派生顺序：derive_book_group_members (order=1) → derive_reading_progress (order=2)。依赖关系可验证：book_group_members 依赖 books + book_groups；reading_progress 依赖 books + chapters。
+  - **未知 group bits 检测**：若 book 的 group 位掩码包含 book_groups 中不存在的位，记录 warning 到报告。
+  - **无效章节索引检测**：若 `dur_chapter_index < 0` 或 `>= total_chapter_num`，记录 warning。
+  - **修正口径**：book_group_members 和 reading_progress 不是"不迁移"，而是由 legacy 字段派生迁移。book_chapter_contents 仍不迁移（legacy 正文在文件系统）。
+- 明确未修改：
+  - 不修改 Flutter drift schema（不新增表、不新增列、不改 schemaVersion）
+  - 不修改原 Android 项目
+  - 不生成 docx/pdf/xlsx/pptx
+- 执行过的命令：
+  - `flutter pub get`（成功）
+  - `dart format lib test integration_test tool`（3 changed）
+  - `flutter analyze`（成功，No issues found）
+  - `flutter test`（成功，1015 passed, 2 skipped，较 C9-fix2 基线 1001 新增 14 个测试）
+  - `dart run tool/check_module_boundaries.dart`（成功，module boundaries: OK）
+  - `git diff --check`（成功，EXIT=0）
+- 风险：低；合并冲突风险低（仅修改 legacy/ 目录文件 + 测试文件 + 文档）
+

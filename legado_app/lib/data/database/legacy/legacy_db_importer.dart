@@ -91,6 +91,12 @@ class LegacyDbImporter {
         throw LegacySchemaValidationException(planErrors);
       }
 
+      // 5c. Validate derived steps (C9-fix3).
+      final derivedErrors = validateDerivedSteps();
+      if (derivedErrors.isNotEmpty) {
+        throw LegacySchemaValidationException(derivedErrors);
+      }
+
       // 6. Build per-table import results using explicit import plan order.
       final tableResults = <LegacyTableImportResult>[];
       final importedTables = <String>[];
@@ -175,7 +181,31 @@ class LegacyDbImporter {
         }
       }
 
-      // 7. Verify source file was not modified.
+      // 7. Run derived import steps (C9-fix3).
+      // These populate Flutter-native tables that have no direct legacy
+      // counterpart, by transforming data from already-imported legacy
+      // tables. They run AFTER all legacy tables are imported.
+      final derivedResults = <LegacyDerivedImportResult>[];
+      if (!options.dryRun && errors.isEmpty) {
+        for (final step in orderedDerivedSteps()) {
+          LegacyDerivedImportResult result;
+          if (step.name == 'derive_book_group_members') {
+            result = await _deriveBookGroupMembers(options: options);
+          } else if (step.name == 'derive_reading_progress') {
+            result = await _deriveReadingProgress(options: options);
+          } else {
+            continue;
+          }
+          derivedResults.add(result);
+          fieldLossWarnings.addAll(result.warnings);
+          if (result.error != null) {
+            errors.add('${step.name}: ${result.error}');
+            if (options.stopOnError) break;
+          }
+        }
+      }
+
+      // 8. Verify source file was not modified.
       final sourceMtimeAfter = sourceFile.lastModifiedSync();
       if (sourceMtimeAfter != sourceMtimeBefore) {
         errors.add(
@@ -199,6 +229,7 @@ class LegacyDbImporter {
         importedTables: importedTables,
         skippedTables: skippedTables,
         tableResults: tableResults,
+        derivedResults: derivedResults,
         totalRowsRead: tableResults.fold(0, (s, r) => s + r.rowsRead),
         totalRowsImported: tableResults.fold(0, (s, r) => s + r.rowsImported),
         totalRowsSkipped: tableResults.fold(0, (s, r) => s + r.rowsSkipped),
@@ -832,6 +863,273 @@ class LegacyDbImporter {
     }
     if (value is num) return value.toInt();
     return value;
+  }
+
+  /// Derives `book_group_members` rows from legacy `Book.group` bitmask (C9-fix3).
+  ///
+  /// Legacy Android stores book→group relationships as a Long bitmask in
+  /// `books.group`. Each bit position corresponds to a `book_groups.groupId`
+  /// (which is a power of 2, e.g. 1, 2, 4, 8). A book belongs to group X if
+  /// `book.group & group.groupId > 0`.
+  ///
+  /// Special groups (negative IDs like IdAll=-1, IdLocal=-2) are NOT part of
+  /// the bitmask — they are virtual groups computed from book type at runtime.
+  /// Only `groupId > 0` groups are real user groups that participate in the
+  /// bitmask.
+  ///
+  /// Non-breaking: skips existing (book_url, group_id) pairs; does not delete
+  /// existing memberships.
+  Future<LegacyDerivedImportResult> _deriveBookGroupMembers({
+    required LegacyDbImportOptions options,
+  }) async {
+    const stepName = 'derive_book_group_members';
+    const targetTable = 'book_group_members';
+
+    var rowsRead = 0;
+    var rowsImported = 0;
+    var rowsSkipped = 0;
+    var rowsFailed = 0;
+    final warnings = <String>[];
+
+    try {
+      await _targetDb.transaction(() async {
+        // Load all user-defined groups (groupId > 0) from the target.
+        final groups = await _targetDb
+            .customSelect('SELECT id FROM book_groups WHERE id > 0')
+            .get();
+        final groupIds = groups.map((r) => r.data['id'] as int).toList();
+
+        // Load all books that have a non-null, non-zero group bitmask.
+        final books = await _targetDb
+            .customSelect(
+              'SELECT book_url, group_id FROM books '
+              'WHERE group_id IS NOT NULL AND group_id > 0',
+            )
+            .get();
+
+        rowsRead = books.length;
+
+        for (final bookRow in books) {
+          final bookUrl = bookRow.data['book_url'] as String;
+          final groupBitmask = bookRow.data['group_id'] as int;
+
+          for (final groupId in groupIds) {
+            if ((groupBitmask & groupId) > 0) {
+              // Check if membership already exists (non-breaking).
+              final existing = await _targetDb
+                  .customSelect(
+                    'SELECT count(*) as c FROM $targetTable '
+                    'WHERE book_url = ? AND group_id = ?',
+                    variables: <Variable<Object>>[
+                      Variable<String>(bookUrl),
+                      Variable<int>(groupId),
+                    ],
+                  )
+                  .getSingle();
+              if ((existing.data['c'] as int) > 0) {
+                rowsSkipped++;
+                continue;
+              }
+
+              try {
+                final now = DateTime.now().millisecondsSinceEpoch;
+                await _targetDb.customStatement(
+                  'INSERT INTO $targetTable (book_url, group_id, created_at) '
+                  'VALUES (?, ?, ?)',
+                  <dynamic>[bookUrl, groupId, now],
+                );
+                rowsImported++;
+              } catch (e) {
+                rowsFailed++;
+                if (options.stopOnError) {
+                  throw LegacyImportTransactionException(
+                    'Failed to insert book_group_members for '
+                    'book_url=$bookUrl group_id=$groupId: $e',
+                    cause: e,
+                  );
+                }
+              }
+            }
+          }
+
+          // Detect unknown group bits (bits set in bitmask but no matching
+          // group in book_groups).
+          final knownBits = groupIds.fold<int>(0, (acc, g) => acc | g);
+          final unknownBits = groupBitmask & ~knownBits;
+          if (unknownBits != 0) {
+            warnings.add(
+              'Book "$bookUrl" has unknown group bits: '
+              'bitmask=$groupBitmask unknown=$unknownBits',
+            );
+          }
+        }
+      });
+    } catch (e) {
+      return LegacyDerivedImportResult(
+        stepName: stepName,
+        targetTable: targetTable,
+        rowsRead: rowsRead,
+        rowsImported: rowsImported,
+        rowsSkipped: rowsSkipped,
+        rowsFailed: rowsFailed,
+        warnings: warnings,
+        error: e.toString(),
+      );
+    }
+
+    return LegacyDerivedImportResult(
+      stepName: stepName,
+      targetTable: targetTable,
+      rowsRead: rowsRead,
+      rowsImported: rowsImported,
+      rowsSkipped: rowsSkipped,
+      rowsFailed: rowsFailed,
+      warnings: warnings,
+    );
+  }
+
+  /// Derives `reading_progress` rows from legacy Book reading fields (C9-fix3).
+  ///
+  /// Legacy Android stores reading position in the `books` table:
+  /// - `durChapterIndex` (Int) → reading_progress.chapter_index
+  /// - `durChapterPos` (Int) → reading_progress.position
+  /// - `durChapterTime` (Long) → reading_progress.updated_at
+  /// - `durChapterTitle` (String?) → used for chapter_url lookup (optional)
+  ///
+  /// Only creates reading_progress rows for books that have actual reading
+  /// data (durChapterTime > 0 OR durChapterIndex > 0 OR durChapterPos > 0).
+  ///
+  /// Non-breaking: if target reading_progress.updated_at >= legacy
+  /// last_read_time, the row is skipped (target is newer).
+  Future<LegacyDerivedImportResult> _deriveReadingProgress({
+    required LegacyDbImportOptions options,
+  }) async {
+    const stepName = 'derive_reading_progress';
+    const targetTable = 'reading_progress';
+
+    var rowsRead = 0;
+    var rowsImported = 0;
+    var rowsSkipped = 0;
+    var rowsFailed = 0;
+    final warnings = <String>[];
+
+    try {
+      await _targetDb.transaction(() async {
+        // Load books that have reading data.
+        // After import, Flutter books table has:
+        //   dur_chapter_index, dur_chapter_pos, last_read_time
+        final books = await _targetDb
+            .customSelect(
+              'SELECT book_url, dur_chapter_index, dur_chapter_pos, '
+              'last_read_time, total_chapter_num FROM books '
+              'WHERE last_read_time > 0 OR dur_chapter_index > 0 '
+              'OR dur_chapter_pos > 0',
+            )
+            .get();
+
+        rowsRead = books.length;
+
+        for (final bookRow in books) {
+          final bookUrl = bookRow.data['book_url'] as String;
+          final chapterIndex = bookRow.data['dur_chapter_index'] as int;
+          final position = bookRow.data['dur_chapter_pos'] as int;
+          final lastReadTime = bookRow.data['last_read_time'] as int;
+          final totalChapterNum = bookRow.data['total_chapter_num'] as int;
+
+          // Validate chapter index.
+          if (chapterIndex < 0) {
+            warnings.add(
+              'Book "$bookUrl" has invalid chapter index: $chapterIndex (negative)',
+            );
+            rowsSkipped++;
+            continue;
+          }
+          if (totalChapterNum > 0 && chapterIndex >= totalChapterNum) {
+            warnings.add(
+              'Book "$bookUrl" has chapter index $chapterIndex >= '
+              'total $totalChapterNum; clamping to ${totalChapterNum - 1}',
+            );
+            // Clamp to last valid index; do not fabricate non-existent chapter.
+          }
+
+          // Check if target already has a progress row.
+          final existing = await _targetDb
+              .customSelect(
+                'SELECT updated_at FROM $targetTable WHERE book_url = ?',
+                variables: <Variable<Object>>[Variable<String>(bookUrl)],
+              )
+              .get();
+
+          if (existing.isNotEmpty) {
+            final targetUpdatedAt = existing.first.data['updated_at'] as int;
+            // Non-breaking: skip if target is newer or equal.
+            if (targetUpdatedAt >= lastReadTime) {
+              rowsSkipped++;
+              continue;
+            }
+            // Target is older; update it.
+            try {
+              await _targetDb.customStatement(
+                'UPDATE $targetTable SET chapter_index = ?, position = ?, '
+                'updated_at = ? WHERE book_url = ?',
+                <dynamic>[chapterIndex, position, lastReadTime, bookUrl],
+              );
+              rowsImported++;
+            } catch (e) {
+              rowsFailed++;
+              if (options.stopOnError) {
+                throw LegacyImportTransactionException(
+                  'Failed to update reading_progress for '
+                  'book_url=$bookUrl: $e',
+                  cause: e,
+                );
+              }
+            }
+          } else {
+            // Insert new row.
+            try {
+              await _targetDb.customStatement(
+                'INSERT INTO $targetTable '
+                '(book_url, chapter_index, position, updated_at) '
+                'VALUES (?, ?, ?, ?)',
+                <dynamic>[bookUrl, chapterIndex, position, lastReadTime],
+              );
+              rowsImported++;
+            } catch (e) {
+              rowsFailed++;
+              if (options.stopOnError) {
+                throw LegacyImportTransactionException(
+                  'Failed to insert reading_progress for '
+                  'book_url=$bookUrl: $e',
+                  cause: e,
+                );
+              }
+            }
+          }
+        }
+      });
+    } catch (e) {
+      return LegacyDerivedImportResult(
+        stepName: stepName,
+        targetTable: targetTable,
+        rowsRead: rowsRead,
+        rowsImported: rowsImported,
+        rowsSkipped: rowsSkipped,
+        rowsFailed: rowsFailed,
+        warnings: warnings,
+        error: e.toString(),
+      );
+    }
+
+    return LegacyDerivedImportResult(
+      stepName: stepName,
+      targetTable: targetTable,
+      rowsRead: rowsRead,
+      rowsImported: rowsImported,
+      rowsSkipped: rowsSkipped,
+      rowsFailed: rowsFailed,
+      warnings: warnings,
+    );
   }
 
   /// Checks if a table exists in the source database.

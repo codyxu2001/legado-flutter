@@ -229,8 +229,21 @@ C9 实现了以下特殊转换，不修改 C7 mapping 元数据，而是在 impo
 - deferred: servers / keyboardAssists
 
 ### 非导入对象（Flutter-native 表，无 legacy 对应表）
-- book_group_members: Flutter 新增，替代 legacy `Book.group` 位标记
-- book_chapter_contents: Flutter 新增，legacy 使用文件系统存储正文
-- reading_progress: Flutter 新增，替代 legacy `durChapterTime`（已映射到 `books.last_read_time`）
+- book_chapter_contents: Flutter 新增，legacy 使用文件系统存储正文；不属于 C9 SQLite 导入范围，留给后续文件迁移或 C11/J 阶段
+
+### 派生导入对象（C9-fix3：从 legacy 字段派生）
+- book_group_members: 从 legacy `Book.group` 位掩码派生（`bitmask & groupId > 0`）。依赖 books + book_groups 先导入。
+- reading_progress: 从 legacy Book 阅读字段派生：
+  - `durChapterIndex` → `chapter_index`
+  - `durChapterPos` → `position`
+  - `durChapterTime` → `updated_at`
+  - `chapterUrl` → null（legacy 无对应字段）
+  - `pageIndex`/`pageCount`/`progress` → 默认值 0（legacy 无对应字段）
+  - 仅对有阅读数据的书创建进度行
+  - 非破坏性：若目标 `updated_at >= legacy last_read_time` 则跳过
+
+### 派生步骤顺序（C9-fix3）
+1. derive_book_group_members (order=1, depends on: books, book_groups)
+2. derive_reading_progress (order=2, depends on: books, chapters)
 
 

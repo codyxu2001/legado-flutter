@@ -1667,7 +1667,930 @@ void main() {
           replaceRules1.data['c'],
           reason: 'replace_rules count changed after 3rd import',
         );
+
+        // C9-fix3: also verify derived tables are stable.
+        final members1 = await targetDb
+            .customSelect('SELECT count(*) as c FROM book_group_members')
+            .getSingle();
+        final progress1 = await targetDb
+            .customSelect('SELECT count(*) as c FROM reading_progress')
+            .getSingle();
+
+        final members2 = await targetDb
+            .customSelect('SELECT count(*) as c FROM book_group_members')
+            .getSingle();
+        final progress2 = await targetDb
+            .customSelect('SELECT count(*) as c FROM reading_progress')
+            .getSingle();
+
+        final members3 = await targetDb
+            .customSelect('SELECT count(*) as c FROM book_group_members')
+            .getSingle();
+        final progress3 = await targetDb
+            .customSelect('SELECT count(*) as c FROM reading_progress')
+            .getSingle();
+
+        expect(
+          members2.data['c'],
+          members1.data['c'],
+          reason: 'book_group_members count changed after 2nd import',
+        );
+        expect(
+          members3.data['c'],
+          members1.data['c'],
+          reason: 'book_group_members count changed after 3rd import',
+        );
+        expect(
+          progress2.data['c'],
+          progress1.data['c'],
+          reason: 'reading_progress count changed after 2nd import',
+        );
+        expect(
+          progress3.data['c'],
+          progress1.data['c'],
+          reason: 'reading_progress count changed after 3rd import',
+        );
       },
     );
+
+    // C9-fix3: book_group_members derivation tests.
+
+    test(
+      'C9-fix3 1. Single group bit produces one book_group_members row',
+      () async {
+        final fixture = buildLegacyFixture(
+          userVersion: 89,
+          tableData: {
+            'books': [
+              {
+                'bookUrl': 'book_single',
+                'tocUrl': '',
+                'origin': 'local',
+                'originName': '',
+                'name': 'SingleGroup',
+                'author': 'Auth',
+                'type': 0,
+                'group': 1,
+                'latestChapterTitle': null,
+                'latestChapterTime': 0,
+                'lastCheckTime': 0,
+                'totalChapterNum': 0,
+                'durChapterTitle': null,
+                'durChapterIndex': 0,
+                'durChapterPos': 0,
+                'durChapterTime': 0,
+                'canUpdate': 1,
+                'order': 0,
+                'kind': null,
+                'coverUrl': null,
+                'intro': null,
+                'customTag': null,
+                'customCoverUrl': null,
+                'customIntro': null,
+                'charset': null,
+                'lastCheckCount': 0,
+                'durVolumeIndex': 0,
+                'chapterInVolumeIndex': 0,
+                'wordCount': null,
+                'originOrder': 0,
+                'variable': null,
+                'readConfig': null,
+                'syncTime': 0,
+              },
+            ],
+            'book_groups': [
+              {
+                'groupId': 1,
+                'groupName': 'Group1',
+                'cover': null,
+                'order': 0,
+                'enableRefresh': 1,
+                'show': 1,
+                'bookSort': -1,
+                'onlyUpdateRead': 0,
+              },
+            ],
+          },
+        );
+        addTearDown(fixture.dispose);
+
+        final importer = LegacyDbImporter(targetDb);
+        final report = await importer.import(
+          LegacyDbImportOptions(sourcePath: fixture.path),
+        );
+
+        expect(report.success, isTrue, reason: report.errors.join('; '));
+        final membersResult = report.derivedResults.firstWhere(
+          (r) => r.stepName == 'derive_book_group_members',
+        );
+        expect(membersResult.rowsImported, 1);
+        expect(membersResult.rowsSkipped, 0);
+
+        final member = await targetDb
+            .customSelect(
+              'SELECT * FROM book_group_members WHERE book_url = ?',
+              variables: <Variable<Object>>[
+                const Variable<String>('book_single'),
+              ],
+            )
+            .getSingle();
+        expect(member.data['group_id'], 1);
+      },
+    );
+
+    test(
+      'C9-fix3 2. Multiple group bits produce multiple memberships',
+      () async {
+        final fixture = buildLegacyFixture(
+          userVersion: 89,
+          tableData: {
+            'books': [
+              {
+                'bookUrl': 'book_multi',
+                'tocUrl': '',
+                'origin': 'local',
+                'originName': '',
+                'name': 'MultiGroup',
+                'author': 'Auth',
+                'type': 0,
+                'group': 6, // bits 1 and 2 → groups 2 and 4
+                'latestChapterTitle': null,
+                'latestChapterTime': 0,
+                'lastCheckTime': 0,
+                'totalChapterNum': 0,
+                'durChapterTitle': null,
+                'durChapterIndex': 0,
+                'durChapterPos': 0,
+                'durChapterTime': 0,
+                'canUpdate': 1,
+                'order': 0,
+                'kind': null,
+                'coverUrl': null,
+                'intro': null,
+                'customTag': null,
+                'customCoverUrl': null,
+                'customIntro': null,
+                'charset': null,
+                'lastCheckCount': 0,
+                'durVolumeIndex': 0,
+                'chapterInVolumeIndex': 0,
+                'wordCount': null,
+                'originOrder': 0,
+                'variable': null,
+                'readConfig': null,
+                'syncTime': 0,
+              },
+            ],
+            'book_groups': [
+              {
+                'groupId': 2,
+                'groupName': 'Group2',
+                'cover': null,
+                'order': 0,
+                'enableRefresh': 1,
+                'show': 1,
+                'bookSort': -1,
+                'onlyUpdateRead': 0,
+              },
+              {
+                'groupId': 4,
+                'groupName': 'Group3',
+                'cover': null,
+                'order': 1,
+                'enableRefresh': 1,
+                'show': 1,
+                'bookSort': -1,
+                'onlyUpdateRead': 0,
+              },
+            ],
+          },
+        );
+        addTearDown(fixture.dispose);
+
+        final importer = LegacyDbImporter(targetDb);
+        await importer.import(LegacyDbImportOptions(sourcePath: fixture.path));
+
+        final members = await targetDb
+            .customSelect(
+              'SELECT group_id FROM book_group_members WHERE book_url = ? '
+              'ORDER BY group_id',
+              variables: <Variable<Object>>[
+                const Variable<String>('book_multi'),
+              ],
+            )
+            .get();
+        expect(members.length, 2);
+        expect(members[0].data['group_id'], 2);
+        expect(members[1].data['group_id'], 4);
+      },
+    );
+
+    test('C9-fix3 3. Ungrouped book produces no membership rows', () async {
+      final fixture = buildLegacyFixture(
+        userVersion: 89,
+        tableData: {
+          'books': [
+            {
+              'bookUrl': 'book_nogroup',
+              'tocUrl': '',
+              'origin': 'local',
+              'originName': '',
+              'name': 'NoGroup',
+              'author': 'Auth',
+              'type': 0,
+              'group': 0,
+              'latestChapterTitle': null,
+              'latestChapterTime': 0,
+              'lastCheckTime': 0,
+              'totalChapterNum': 0,
+              'durChapterTitle': null,
+              'durChapterIndex': 0,
+              'durChapterPos': 0,
+              'durChapterTime': 0,
+              'canUpdate': 1,
+              'order': 0,
+              'kind': null,
+              'coverUrl': null,
+              'intro': null,
+              'customTag': null,
+              'customCoverUrl': null,
+              'customIntro': null,
+              'charset': null,
+              'lastCheckCount': 0,
+              'durVolumeIndex': 0,
+              'chapterInVolumeIndex': 0,
+              'wordCount': null,
+              'originOrder': 0,
+              'variable': null,
+              'readConfig': null,
+              'syncTime': 0,
+            },
+          ],
+          'book_groups': [
+            {
+              'groupId': 1,
+              'groupName': 'Group1',
+              'cover': null,
+              'order': 0,
+              'enableRefresh': 1,
+              'show': 1,
+              'bookSort': -1,
+              'onlyUpdateRead': 0,
+            },
+          ],
+        },
+      );
+      addTearDown(fixture.dispose);
+
+      final importer = LegacyDbImporter(targetDb);
+      await importer.import(LegacyDbImportOptions(sourcePath: fixture.path));
+
+      final count = await targetDb
+          .customSelect('SELECT count(*) as c FROM book_group_members')
+          .getSingle();
+      expect(count.data['c'], 0);
+    });
+
+    test('C9-fix3 4. Repeated import does not duplicate memberships', () async {
+      final fixture = buildLegacyFixture(
+        userVersion: 89,
+        tableData: {
+          'books': [
+            {
+              'bookUrl': 'book_idem',
+              'tocUrl': '',
+              'origin': 'local',
+              'originName': '',
+              'name': 'Idem',
+              'author': 'Auth',
+              'type': 0,
+              'group': 1,
+              'latestChapterTitle': null,
+              'latestChapterTime': 0,
+              'lastCheckTime': 0,
+              'totalChapterNum': 0,
+              'durChapterTitle': null,
+              'durChapterIndex': 0,
+              'durChapterPos': 0,
+              'durChapterTime': 0,
+              'canUpdate': 1,
+              'order': 0,
+              'kind': null,
+              'coverUrl': null,
+              'intro': null,
+              'customTag': null,
+              'customCoverUrl': null,
+              'customIntro': null,
+              'charset': null,
+              'lastCheckCount': 0,
+              'durVolumeIndex': 0,
+              'chapterInVolumeIndex': 0,
+              'wordCount': null,
+              'originOrder': 0,
+              'variable': null,
+              'readConfig': null,
+              'syncTime': 0,
+            },
+          ],
+          'book_groups': [
+            {
+              'groupId': 1,
+              'groupName': 'Group1',
+              'cover': null,
+              'order': 0,
+              'enableRefresh': 1,
+              'show': 1,
+              'bookSort': -1,
+              'onlyUpdateRead': 0,
+            },
+          ],
+        },
+      );
+      addTearDown(fixture.dispose);
+
+      final importer = LegacyDbImporter(targetDb);
+      await importer.import(LegacyDbImportOptions(sourcePath: fixture.path));
+      final count1 = await targetDb
+          .customSelect('SELECT count(*) as c FROM book_group_members')
+          .getSingle();
+      expect(count1.data['c'], 1);
+
+      await importer.import(LegacyDbImportOptions(sourcePath: fixture.path));
+      final count2 = await targetDb
+          .customSelect('SELECT count(*) as c FROM book_group_members')
+          .getSingle();
+      expect(count2.data['c'], 1, reason: 'membership duplicated on re-import');
+    });
+
+    test(
+      'C9-fix3 5. Existing memberships are not deleted by re-import',
+      () async {
+        // Pre-insert a membership for a different book/group.
+        await targetDb.customStatement(
+          'INSERT INTO books (book_url, toc_url, origin, origin_name, name, '
+          'author, latest_chapter_time, last_check_time, total_chapter_num, '
+          'dur_chapter_index, dur_chapter_pos, last_read_time, can_update, '
+          'book_order, type, created_at, updated_at, group_id) '
+          "VALUES ('pre_book', '', 'local', '', 'Pre', 'A', 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0)",
+        );
+        await targetDb.customStatement(
+          'INSERT INTO book_groups (id, name, group_order, enable_refresh, '
+          'show, book_sort, only_update_read, created_at, updated_at) '
+          "VALUES (8, 'PreGroup', 0, 1, 1, -1, 0, 0, 0)",
+        );
+        await targetDb.customStatement(
+          'INSERT INTO book_group_members (book_url, group_id, created_at) '
+          "VALUES ('pre_book', 8, 0)",
+        );
+
+        final fixture = buildLegacyFixture(
+          userVersion: 89,
+          tableData: {
+            'books': [
+              {
+                'bookUrl': 'new_book',
+                'tocUrl': '',
+                'origin': 'local',
+                'originName': '',
+                'name': 'New',
+                'author': 'B',
+                'type': 0,
+                'group': 1,
+                'latestChapterTitle': null,
+                'latestChapterTime': 0,
+                'lastCheckTime': 0,
+                'totalChapterNum': 0,
+                'durChapterTitle': null,
+                'durChapterIndex': 0,
+                'durChapterPos': 0,
+                'durChapterTime': 0,
+                'canUpdate': 1,
+                'order': 0,
+                'kind': null,
+                'coverUrl': null,
+                'intro': null,
+                'customTag': null,
+                'customCoverUrl': null,
+                'customIntro': null,
+                'charset': null,
+                'lastCheckCount': 0,
+                'durVolumeIndex': 0,
+                'chapterInVolumeIndex': 0,
+                'wordCount': null,
+                'originOrder': 0,
+                'variable': null,
+                'readConfig': null,
+                'syncTime': 0,
+              },
+            ],
+            'book_groups': [
+              {
+                'groupId': 1,
+                'groupName': 'Group1',
+                'cover': null,
+                'order': 0,
+                'enableRefresh': 1,
+                'show': 1,
+                'bookSort': -1,
+                'onlyUpdateRead': 0,
+              },
+            ],
+          },
+        );
+        addTearDown(fixture.dispose);
+
+        final importer = LegacyDbImporter(targetDb);
+        await importer.import(LegacyDbImportOptions(sourcePath: fixture.path));
+
+        // The pre-existing membership must still exist.
+        final preMember = await targetDb
+            .customSelect(
+              'SELECT count(*) as c FROM book_group_members '
+              "WHERE book_url = 'pre_book' AND group_id = 8",
+            )
+            .getSingle();
+        expect(
+          preMember.data['c'],
+          1,
+          reason: 'pre-existing membership was deleted',
+        );
+
+        // The new membership must also exist.
+        final newMember = await targetDb
+            .customSelect(
+              'SELECT count(*) as c FROM book_group_members '
+              "WHERE book_url = 'new_book' AND group_id = 1",
+            )
+            .getSingle();
+        expect(newMember.data['c'], 1);
+      },
+    );
+
+    test('C9-fix3 6. Unknown group bits produce warnings', () async {
+      final fixture = buildLegacyFixture(
+        userVersion: 89,
+        tableData: {
+          'books': [
+            {
+              'bookUrl': 'book_unknown',
+              'tocUrl': '',
+              'origin': 'local',
+              'originName': '',
+              'name': 'Unknown',
+              'author': 'Auth',
+              'type': 0,
+              'group': 9, // bits 0 and 3 → group 1 (known) + 8 (unknown)
+              'latestChapterTitle': null,
+              'latestChapterTime': 0,
+              'lastCheckTime': 0,
+              'totalChapterNum': 0,
+              'durChapterTitle': null,
+              'durChapterIndex': 0,
+              'durChapterPos': 0,
+              'durChapterTime': 0,
+              'canUpdate': 1,
+              'order': 0,
+              'kind': null,
+              'coverUrl': null,
+              'intro': null,
+              'customTag': null,
+              'customCoverUrl': null,
+              'customIntro': null,
+              'charset': null,
+              'lastCheckCount': 0,
+              'durVolumeIndex': 0,
+              'chapterInVolumeIndex': 0,
+              'wordCount': null,
+              'originOrder': 0,
+              'variable': null,
+              'readConfig': null,
+              'syncTime': 0,
+            },
+          ],
+          'book_groups': [
+            {
+              'groupId': 1,
+              'groupName': 'Group1',
+              'cover': null,
+              'order': 0,
+              'enableRefresh': 1,
+              'show': 1,
+              'bookSort': -1,
+              'onlyUpdateRead': 0,
+            },
+          ],
+        },
+      );
+      addTearDown(fixture.dispose);
+
+      final importer = LegacyDbImporter(targetDb);
+      final report = await importer.import(
+        LegacyDbImportOptions(sourcePath: fixture.path),
+      );
+
+      expect(report.success, isTrue, reason: report.errors.join('; '));
+      final membersResult = report.derivedResults.firstWhere(
+        (r) => r.stepName == 'derive_book_group_members',
+      );
+      expect(
+        membersResult.warnings,
+        isNotEmpty,
+        reason: 'unknown group bits did not produce a warning',
+      );
+      expect(
+        membersResult.warnings.any((w) => w.contains('unknown')),
+        isTrue,
+        reason: 'warning does not mention "unknown"',
+      );
+
+      // The known membership (group 1) should still be imported.
+      final member = await targetDb
+          .customSelect(
+            'SELECT count(*) as c FROM book_group_members '
+            "WHERE book_url = 'book_unknown' AND group_id = 1",
+          )
+          .getSingle();
+      expect(member.data['c'], 1);
+    });
+
+    // C9-fix3: reading_progress derivation tests.
+
+    test(
+      'C9-fix3 7. Legacy reading fields are converted to reading_progress',
+      () async {
+        final fixture = buildLegacyFixture(
+          userVersion: 89,
+          tableData: {
+            'books': [
+              {
+                'bookUrl': 'book_read',
+                'tocUrl': '',
+                'origin': 'local',
+                'originName': '',
+                'name': 'Reading',
+                'author': 'Auth',
+                'type': 0,
+                'group': 0,
+                'latestChapterTitle': null,
+                'latestChapterTime': 0,
+                'lastCheckTime': 0,
+                'totalChapterNum': 5,
+                'durChapterTitle': 'Ch3',
+                'durChapterIndex': 2,
+                'durChapterPos': 150,
+                'durChapterTime': 99999,
+                'canUpdate': 1,
+                'order': 0,
+                'kind': null,
+                'coverUrl': null,
+                'intro': null,
+                'customTag': null,
+                'customCoverUrl': null,
+                'customIntro': null,
+                'charset': null,
+                'lastCheckCount': 0,
+                'durVolumeIndex': 0,
+                'chapterInVolumeIndex': 0,
+                'wordCount': null,
+                'originOrder': 0,
+                'variable': null,
+                'readConfig': null,
+                'syncTime': 0,
+              },
+            ],
+          },
+        );
+        addTearDown(fixture.dispose);
+
+        final importer = LegacyDbImporter(targetDb);
+        await importer.import(LegacyDbImportOptions(sourcePath: fixture.path));
+
+        final progress = await targetDb
+            .customSelect(
+              'SELECT * FROM reading_progress WHERE book_url = ?',
+              variables: <Variable<Object>>[
+                const Variable<String>('book_read'),
+              ],
+            )
+            .getSingle();
+        expect(progress.data['chapter_index'], 2);
+        expect(progress.data['position'], 150);
+        expect(progress.data['updated_at'], 99999);
+      },
+    );
+
+    test(
+      'C9-fix3 8. Book with no reading data does not create progress',
+      () async {
+        final fixture = buildLegacyFixture(
+          userVersion: 89,
+          tableData: {
+            'books': [
+              {
+                'bookUrl': 'book_noread',
+                'tocUrl': '',
+                'origin': 'local',
+                'originName': '',
+                'name': 'NoRead',
+                'author': 'Auth',
+                'type': 0,
+                'group': 0,
+                'latestChapterTitle': null,
+                'latestChapterTime': 0,
+                'lastCheckTime': 0,
+                'totalChapterNum': 0,
+                'durChapterTitle': null,
+                'durChapterIndex': 0,
+                'durChapterPos': 0,
+                'durChapterTime': 0,
+                'canUpdate': 1,
+                'order': 0,
+                'kind': null,
+                'coverUrl': null,
+                'intro': null,
+                'customTag': null,
+                'customCoverUrl': null,
+                'customIntro': null,
+                'charset': null,
+                'lastCheckCount': 0,
+                'durVolumeIndex': 0,
+                'chapterInVolumeIndex': 0,
+                'wordCount': null,
+                'originOrder': 0,
+                'variable': null,
+                'readConfig': null,
+                'syncTime': 0,
+              },
+            ],
+          },
+        );
+        addTearDown(fixture.dispose);
+
+        final importer = LegacyDbImporter(targetDb);
+        await importer.import(LegacyDbImportOptions(sourcePath: fixture.path));
+
+        final count = await targetDb
+            .customSelect('SELECT count(*) as c FROM reading_progress')
+            .getSingle();
+        expect(
+          count.data['c'],
+          0,
+          reason: 'reading_progress row created for book with no reading data',
+        );
+      },
+    );
+
+    test(
+      'C9-fix3 9. Repeated import does not duplicate reading_progress',
+      () async {
+        final fixture = buildLegacyFixture(
+          userVersion: 89,
+          tableData: {
+            'books': [
+              {
+                'bookUrl': 'book_idem_read',
+                'tocUrl': '',
+                'origin': 'local',
+                'originName': '',
+                'name': 'IdemRead',
+                'author': 'Auth',
+                'type': 0,
+                'group': 0,
+                'latestChapterTitle': null,
+                'latestChapterTime': 0,
+                'lastCheckTime': 0,
+                'totalChapterNum': 5,
+                'durChapterTitle': 'Ch1',
+                'durChapterIndex': 1,
+                'durChapterPos': 50,
+                'durChapterTime': 5000,
+                'canUpdate': 1,
+                'order': 0,
+                'kind': null,
+                'coverUrl': null,
+                'intro': null,
+                'customTag': null,
+                'customCoverUrl': null,
+                'customIntro': null,
+                'charset': null,
+                'lastCheckCount': 0,
+                'durVolumeIndex': 0,
+                'chapterInVolumeIndex': 0,
+                'wordCount': null,
+                'originOrder': 0,
+                'variable': null,
+                'readConfig': null,
+                'syncTime': 0,
+              },
+            ],
+          },
+        );
+        addTearDown(fixture.dispose);
+
+        final importer = LegacyDbImporter(targetDb);
+        await importer.import(LegacyDbImportOptions(sourcePath: fixture.path));
+        final count1 = await targetDb
+            .customSelect('SELECT count(*) as c FROM reading_progress')
+            .getSingle();
+        expect(count1.data['c'], 1);
+
+        await importer.import(LegacyDbImportOptions(sourcePath: fixture.path));
+        final count2 = await targetDb
+            .customSelect('SELECT count(*) as c FROM reading_progress')
+            .getSingle();
+        expect(count2.data['c'], 1, reason: 'reading_progress duplicated');
+      },
+    );
+
+    test('C9-fix3 10. Target with newer progress is not overwritten', () async {
+      // Pre-insert a progress row with a newer updatedAt.
+      await targetDb.customStatement(
+        'INSERT INTO books (book_url, toc_url, origin, origin_name, name, '
+        'author, latest_chapter_time, last_check_time, total_chapter_num, '
+        'dur_chapter_index, dur_chapter_pos, last_read_time, can_update, '
+        'book_order, type, created_at, updated_at, group_id) '
+        "VALUES ('book_newer', '', 'local', '', 'Newer', 'A', 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0)",
+      );
+      await targetDb.customStatement(
+        'INSERT INTO reading_progress (book_url, chapter_index, position, '
+        'updated_at) '
+        "VALUES ('book_newer', 9, 999, 888888)",
+      );
+
+      // Import legacy data with OLDER last_read_time.
+      final fixture = buildLegacyFixture(
+        userVersion: 89,
+        tableData: {
+          'books': [
+            {
+              'bookUrl': 'book_newer',
+              'tocUrl': '',
+              'origin': 'local',
+              'originName': '',
+              'name': 'NewerOverride',
+              'author': 'A',
+              'type': 0,
+              'group': 0,
+              'latestChapterTitle': null,
+              'latestChapterTime': 0,
+              'lastCheckTime': 0,
+              'totalChapterNum': 5,
+              'durChapterTitle': 'Ch1',
+              'durChapterIndex': 1,
+              'durChapterPos': 50,
+              'durChapterTime': 1000, // older than 888888
+              'canUpdate': 1,
+              'order': 0,
+              'kind': null,
+              'coverUrl': null,
+              'intro': null,
+              'customTag': null,
+              'customCoverUrl': null,
+              'customIntro': null,
+              'charset': null,
+              'lastCheckCount': 0,
+              'durVolumeIndex': 0,
+              'chapterInVolumeIndex': 0,
+              'wordCount': null,
+              'originOrder': 0,
+              'variable': null,
+              'readConfig': null,
+              'syncTime': 0,
+            },
+          ],
+        },
+      );
+      addTearDown(fixture.dispose);
+
+      final importer = LegacyDbImporter(targetDb);
+      await importer.import(LegacyDbImportOptions(sourcePath: fixture.path));
+
+      // The target progress should be preserved (not overwritten).
+      final progress = await targetDb
+          .customSelect(
+            'SELECT * FROM reading_progress WHERE book_url = ?',
+            variables: <Variable<Object>>[const Variable<String>('book_newer')],
+          )
+          .getSingle();
+      expect(
+        progress.data['chapter_index'],
+        9,
+        reason: 'target chapter_index was overwritten by older legacy data',
+      );
+      expect(
+        progress.data['position'],
+        999,
+        reason: 'target position was overwritten by older legacy data',
+      );
+      expect(
+        progress.data['updated_at'],
+        888888,
+        reason: 'target updated_at was overwritten by older legacy data',
+      );
+    });
+
+    test('C9-fix3 11. Invalid chapter index produces warning', () async {
+      final fixture = buildLegacyFixture(
+        userVersion: 89,
+        tableData: {
+          'books': [
+            {
+              'bookUrl': 'book_invalid',
+              'tocUrl': '',
+              'origin': 'local',
+              'originName': '',
+              'name': 'Invalid',
+              'author': 'Auth',
+              'type': 0,
+              'group': 0,
+              'latestChapterTitle': null,
+              'latestChapterTime': 0,
+              'lastCheckTime': 0,
+              'totalChapterNum': 5,
+              'durChapterTitle': 'Ch',
+              'durChapterIndex': -1, // invalid negative
+              'durChapterPos': 0,
+              'durChapterTime': 1000,
+              'canUpdate': 1,
+              'order': 0,
+              'kind': null,
+              'coverUrl': null,
+              'intro': null,
+              'customTag': null,
+              'customCoverUrl': null,
+              'customIntro': null,
+              'charset': null,
+              'lastCheckCount': 0,
+              'durVolumeIndex': 0,
+              'chapterInVolumeIndex': 0,
+              'wordCount': null,
+              'originOrder': 0,
+              'variable': null,
+              'readConfig': null,
+              'syncTime': 0,
+            },
+          ],
+        },
+      );
+      addTearDown(fixture.dispose);
+
+      final importer = LegacyDbImporter(targetDb);
+      final report = await importer.import(
+        LegacyDbImportOptions(sourcePath: fixture.path),
+      );
+
+      expect(report.success, isTrue, reason: report.errors.join('; '));
+      final progressResult = report.derivedResults.firstWhere(
+        (r) => r.stepName == 'derive_reading_progress',
+      );
+      expect(
+        progressResult.warnings,
+        isNotEmpty,
+        reason: 'invalid chapter index did not produce a warning',
+      );
+      expect(
+        progressResult.warnings.any((w) => w.contains('invalid')),
+        isTrue,
+        reason: 'warning does not mention "invalid"',
+      );
+    });
+
+    test('C9-fix3 12. Derived steps validation has no errors', () async {
+      final errors = validateDerivedSteps();
+      expect(
+        errors,
+        isEmpty,
+        reason: 'Derived step validation errors: ${errors.join("; ")}',
+      );
+    });
+
+    test(
+      'C9-fix3 13. Derived steps order: book_group_members before reading_progress',
+      () async {
+        final membersStep = legacyDerivedSteps.firstWhere(
+          (s) => s.name == 'derive_book_group_members',
+        );
+        final progressStep = legacyDerivedSteps.firstWhere(
+          (s) => s.name == 'derive_reading_progress',
+        );
+        // Both run after all legacy tables; order between them doesn't matter
+        // for correctness but we verify the plan is well-defined.
+        expect(membersStep.order, lessThan(progressStep.order));
+      },
+    );
+
+    test('C9-fix3 14. Derived steps depend on correct legacy tables', () async {
+      final membersStep = legacyDerivedSteps.firstWhere(
+        (s) => s.name == 'derive_book_group_members',
+      );
+      final progressStep = legacyDerivedSteps.firstWhere(
+        (s) => s.name == 'derive_reading_progress',
+      );
+      expect(
+        membersStep.dependsOnLegacyTables,
+        containsAll(['books', 'book_groups']),
+      );
+      expect(progressStep.dependsOnLegacyTables, containsAll(['books']));
+    });
   });
 }

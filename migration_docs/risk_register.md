@@ -281,4 +281,18 @@ R2 Cronet（待确认书源依赖度，默认退化 dio）、R6 前台服务/保
 - 缓解：C9-fix2 测试覆盖了 3 次导入幂等性、相同规则跳过、不同规则分别导入、已有规则不被覆盖。如未来扩展 replace_rules schema，需同步更新 `_importReplaceRules` 中的指纹列。
 - 状态：已确认（C9-fix2 实现，低风险，R34 原"不幂等"风险已消除）。
 
+### R35. LegacyDbImporter book_group_members 位掩码语义依赖（C9-fix3）
+- 描述：C9-fix3 从 legacy `Book.group` 位掩码派生 `book_group_members`。位掩码语义依据原 Android `BookGroupDao.kt` 和 `BookAdapter.kt` 代码：`book.group & group.groupId > 0` 表示归属。如果原 Android 在其他地方有额外的分组逻辑（如特殊分组计算），C9-fix3 不会覆盖。
+- 影响：仅影响用户自定义分组（groupId > 0）。特殊分组（负 ID）由 book type 运行时计算，不在位掩码中。
+- 五平台：五平台（仅导入逻辑）
+- 缓解：C9-fix3 测试覆盖了单分组、多分组、未分组、重复导入、已有关联保留、未知位 warning。未知位记录到报告的 fieldLossWarnings。
+- 状态：已确认（C9-fix3 实现，低风险）。
+
+### R36. LegacyDbImporter reading_progress 字段不完整恢复（C9-fix3）
+- 描述：C9-fix3 从 legacy Book 阅读字段派生 `reading_progress`，但 legacy 无 `chapterUrl`、`pageIndex`、`pageCount`、`progress` 字段。这些字段在导入时设为 null 或默认值 0。如果 Flutter 阅读器依赖这些字段，导入后的进度可能不完整。
+- 影响：恢复章节索引和页内字符位置；不恢复 page 级别进度和 chapter URL。
+- 五平台：五平台（仅导入逻辑）
+- 缓解：C9-fix3 测试覆盖了字段映射、无阅读数据跳过、重复导入幂等、目标更新保护、无效索引 warning。不完整的字段记录在 D92。
+- 状态：已确认（C9-fix3 实现，低风险，字段丢失已文档化）。
+
 
