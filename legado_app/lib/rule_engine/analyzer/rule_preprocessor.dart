@@ -79,7 +79,11 @@ final RegExp _evalPattern = RegExp(
 );
 
 /// @put:{...} 正则（对齐 Android `AnalyzeRule.putPattern`）。
-final RegExp _putPattern = RegExp(r'@put:(\{[^}]+?\})', caseSensitive: false);
+///
+/// 使用 `.*?"\}` 匹配，支持 value 中包含 `}`（如 `{{1+1}}`）。
+/// Android 使用 `[^}]+?` 但实际书源 @put value 常含 {{...}} JS 块，
+/// F1 修正此限制。
+final RegExp _putPattern = RegExp(r'@put:(\{.*?"\})', caseSensitive: false);
 
 /// $1/$2 占位符正则（对齐 Android `AnalyzeRule.regexPattern`）。
 final RegExp _regexPattern = RegExp(r'\$\d{1,2}');
@@ -372,18 +376,21 @@ class AnalyzeSourceRule {
 
   /// 替换 @get:{key} / {{...}} / $N（对齐 Android makeUpRule）。
   ///
+  /// 异步执行：`{{...}}` JS 块通过 [evalJs] 异步求值；
+  /// `{{@css:...}}` 内嵌规则通过 [evalInnerRule] 异步递归求值。
+  ///
   /// [result]：上一条规则的结果（可能是 `List<String>`，用于 $N 替换）。
   /// [evalJs]：{{...}} JS 块的求值回调，返回字符串。
   /// [getVariable]：@get:{key} 的变量读取回调。
   /// [evalInnerRule]：{{...}} 内部为规则（非纯 JS）时的递归求值回调。
   ///
   /// 调用后 [rule] 为最终规则字符串。
-  void makeUpRule(
+  Future<void> makeUpRule(
     Object? result, {
-    required String Function(String jsExpr) evalJs,
+    required Future<String> Function(String jsExpr) evalJs,
     required String Function(String key) getVariable,
-    required String Function(String innerRule) evalInnerRule,
-  }) {
+    required Future<String> Function(String innerRule) evalInnerRule,
+  }) async {
     if (ruleParam.isEmpty) {
       // 无参数，直接按 ## 切分（_splitRegex 已处理）
       // rule 已是最终值
@@ -407,13 +414,13 @@ class AnalyzeSourceRule {
           parts.add(ruleParam[i]);
         }
       } else if (regType == _jsRuleType) {
-        // {{...}} JS 块
+        // {{...}} JS 块（异步执行）
         if (_isRule(ruleParam[i])) {
           // 内部为规则，递归求值
-          parts.add(evalInnerRule(ruleParam[i]));
+          parts.add(await evalInnerRule(ruleParam[i]));
         } else {
           // 纯 JS 表达式
-          parts.add(evalJs(ruleParam[i]));
+          parts.add(await evalJs(ruleParam[i]));
         }
       } else if (regType == _getRuleType) {
         // @get:{key}

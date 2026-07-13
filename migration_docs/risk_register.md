@@ -260,9 +260,9 @@ R2 Cronet（待确认书源依赖度，默认退化 dio）、R6 前台服务/保
 - 缓解：H5 阶段优先验证桌面 WebView，fallback 自研 PV。
 - 状态：待确认（H5 实测后更新）。
 
-### R30. AnalyzeRule Android 方言兼容性（F1）
-- 描述：F1 AnalyzeRule 规则预处理与原 Android 存在 11 处简化（见 known_differences.md [D84]），其中 {{...}} 内嵌 JS 不执行、@put value 不求值、$N + ## 切分顺序差异可能影响部分书源规则。
-- 影响：含 {{...}} 内嵌 JS 表达式的书源规则可能解析失败；含 @put:{...} 动态值的规则变量保存不正确；复杂 $N + ## 组合规则替换结果可能不同。
+### R30. AnalyzeRule Android 方言兼容性（F1/F1-fix）
+- 描述：F1 AnalyzeRule 规则预处理与原 Android 存在差异（见 known_differences.md [D84]）。F1-fix 已修复关键 4 项（{{...}} 内嵌 JS 异步执行、@put value 求值、{{@css:...}} 内嵌规则递归求值、getStringList Regex 模式语义），剩余 9 项保留。
+- 影响（F1-fix 后）：含 {{...}} 内嵌 JS 和 @put 动态值的书源规则现已可正确解析；剩余差异（嵌套 {{...}}、嵌套 @put JSON 转义、$N + ## 切分顺序、HTML4 实体、规则缓存、redirectUrl）影响范围较窄，需真实书源验证。
 - 五平台：五平台一致（Dart 实现）。
-- 缓解：F2-F8 WebBook 实现时验证真实书源规则兼容性；E8 异步 JS 超时/取消/Int64 补齐 {{...}} 异步求值；F8 调试链路提供规则执行诊断。
-- 状态：已确认（F1 实现，需 F2-F8 + E4-E7 持续验证）。
+- 缓解：F2-F8 WebBook 实现时验证真实书源规则兼容性；F8 调试链路提供规则执行诊断；嵌套 {{...}} 需重构 regex 为 balanced matcher（若真实书源需要）。
+- 状态：部分缓解（F1-fix 修复 4/13 项；剩余 9 项需 F2-F8 + E4-E7 持续验证）。

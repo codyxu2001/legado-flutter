@@ -2,14 +2,22 @@
 //
 // 对应原 Android `model/analyzeRule/AnalyzeRule.kt`。
 //
-// F1 实现的核心主链路：
+// F1-fix 实现的核心主链路：
 //   - setContent / setBaseUrl
 //   - getString / getStringList / getElement / getElements
 //   - put / get（变量存取）
 //   - evalJS（{{...}} / <js>...</js> / @js:...）
-//   - 规则预处理（splitTopLevelRule + AnalyzeAnalyzeSourceRule + makeUpRule）
+//   - 规则预处理（splitTopLevelRule + AnalyzeSourceRule + makeUpRule，异步）
 //   - parser 分发（ParserFactory）
 //   - 结果归一化 + 错误归一化
+//
+// F1-fix 已补齐：
+//   - {{...}} 内嵌 JS 异步执行（makeUpRule 异步化）
+//   - @put:{...} value 通过 getString 求值后保存
+//   - getStringList 保留 parser 原始列表（仅 String 结果 split('\n')）
+//   - JS bindings 注入 variables 快照
+//   - 错误分类细化（scriptError vs runtimeUnavailable）
+//   - 最大递归深度保护（_evalDepth，对齐 Android evalJSCallCount > 16）
 //
 // F1 明确不实现（见 known_differences.md [D84]）：
 //   - WebJs 模式（BackstageWebView，F1 抛 unsupportedRule）
@@ -34,8 +42,12 @@ import '../parser/parser_mode.dart';
 import '../parser/rule_prefix.dart';
 import '../url_utils.dart';
 import 'analyze_rule_context.dart';
+import 'analyze_rule_diagnostics.dart';
 import 'analyze_rule_exception.dart';
 import 'rule_preprocessor.dart';
+
+/// 最大 JS 递归深度（对齐 Android `evalJSCallCount > 16`）。
+const int kMaxEvalDepth = 16;
 
 /// AnalyzeRule 主类。
 ///
@@ -59,6 +71,19 @@ class AnalyzeRule {
 
   /// 是否强制 regex 模式（splitAnalyzeSourceRule allInOne=true 且规则以 : 开头时）。
   bool _isRegex = false;
+
+  /// 当前 JS/规则递归深度（对齐 Android `evalJSCallCount`）。
+  ///
+  /// 每次进入 `_evalJsAsync` / `_evalInnerRuleAsync` / `_applyPutMap` 递增，
+  /// 超过 [kMaxEvalDepth] 抛 AnalyzeRuleException。
+  /// 每次 getString/getStringList/getElement/getElements/evalJS 公开入口重置为 0。
+  int _evalDepth = 0;
+
+  /// 正在求值的 @put key 集合（自引用保护）。
+  ///
+  /// _applyPutMap 求值 value 时将 key 加入此集合；求值完成移除。
+  /// 若 value 中 `@get:{key}` 引用自身，get(key) 返回空字符串（未保存）。
+  final Set<String> _putEvaluating = <String>{};
 
   /// 获取当前上下文（E4 协议：E4 通过 context 读取 source/tag）。
   AnalyzeRuleContext get context => _context;
@@ -126,37 +151,44 @@ class AnalyzeRule {
     var result = mContent ?? _content;
     if (result == null) return '';
 
-    for (final seg in segments) {
-      final sourceRule = AnalyzeSourceRule(
-        seg.text,
-        isJsonContent: _isJsonContent,
-        isRegex: _isRegex,
-        forceMode: seg.kind == RuleSegmentKind.js
-            ? ParserMode.js
-            : seg.kind == RuleSegmentKind.webJs
-            ? ParserMode.webJs
-            : ParserMode.defaultMode,
-      );
+    final isTopLevel = _evalDepth == 0;
+    if (isTopLevel) _evalDepth = 0;
 
-      // @put:{...} 保存变量
-      _applyPutMap(sourceRule);
+    try {
+      for (final seg in segments) {
+        final sourceRule = AnalyzeSourceRule(
+          seg.text,
+          isJsonContent: _isJsonContent,
+          isRegex: _isRegex,
+          forceMode: seg.kind == RuleSegmentKind.js
+              ? ParserMode.js
+              : seg.kind == RuleSegmentKind.webJs
+              ? ParserMode.webJs
+              : ParserMode.defaultMode,
+        );
 
-      // makeUpRule：替换 @get/{{}}/$N
-      sourceRule.makeUpRule(
-        result,
-        evalJs: (jsExpr) => _evalJsSync(jsExpr, result),
-        getVariable: (key) => _context.variables.get(key),
-        evalInnerRule: (innerRule) => _evalInnerRuleSync(innerRule, result),
-      );
+        // @put:{...} 保存变量（value 通过 getString 求值）
+        await _applyPutMap(sourceRule);
 
-      final rule = sourceRule.rule;
-      if (rule.isNotEmpty || sourceRule.replaceRegex.isEmpty) {
-        result = await _dispatchRule(sourceRule, result, isUrl: isUrl);
+        // makeUpRule：替换 @get/{{}}/$N（异步，{{...}} JS 通过 ScriptEngine 执行）
+        await sourceRule.makeUpRule(
+          result,
+          evalJs: (jsExpr) => _evalJsAsyncForInline(jsExpr, result),
+          getVariable: (key) => _context.variables.get(key),
+          evalInnerRule: (innerRule) => _evalInnerRuleAsync(innerRule, result),
+        );
+
+        final rule = sourceRule.rule;
+        if (rule.isNotEmpty || sourceRule.replaceRegex.isEmpty) {
+          result = await _dispatchRule(sourceRule, result, isUrl: isUrl);
+        }
+
+        if (result != null && sourceRule.replaceRegex.isNotEmpty) {
+          result = applyReplaceRegex(result.toString(), sourceRule);
+        }
       }
-
-      if (result != null && sourceRule.replaceRegex.isNotEmpty) {
-        result = applyReplaceRegex(result.toString(), sourceRule);
-      }
+    } finally {
+      if (isTopLevel) _evalDepth = 0;
     }
 
     if (result == null) return '';
@@ -177,7 +209,10 @@ class AnalyzeRule {
 
   /// 获取字符串列表。
   ///
-  /// 对齐 Android `getStringList(ruleStr, mContent, isUrl)`。
+  /// 对齐 Android `getStringList(ruleStr, mContent, isUrl)`：
+  /// - parser 返回的 List 原样保留（包括含换行的元素）
+  /// - 仅当结果为 String 时 split('\n')（不过滤空字符串，对齐 Android）
+  /// - isUrl 时过滤空 URL + 去重
   Future<List<String>> getStringList(
     String? ruleStr, {
     Object? mContent,
@@ -191,51 +226,60 @@ class AnalyzeRule {
     var result = mContent ?? _content;
     if (result == null) return const <String>[];
 
-    for (final seg in segments) {
-      final sourceRule = AnalyzeSourceRule(
-        seg.text,
-        isJsonContent: _isJsonContent,
-        isRegex: _isRegex,
-        forceMode: seg.kind == RuleSegmentKind.js
-            ? ParserMode.js
-            : seg.kind == RuleSegmentKind.webJs
-            ? ParserMode.webJs
-            : ParserMode.defaultMode,
-      );
+    final isTopLevel = _evalDepth == 0;
+    if (isTopLevel) _evalDepth = 0;
 
-      _applyPutMap(sourceRule);
-      sourceRule.makeUpRule(
-        result,
-        evalJs: (jsExpr) => _evalJsSync(jsExpr, result),
-        getVariable: (key) => _context.variables.get(key),
-        evalInnerRule: (innerRule) => _evalInnerRuleSync(innerRule, result),
-      );
+    try {
+      for (final seg in segments) {
+        final sourceRule = AnalyzeSourceRule(
+          seg.text,
+          isJsonContent: _isJsonContent,
+          isRegex: _isRegex,
+          forceMode: seg.kind == RuleSegmentKind.js
+              ? ParserMode.js
+              : seg.kind == RuleSegmentKind.webJs
+              ? ParserMode.webJs
+              : ParserMode.defaultMode,
+        );
 
-      final rule = sourceRule.rule;
-      if (rule.isNotEmpty || sourceRule.replaceRegex.isEmpty) {
-        result = await _dispatchRuleForList(sourceRule, result, isUrl: isUrl);
+        await _applyPutMap(sourceRule);
+        await sourceRule.makeUpRule(
+          result,
+          evalJs: (jsExpr) => _evalJsAsyncForInline(jsExpr, result),
+          getVariable: (key) => _context.variables.get(key),
+          evalInnerRule: (innerRule) => _evalInnerRuleAsync(innerRule, result),
+        );
+
+        final rule = sourceRule.rule;
+        if (rule.isNotEmpty || sourceRule.replaceRegex.isEmpty) {
+          result = await _dispatchRuleForList(sourceRule, result, isUrl: isUrl);
+        }
+
+        if (result is List && sourceRule.replaceRegex.isNotEmpty) {
+          result = (result)
+              .map((o) => applyReplaceRegex(o.toString(), sourceRule))
+              .toList();
+        } else if (sourceRule.replaceRegex.isNotEmpty && result != null) {
+          result = applyReplaceRegex(result.toString(), sourceRule);
+        }
       }
-
-      if (result is List && sourceRule.replaceRegex.isNotEmpty) {
-        result = (result)
-            .map((o) => applyReplaceRegex(o.toString(), sourceRule))
-            .toList();
-      } else if (sourceRule.replaceRegex.isNotEmpty && result != null) {
-        result = applyReplaceRegex(result.toString(), sourceRule);
-      }
+    } finally {
+      if (isTopLevel) _evalDepth = 0;
     }
 
     if (result == null) return const <String>[];
 
-    // 字符串按 \n 切分（对齐 Android `result.split("\n")`）
+    // 对齐 Android：仅 String 结果 split('\n')，List 结果原样保留
     if (result is String) {
-      final list = result.split('\n').where((s) => s.isNotEmpty).toList();
+      // Android: result = result.split("\n")  （不过滤空字符串）
+      final list = result.split('\n');
       if (isUrl) {
         return _toAbsoluteUrls(list);
       }
       return list;
     }
     if (result is List) {
+      // List 结果原样保留（元素中的换行不被拆分）
       final list = result.map((e) => e?.toString() ?? '').toList();
       if (isUrl) {
         return _toAbsoluteUrls(list);
@@ -257,31 +301,38 @@ class AnalyzeRule {
     var result = _content;
     if (result == null) return null;
 
-    for (final seg in segments) {
-      final sourceRule = AnalyzeSourceRule(
-        seg.text,
-        isJsonContent: _isJsonContent,
-        isRegex: _isRegex,
-        forceMode: seg.kind == RuleSegmentKind.js
-            ? ParserMode.js
-            : seg.kind == RuleSegmentKind.webJs
-            ? ParserMode.webJs
-            : ParserMode.defaultMode,
-      );
+    final isTopLevel = _evalDepth == 0;
+    if (isTopLevel) _evalDepth = 0;
 
-      _applyPutMap(sourceRule);
-      sourceRule.makeUpRule(
-        result,
-        evalJs: (jsExpr) => _evalJsSync(jsExpr, result),
-        getVariable: (key) => _context.variables.get(key),
-        evalInnerRule: (innerRule) => _evalInnerRuleSync(innerRule, result),
-      );
+    try {
+      for (final seg in segments) {
+        final sourceRule = AnalyzeSourceRule(
+          seg.text,
+          isJsonContent: _isJsonContent,
+          isRegex: _isRegex,
+          forceMode: seg.kind == RuleSegmentKind.js
+              ? ParserMode.js
+              : seg.kind == RuleSegmentKind.webJs
+              ? ParserMode.webJs
+              : ParserMode.defaultMode,
+        );
 
-      result = await _dispatchRuleForElement(sourceRule, result);
+        await _applyPutMap(sourceRule);
+        await sourceRule.makeUpRule(
+          result,
+          evalJs: (jsExpr) => _evalJsAsyncForInline(jsExpr, result),
+          getVariable: (key) => _context.variables.get(key),
+          evalInnerRule: (innerRule) => _evalInnerRuleAsync(innerRule, result),
+        );
 
-      if (sourceRule.replaceRegex.isNotEmpty && result != null) {
-        result = applyReplaceRegex(result.toString(), sourceRule);
+        result = await _dispatchRuleForElement(sourceRule, result);
+
+        if (sourceRule.replaceRegex.isNotEmpty && result != null) {
+          result = applyReplaceRegex(result.toString(), sourceRule);
+        }
       }
+    } finally {
+      if (isTopLevel) _evalDepth = 0;
     }
     return result;
   }
@@ -298,27 +349,34 @@ class AnalyzeRule {
     var result = _content;
     if (result == null) return const <Object>[];
 
-    for (final seg in segments) {
-      final sourceRule = AnalyzeSourceRule(
-        seg.text,
-        isJsonContent: _isJsonContent,
-        isRegex: _isRegex,
-        forceMode: seg.kind == RuleSegmentKind.js
-            ? ParserMode.js
-            : seg.kind == RuleSegmentKind.webJs
-            ? ParserMode.webJs
-            : ParserMode.defaultMode,
-      );
+    final isTopLevel = _evalDepth == 0;
+    if (isTopLevel) _evalDepth = 0;
 
-      _applyPutMap(sourceRule);
-      sourceRule.makeUpRule(
-        result,
-        evalJs: (jsExpr) => _evalJsSync(jsExpr, result),
-        getVariable: (key) => _context.variables.get(key),
-        evalInnerRule: (innerRule) => _evalInnerRuleSync(innerRule, result),
-      );
+    try {
+      for (final seg in segments) {
+        final sourceRule = AnalyzeSourceRule(
+          seg.text,
+          isJsonContent: _isJsonContent,
+          isRegex: _isRegex,
+          forceMode: seg.kind == RuleSegmentKind.js
+              ? ParserMode.js
+              : seg.kind == RuleSegmentKind.webJs
+              ? ParserMode.webJs
+              : ParserMode.defaultMode,
+        );
 
-      result = await _dispatchRuleForElements(sourceRule, result);
+        await _applyPutMap(sourceRule);
+        await sourceRule.makeUpRule(
+          result,
+          evalJs: (jsExpr) => _evalJsAsyncForInline(jsExpr, result),
+          getVariable: (key) => _context.variables.get(key),
+          evalInnerRule: (innerRule) => _evalInnerRuleAsync(innerRule, result),
+        );
+
+        result = await _dispatchRuleForElements(sourceRule, result);
+      }
+    } finally {
+      if (isTopLevel) _evalDepth = 0;
     }
 
     if (result is List) {
@@ -341,41 +399,117 @@ class AnalyzeRule {
 
   /// 执行 JS（对齐 Android `evalJS(jsStr, result)`）。
   ///
-  /// F1 注入的 bindings（最小集）：
+  /// F1-fix 注入的 bindings（安全上下文）：
   /// - source：context.source（AnalyzeRuleSource）
+  /// - tag：context.tag
   /// - baseUrl：当前 baseUrl
+  /// - page：context.page
   /// - result：上一条规则结果
   /// - src：当前 content
-  /// - tag：context.tag
+  /// - variables：当前变量快照（local + initial，只读 Map）
   ///
   /// F1 不注入：java/cookie/cache/book/chapter/title/nextChapterUrl/rssArticle
   /// （这些需 E4-E7 JsExtensions 实现，F1 不实现）。
   Future<Object?> evalJS(String jsStr, {Object? result}) async {
-    return _evalJsAsync(jsStr, result ?? _content);
+    final isTopLevel = _evalDepth == 0;
+    try {
+      return await _evalJsAsync(jsStr, result ?? _content);
+    } finally {
+      if (isTopLevel) _evalDepth = 0;
+    }
   }
 
   // ============== 内部实现 ==============
 
   /// @put:{...} 保存变量（对齐 Android `putRule`）。
   ///
-  /// putMap 的 value 是规则字符串，需通过 getString 求值后保存。
-  void _applyPutMap(AnalyzeSourceRule sourceRule) {
+  /// 对每个 (key, value)：通过 `getString(value)` 求值后保存到 local variables。
+  /// - value 可以是规则字符串（@css:... / $.title / {{...}} JS 等）
+  /// - 自引用保护：key 加入 `_putEvaluating` 集合，value 中 `@get:{key}` 返回空
+  /// - 递归深度保护：通过 `_evalDepth` 限制
+  /// - 不写入全局单例，不修改 source.variableMap
+  Future<void> _applyPutMap(AnalyzeSourceRule sourceRule) async {
     for (final entry in sourceRule.putMap.entries) {
-      // 简化：直接保存规则字符串值（Android 会 getString 求值）
-      // F1 简化：若 value 不含规则前缀，直接保存；否则保存原值。
-      // 详见 known_differences.md [D84]。
-      _context.variables.put(entry.key, entry.value);
+      final key = entry.key;
+      final rawValue = entry.value;
+
+      // 自引用保护：若 key 正在求值，跳过并记录诊断
+      if (_putEvaluating.contains(key)) {
+        _context.diagnostics.log(
+          AnalyzeRuleDiagnostic(
+            stage: AnalyzeRuleStage.variableSubstitution,
+            level: AnalyzeRuleDiagnosticLevel.warning,
+            message: '@put 自引用检测：key=$key 已在求值中，跳过',
+            rule: rawValue,
+          ),
+        );
+        continue;
+      }
+
+      // 深度保护
+      if (_evalDepth >= kMaxEvalDepth) {
+        throw AnalyzeRuleException(
+          '@put 求值递归深度超限（>$kMaxEvalDepth）',
+          code: AnalyzeRuleErrorCode.invalidRule,
+          stage: AnalyzeRuleStage.variableSubstitution,
+          rule: rawValue,
+        );
+      }
+
+      _putEvaluating.add(key);
+      _evalDepth++;
+      try {
+        // 对齐 Android: put(key, getString(value))
+        // getString 使用 this._content（原始内容），不是中间 result
+        final evaluatedValue = await getString(rawValue);
+        _context.variables.put(key, evaluatedValue);
+      } catch (e, st) {
+        // 求值失败：归一化为 AnalyzeRuleException，不静默写入原始表达式
+        if (e is AnalyzeRuleException) {
+          throw AnalyzeRuleException(
+            '@put:{$key:...} value 求值失败: ${e.message}',
+            code: e.code,
+            stage: AnalyzeRuleStage.variableSubstitution,
+            cause: e.cause ?? e,
+            stackTrace: st,
+          );
+        }
+        throw AnalyzeRuleException(
+          '@put:{$key:...} value 求值失败: ${e.toString()}',
+          code: AnalyzeRuleErrorCode.invalidRule,
+          stage: AnalyzeRuleStage.variableSubstitution,
+          rule: rawValue,
+          cause: e,
+          stackTrace: st,
+        );
+      } finally {
+        _evalDepth--;
+        _putEvaluating.remove(key);
+      }
     }
   }
 
   /// 分发规则到 parser 或 ScriptEngine（getString 路径）。
+  ///
+  /// 对齐 Android `getString` 的 when 分支：
+  /// - WebJs → unsupportedRule
+  /// - Js → ScriptEngine.eval
+  /// - Json/XPath/Default → 对应 Parser
+  /// - Regex → 返回 rule 字符串本身（Android `else -> rule`）
+  ///
+  /// 空规则处理（对齐 Android `if (rule.isNotBlank() || replaceRegex.isEmpty())`）：
+  /// - rule 为空且 replaceRegex 非空 → 跳过 dispatch，返回 result（后续 replaceRegex 处理）
+  /// - 否则 → dispatch
   Future<Object?> _dispatchRule(
     AnalyzeSourceRule sourceRule,
     Object? result, {
     required bool isUrl,
   }) async {
     final rule = sourceRule.rule;
-    if (rule.isEmpty) return result;
+    // 对齐 Android: if (rule.isNotBlank() || sourceRule.replaceRegex.isEmpty())
+    if (rule.isEmpty && sourceRule.replaceRegex.isNotEmpty) {
+      return result;
+    }
 
     switch (sourceRule.mode) {
       case ParserMode.webJs:
@@ -388,10 +522,12 @@ class AnalyzeRule {
         );
       case ParserMode.js:
         return _evalJsAsync(rule, result);
+      case ParserMode.regex:
+        // 对齐 Android: else -> rule（Regex 模式返回 rule 字符串本身）
+        return rule;
       case ParserMode.json:
       case ParserMode.xpath:
       case ParserMode.defaultMode:
-      case ParserMode.regex:
         return _evalParserGetString(
           sourceRule.mode,
           rule,
@@ -402,13 +538,18 @@ class AnalyzeRule {
   }
 
   /// 分发规则到 parser 或 ScriptEngine（getStringList 路径）。
+  ///
+  /// 对齐 Android `getStringList` 的 when 分支：
+  /// - Regex 模式返回 rule 字符串本身（后续 split('\n') 处理）
   Future<Object?> _dispatchRuleForList(
     AnalyzeSourceRule sourceRule,
     Object? result, {
     required bool isUrl,
   }) async {
     final rule = sourceRule.rule;
-    if (rule.isEmpty) return result;
+    if (rule.isEmpty && sourceRule.replaceRegex.isNotEmpty) {
+      return result;
+    }
 
     switch (sourceRule.mode) {
       case ParserMode.webJs:
@@ -421,10 +562,12 @@ class AnalyzeRule {
         );
       case ParserMode.js:
         return _evalJsAsync(rule, result);
+      case ParserMode.regex:
+        // 对齐 Android: else -> rule（Regex 模式返回 rule 字符串本身）
+        return rule;
       case ParserMode.json:
       case ParserMode.xpath:
       case ParserMode.defaultMode:
-      case ParserMode.regex:
         return _evalParserGetStringList(sourceRule.mode, rule, result);
     }
   }
@@ -435,7 +578,9 @@ class AnalyzeRule {
     Object? result,
   ) async {
     final rule = sourceRule.rule;
-    if (rule.isEmpty) return result;
+    if (rule.isEmpty && sourceRule.replaceRegex.isNotEmpty) {
+      return result;
+    }
 
     switch (sourceRule.mode) {
       case ParserMode.webJs:
@@ -449,14 +594,9 @@ class AnalyzeRule {
       case ParserMode.js:
         return _evalJsAsync(rule, result);
       case ParserMode.regex:
-        // Android getElement 的 Regex 模式：splitNotBlank("&&")
-        // F1 简化：返回 regex 首个匹配
-        return _evalParserGetString(
-          ParserMode.regex,
-          rule,
-          result,
-          isUrl: false,
-        );
+        // Android getElement 的 Regex 模式：AnalyzeByRegex.getElement(result, rule.split("&&"))
+        // F1 使用 RegexParser
+        return _evalParserGetElement(ParserMode.regex, rule, result);
       case ParserMode.json:
       case ParserMode.xpath:
       case ParserMode.defaultMode:
@@ -470,7 +610,9 @@ class AnalyzeRule {
     Object? result,
   ) async {
     final rule = sourceRule.rule;
-    if (rule.isEmpty) return result;
+    if (rule.isEmpty && sourceRule.replaceRegex.isNotEmpty) {
+      return result;
+    }
 
     switch (sourceRule.mode) {
       case ParserMode.webJs:
@@ -594,38 +736,74 @@ class AnalyzeRule {
     return original;
   }
 
-  /// 同步 JS 求值（用于 makeUpRule 中的 {{...}} 替换）。
+  /// 异步 JS 求值（用于 makeUpRule 中 {{...}} 替换），返回字符串。
   ///
-  /// F1 的 ScriptEngine.eval 是 async，但 makeUpRule 是同步调用。
-  /// 为保持 makeUpRule 同步语义，F1 简化：
-  /// - 若 ScriptEngine 不可用或返回非字符串，返回空字符串。
-  /// - 完整异步 JS 求值由 getString/getElements 顶层 await 处理。
+  /// 对齐 Android `makeUpRule` 中 `evalJS(ruleParam[index], result)` 路径。
+  /// 结果归一化为字符串后替换回规则文本。
   ///
-  /// 详见 known_differences.md [D84]：makeUpRule 中的 {{...}} 不支持
-  /// 异步 JS（Android Rhino eval 是同步的，flutter_js eval 是 async）。
-  String _evalJsSync(String jsExpr, Object? result) {
-    // F1 简化：makeUpRule 中的 {{...}} 不执行真实 JS，仅返回空字符串。
-    // 真实 JS 求值由 getString/getElements 顶层的 AnalyzeSourceRule(mode=js) 处理。
-    // 这意味着 {{...}} 内嵌在规则字符串中时，F1 不会执行 JS。
-    // 详见 known_differences.md [D84]。
-    return '';
+  /// 递归深度保护：超过 [kMaxEvalDepth] 抛 AnalyzeRuleException。
+  Future<String> _evalJsAsyncForInline(String jsExpr, Object? result) async {
+    if (_evalDepth >= kMaxEvalDepth) {
+      throw AnalyzeRuleException(
+        'JS 递归深度超限（>$kMaxEvalDepth）',
+        code: AnalyzeRuleErrorCode.invalidRule,
+        stage: AnalyzeRuleStage.scriptEval,
+        mode: ParserMode.js.name,
+        rule: jsExpr,
+      );
+    }
+    _evalDepth++;
+    try {
+      final value = await _evalJsAsync(jsExpr, result);
+      return value?.toString() ?? '';
+    } finally {
+      _evalDepth--;
+    }
   }
 
-  /// 同步递归求值内部规则（{{@css:...}} 形式）。
-  String _evalInnerRuleSync(String innerRule, Object? result) {
-    // F1 简化：makeUpRule 中的内嵌规则不递归求值，返回原字符串。
-    // 详见 known_differences.md [D84]。
-    return innerRule;
+  /// 异步递归求值内部规则（{{@css:...}} / {{$.title}} / {{//div}} 形式）。
+  ///
+  /// 对齐 Android `makeUpRule` 中 `isRule(ruleParam[index])` 为 true 时
+  /// 调用 `getString(getOrCreateSingleSourceRule(ruleParam[index]))` 路径。
+  ///
+  /// 递归深度保护：超过 [kMaxEvalDepth] 抛 AnalyzeRuleException。
+  Future<String> _evalInnerRuleAsync(String innerRule, Object? result) async {
+    if (_evalDepth >= kMaxEvalDepth) {
+      throw AnalyzeRuleException(
+        '内嵌规则递归深度超限（>$kMaxEvalDepth）',
+        code: AnalyzeRuleErrorCode.invalidRule,
+        stage: AnalyzeRuleStage.preprocess,
+        rule: innerRule,
+      );
+    }
+    _evalDepth++;
+    try {
+      // 对齐 Android: getString(getOrCreateSingleSourceRule(ruleParam[index]))
+      // 内嵌规则使用当前 result 作为内容
+      return await getString(innerRule, mContent: result);
+    } finally {
+      _evalDepth--;
+    }
   }
 
-  /// 异步 JS 求值（用于 AnalyzeSourceRule.mode == js 的顶层求值）。
+  /// 异步 JS 求值（用于 AnalyzeSourceRule.mode == js 的顶层求值 + {{...}} 内嵌）。
+  ///
+  /// 注入安全 bindings（不注入 java/cookie/cache/book/chapter 等）：
+  /// - source / tag / baseUrl / page / result / src / variables
+  ///
+  /// 错误分类：
+  /// - ScriptResult.isFailure → scriptError（JS syntax/runtime/timeout/compilation）
+  /// - catch (e) 引擎不可用（StateError/MissingPluginException/NotImplementedError）→ runtimeUnavailable
+  /// - catch (e) 其他 → scriptError（保守归类为 JS 执行失败）
   Future<Object?> _evalJsAsync(String jsStr, Object? result) async {
     final bindings = <String, Object?>{
       'source': _context.source,
+      'tag': _context.tag,
       'baseUrl': baseUrl,
+      'page': _context.page,
       'result': result,
       'src': _content,
-      'tag': _context.tag,
+      'variables': _context.variables.snapshot(),
     };
 
     try {
@@ -634,6 +812,7 @@ class AnalyzeRule {
         bindings: bindings,
       );
       if (scriptResult.isFailure) {
+        // JS 执行失败（syntax/runtime/timeout/compilation）→ scriptError
         throw AnalyzeRuleException(
           'JS 执行失败: ${scriptResult.error?.message ?? "unknown"}',
           code: AnalyzeRuleErrorCode.scriptError,
@@ -647,9 +826,18 @@ class AnalyzeRule {
     } on AnalyzeRuleException {
       rethrow;
     } catch (e, st) {
+      // 引擎不可用 vs JS 执行失败
+      // StateError: 引擎未初始化（"Bad state: ..."）
+      // UnimplementedError: 引擎 API 未实现
+      // 其他异常：保守归类为 JS 执行失败（scriptError）
+      final isRuntimeUnavailable = e is StateError || e is UnimplementedError;
       throw AnalyzeRuleException(
-        'ScriptEngine 调用异常: ${e.toString()}',
-        code: AnalyzeRuleErrorCode.runtimeUnavailable,
+        isRuntimeUnavailable
+            ? 'ScriptEngine runtime 不可用: ${e.toString()}'
+            : 'ScriptEngine 执行异常: ${e.toString()}',
+        code: isRuntimeUnavailable
+            ? AnalyzeRuleErrorCode.runtimeUnavailable
+            : AnalyzeRuleErrorCode.scriptError,
         stage: AnalyzeRuleStage.scriptEval,
         mode: ParserMode.js.name,
         rule: jsStr,

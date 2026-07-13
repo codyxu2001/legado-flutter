@@ -692,12 +692,12 @@ D01 Cronet、D02 Firebase 桌面、D03 QS 磁贴、D04 S Pen、D05 电池白名�
 - 降级/替代方案：later 批次补 TTF 解析库 + LibArchiveUtils。
 - 状态：已确认（E3 实现）。
 
-### [D84] F1 AnalyzeRule 规则预处理简化
-- 差异点：F1 AnalyzeRule 规则预处理与原 Android 存在以下简化：
+### [D84] F1 AnalyzeRule 规则预处理简化（F1-fix 部分修复）
+- 差异点：F1 AnalyzeRule 规则预处理与原 Android 存在以下差异（F1-fix 已修复 #2、#3、#4，其余保留）：
   1. **JS_PATTERN / WebJS_PATTERN 切分**：Android 使用两个 Matcher 顺序扫描；F1 先全切 JS_PATTERN，再在 plain 段中切 WebJS_PATTERN。同时出现两种 JS 块的混合规则切分顺序可能不同（实际书源极少同时使用）。
-  2. **@put:{...} value 求值**：Android 对 @put:{...} 的 value 调用 `getString(value)` 求值后保存；F1 直接保存规则字符串值（不求值）。
-  3. **{{...}} 内嵌 JS**：Android Rhino eval 是同步的，makeUpRule 中直接执行；Dart flutter_js eval 是 async，makeUpRule 是同步调用。F1 简化为 makeUpRule 中的 {{...}} 不执行 JS（返回空字符串）。顶层 `<js>...</js>` / `@js:...` 段的 JS 正常异步执行。
-  4. **{{@css:...}} 内嵌规则**：Android makeUpRule 中对 {{...}} 内为规则的场景递归求值；F1 简化为返回原字符串（不递归）。
+  2. ~~**@put:{...} value 求值**~~ **[F1-fix 已修复]**：Android 对 @put:{...} 的 value 调用 `getString(value)` 求值后保存；F1-fix 已对齐：_applyPutMap 改为 async，对 value 执行 getString 求值后写入 local variables。支持 value 引用 @get:{key} 和 {{...}} JS 块。剩余差异：Android 可写入 source.variableMap（全局），F1-fix 仅写入实例 local variables（实例隔离）。
+  3. ~~**{{...}} 内嵌 JS**~~ **[F1-fix 已修复]**：Android Rhino eval 是同步的，makeUpRule 中直接执行；Dart flutter_js eval 是 async。F1-fix 已将 makeUpRule 改为 Future<void>，回调 evalJs/evalInnerRule 均为异步。支持多个 {{...}} 块按顺序执行，注入安全上下文（source/tag/baseUrl/page/result/src/variables）。剩余差异：Android {{...}} 可嵌套，F1 regex 非贪婪匹配不支持嵌套。
+  4. ~~**{{@css:...}} 内嵌规则**~~ **[F1-fix 已修复]**：Android makeUpRule 中对 {{...}} 内为规则的场景递归求值；F1-fix 已实现 _evalInnerRuleAsync 递归求值，通过 kMaxEvalDepth(16) 防止无限递归。
   5. **$N 占位符**：Android 使用 `chompCodeBalanced` 处理引号/括号嵌套；F1 使用 RegExp `\$\d{1,2}` 简单匹配。
   6. **## 切分顺序**：Android splitRegex 先匹配 $N 再按 ## 切分；F1 先按 ## 切分，前半部分再按 $N 切分。对包含 $N 和 ## 的复杂规则，切分结果可能不同。
   7. **HTML4 反转义**：Android 使用 `StringEscapeUtils.unescapeHtml4`（完整 HTML4 实体表）；F1 简化为仅处理 6 个常见实体（&amp; &lt; &gt; &quot; &#39; &nbsp;）。
@@ -705,7 +705,9 @@ D01 Cronet、D02 Firebase 桌面、D03 QS 磁贴、D04 S Pen、D05 电池白名�
   9. **规则缓存**：Android 缓存 stringRuleCache / scriptCache / regexCache；F1 不缓存（每次重新解析）。
   10. **redirectUrl**：Android 支持 redirectUrl 跨域重定向；F1 不实现。
   11. **SourceRule 命名**：Android `AnalyzeRule.SourceRule` 内部类；F1 命名为 `AnalyzeSourceRule` 以避免与 `parser/jsoup_parser.dart` 的 `SourceRule` 冲突。
+  12. **@put JSON 转义**：Android 支持嵌套 @put（value 中包含 @put 的 JSON 转义）；F1-fix 的 _putPattern `.*?"\}` 不支持 JSON 转义中的 `"}`，嵌套 @put 的 value 会解析失败。
+  13. **getStringList Regex 模式** **[F1-fix 已修复]**：Android getStringList 中 Regex 模式走 `else -> rule`（返回规则字符串本身），然后 split('\n')；F1-fix 已对齐：_dispatchRuleForList 中 regex 模式返回 rule 字符串本身，然后 split('\n') 不过滤空字符串。
 - 影响平台：五平台
-- 影响：F1 可解析大多数常见书源规则，但含 {{...}} 内嵌 JS、@put 求值、复杂 $N + ## 组合的规则可能行为不一致。
-- 降级/替代方案：F2-F8 或 E8 补齐 {{...}} 异步 JS 求值；F8 调试链路验证差异。
-- 状态：已确认（F1 实现，需 F2-F8 + E4-E7 持续验证）。
+- 影响：F1-fix 可解析大多数常见书源规则（含 {{...}} 内嵌 JS、@put 求值），但嵌套 {{...}}、嵌套 @put JSON 转义、复杂 $N + ## 组合的规则可能行为不一致。
+- 降级/替代方案：F8 调试链路验证差异；嵌套 {{...}} 需重构 regex 为 balanced matcher。
+- 状态：部分修复（F1-fix 修复 #2/#3/#4/#13；#1/#5/#6/#7/#8/#9/#10/#11/#12 保留，需 F2-F8 + E4-E7 持续验证）。

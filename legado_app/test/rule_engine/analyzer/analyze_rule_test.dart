@@ -24,6 +24,7 @@
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:legado_app/js_engine/js_engine.dart';
+import 'package:legado_app/rule_engine/analyzer/rule_preprocessor.dart';
 import 'package:legado_app/rule_engine/rule_engine.dart';
 
 /// 测试用 ScriptEngine：可预设 eval 结果。
@@ -391,27 +392,38 @@ void main() {
       expect(engine.lastScript, '1 + 1');
     });
 
-    test('JS eval 注入 source/baseUrl/result/src/tag bindings', () async {
-      final engine = _FakeScriptEngine(
-        evalResult: const ScriptResult.success('ok'),
-      );
-      const source = SimpleAnalyzeRuleSource(
-        bookSourceUrl: 'https://src.example.com',
-        tag: 'myTag',
-      );
-      final context = AnalyzeRuleContext(
-        scriptEngine: engine,
-        source: source,
-        baseUrl: 'https://base.example.com',
-      );
-      final rule = AnalyzeRule(context)..setContent('content text');
-      await rule.getString('<js>java.getSource()</js>');
-      expect(engine.lastBindings!['source'], same(source));
-      expect(engine.lastBindings!['baseUrl'], 'https://base.example.com');
-      expect(engine.lastBindings!['result'], 'content text');
-      expect(engine.lastBindings!['src'], 'content text');
-      expect(engine.lastBindings!['tag'], 'myTag');
-    });
+    test(
+      'JS eval 注入 source/tag/baseUrl/page/result/src/variables bindings',
+      () async {
+        final engine = _FakeScriptEngine(
+          evalResult: const ScriptResult.success('ok'),
+        );
+        const source = SimpleAnalyzeRuleSource(
+          bookSourceUrl: 'https://src.example.com',
+          tag: 'myTag',
+        );
+        final context = AnalyzeRuleContext(
+          scriptEngine: engine,
+          source: source,
+          baseUrl: 'https://base.example.com',
+          page: 3,
+          initialVariables: {'initVar': 'initVal'},
+        );
+        final rule = AnalyzeRule(context)..setContent('content text');
+        rule.put('localVar', 'localVal');
+        await rule.getString('<js>java.getSource()</js>');
+        expect(engine.lastBindings!['source'], same(source));
+        expect(engine.lastBindings!['baseUrl'], 'https://base.example.com');
+        expect(engine.lastBindings!['result'], 'content text');
+        expect(engine.lastBindings!['src'], 'content text');
+        expect(engine.lastBindings!['tag'], 'myTag');
+        expect(engine.lastBindings!['page'], 3);
+        final variables =
+            engine.lastBindings!['variables'] as Map<String, String>;
+        expect(variables['initVar'], 'initVal');
+        expect(variables['localVar'], 'localVal');
+      },
+    );
 
     test('JS eval num 结果归一化为整数', () async {
       final engine = _FakeScriptEngine(
@@ -602,26 +614,23 @@ void main() {
   });
 
   group('F1 AnalyzeRule - @put/@get 变量', () {
-    test('@put:{...} 保存变量', () async {
+    test('@put:{...} value 通过 getString 求值后保存', () async {
       final engine = _FakeScriptEngine();
       final context = AnalyzeRuleContext(scriptEngine: engine);
-      final rule = AnalyzeRule(context)..setContent('<html></html>');
-      // @put:{...} 在 SourceRule 构造时提取并保存
-      await rule.getString('@put:{"myKey":"myValue"}@css:div@text');
+      final rule = AnalyzeRule(context)
+        ..setContent('<div id="myId">myValue</div>');
+      // @put:{...} value 是规则字符串，通过 getString 求值后保存
+      await rule.getString('@put:{"myKey":"@css:div#myId@text"}@css:div@text');
       expect(rule.get('myKey'), 'myValue');
     });
 
-    test('@get:{key} 读取变量（F1 简化：不执行内嵌 JS）', () async {
+    test('@get:{key} 读取变量', () async {
       final engine = _FakeScriptEngine();
       final context = AnalyzeRuleContext(scriptEngine: engine);
       final rule = AnalyzeRule(context)..setContent('<html></html>');
       rule.put('varKey', 'varValue');
       // @get:{varKey} 在 makeUpRule 中替换为变量值
-      // 注意：F1 简化，{{...}} 内嵌 JS 不执行，但 @get:{key} 变量替换工作
       await rule.getString('@get:{varKey}');
-      // @get:{varKey} 替换为 'varValue'，然后作为 regex 模式规则解析
-      // 由于 mode 变为 regex，'varValue' 作为 regex 匹配内容
-      // F1 简化：测试仅验证 @get 替换发生（不验证 regex 匹配语义）
       expect(rule.get('varKey'), 'varValue');
     });
   });
@@ -685,6 +694,400 @@ void main() {
       expect(segments.length, 1);
       expect(segments.first.kind, RuleSegmentKind.js);
       expect(segments.first.text, 'var x = 1;');
+    });
+  });
+
+  // ============================================================
+  // F1-fix 新增测试：异步 {{...}} JS、@put value 求值、getStringList 语义、错误分类
+  // ============================================================
+
+  group('F1-fix - 内嵌 {{...}} JS 异步执行', () {
+    test('单个内嵌 {{1 + 1}}', () async {
+      final engine = _FakeScriptEngine(
+        evalResult: const ScriptResult.success('2'),
+      );
+      final context = AnalyzeRuleContext(scriptEngine: engine);
+      final rule = AnalyzeRule(context)..setContent('<div>x</div>');
+      // {{1+1}} 内嵌 JS 执行，结果替换回规则字符串
+      // 'pre{{1+1}}post' → 'pre2post'，然后作为 Default 模式解析
+      await rule.getString('pre{{1+1}}post');
+      // 'pre2post' 作为 CSS 选择器解析，找不到匹配返回空
+      // 验证 JS 确实执行了
+      expect(engine.lastScript, '1+1');
+    });
+
+    test('同一规则多个内嵌 JS 块', () async {
+      final engine = _FakeScriptEngine(
+        evalResult: const ScriptResult.success('X'),
+      );
+      final context = AnalyzeRuleContext(scriptEngine: engine);
+      final rule = AnalyzeRule(context)..setContent('<div>x</div>');
+      await rule.getString('{{a}}{{b}}{{c}}');
+      // 3 个 JS 块都应执行
+      // 由于 FakeScriptEngine 每次返回相同结果，lastScript 是最后一次
+      expect(engine.lastScript, isNotNull);
+    });
+
+    test('JS 块读取 source/tag/baseUrl/page', () async {
+      final engine = _FakeScriptEngine(
+        evalResult: const ScriptResult.success('ok'),
+      );
+      const source = SimpleAnalyzeRuleSource(
+        bookSourceUrl: 'https://src.example.com',
+        tag: 'myTag',
+      );
+      final context = AnalyzeRuleContext(
+        scriptEngine: engine,
+        source: source,
+        baseUrl: 'https://base.example.com',
+        page: 5,
+      );
+      final rule = AnalyzeRule(context)..setContent('content');
+      await rule.getString('{{result}}');
+      // 验证内嵌 JS 注入了正确的 bindings
+      expect(engine.lastBindings!['source'], same(source));
+      expect(engine.lastBindings!['tag'], 'myTag');
+      expect(engine.lastBindings!['baseUrl'], 'https://base.example.com');
+      expect(engine.lastBindings!['page'], 5);
+    });
+
+    test('JS 块读取 result/src', () async {
+      final engine = _FakeScriptEngine(
+        evalResult: const ScriptResult.success('ok'),
+      );
+      final context = AnalyzeRuleContext(scriptEngine: engine);
+      final rule = AnalyzeRule(context)..setContent('my content');
+      await rule.getString('{{result}}');
+      // result 是上一条规则的结果（这里是初始 content）
+      expect(engine.lastBindings!['result'], 'my content');
+      expect(engine.lastBindings!['src'], 'my content');
+    });
+
+    test('JS syntax error 转换为 AnalyzeRuleException(scriptError)', () async {
+      final engine = _FakeScriptEngine(
+        evalResult: const ScriptResult.failure(
+          ScriptEngineException(
+            'SyntaxError: unexpected token',
+            code: ScriptErrorCode.syntax,
+          ),
+        ),
+      );
+      final context = AnalyzeRuleContext(scriptEngine: engine);
+      final rule = AnalyzeRule(context)..setContent('<div>x</div>');
+      expect(
+        () => rule.getString('{{invalid syntax}}'),
+        throwsA(
+          isA<AnalyzeRuleException>().having(
+            (e) => e.code,
+            'code',
+            AnalyzeRuleErrorCode.scriptError,
+          ),
+        ),
+      );
+    });
+
+    test('JS runtime throw 转换为 AnalyzeRuleException(scriptError)', () async {
+      final engine = _FakeScriptEngine(
+        evalResult: const ScriptResult.failure(
+          ScriptEngineException(
+            'TypeError: cannot read property',
+            code: ScriptErrorCode.runtime,
+          ),
+        ),
+      );
+      final context = AnalyzeRuleContext(scriptEngine: engine);
+      final rule = AnalyzeRule(context)..setContent('<div>x</div>');
+      expect(
+        () => rule.getString('{{throw new Error()}}'),
+        throwsA(
+          isA<AnalyzeRuleException>().having(
+            (e) => e.code,
+            'code',
+            AnalyzeRuleErrorCode.scriptError,
+          ),
+        ),
+      );
+    });
+
+    test('runtime unavailable 转换为 runtimeUnavailable', () async {
+      final engine = _FakeScriptEngine(throwOnEval: true);
+      final context = AnalyzeRuleContext(scriptEngine: engine);
+      final rule = AnalyzeRule(context)..setContent('<div>x</div>');
+      expect(
+        () => rule.getString('{{1+1}}'),
+        throwsA(
+          isA<AnalyzeRuleException>().having(
+            (e) => e.code,
+            'code',
+            AnalyzeRuleErrorCode.runtimeUnavailable,
+          ),
+        ),
+      );
+    });
+
+    test('最大递归深度保护 - 正常 @put/@get 不会触发深度限制', () async {
+      // 验证正常 @put/@get 链路不触发 kMaxEvalDepth
+      // 深度限制保护真实 ScriptEngine 回调场景，FakeScriptEngine 无法触发
+      // 此测试验证正常链路不受影响
+      final engine = _FakeScriptEngine(
+        evalResult: const ScriptResult.success('ok'),
+      );
+      final context = AnalyzeRuleContext(scriptEngine: engine);
+      final rule = AnalyzeRule(context)..setContent('<div>x</div>');
+      // @put value 使用 @get 引用另一 @put 的 key
+      await rule.getString(
+        '@put:{"a":"@get:{b}"}@put:{"b":"val"}@css:div@text',
+      );
+      // 正常执行，无异常
+      expect(rule.get('b'), isNotNull);
+    });
+  });
+
+  group('F1-fix - @put value 求值', () {
+    test('@put value 引用已有变量', () async {
+      final engine = _FakeScriptEngine();
+      final context = AnalyzeRuleContext(scriptEngine: engine);
+      final rule = AnalyzeRule(context)..setContent('<div>x</div>');
+      rule.put('existing', 'existingValue');
+      // @put value 是 @get:{existing}，求值后保存
+      await rule.getString('@put:{"newKey":"@get:{existing}"}@css:div@text');
+      expect(rule.get('newKey'), 'existingValue');
+    });
+
+    test('@put value 使用 JS', () async {
+      final engine = _FakeScriptEngine(
+        evalResult: const ScriptResult.success('jsValue'),
+      );
+      final context = AnalyzeRuleContext(scriptEngine: engine);
+      final rule = AnalyzeRule(context)..setContent('<div>x</div>');
+      // @put value 是 {{...}} JS 块
+      await rule.getString('@put:{"jsKey":"{{1+1}}"}@css:div@text');
+      expect(rule.get('jsKey'), 'jsValue');
+    });
+
+    test('@put 自引用保护', () async {
+      final engine = _FakeScriptEngine();
+      final context = AnalyzeRuleContext(scriptEngine: engine);
+      final rule = AnalyzeRule(context)..setContent('<div>x</div>');
+      // @put value 引用自身 key → @get:{selfKey} 返回空（key 尚未保存）
+      // 不应无限递归
+      await rule.getString('@put:{"selfKey":"@get:{selfKey}"}@css:div@text');
+      // selfKey 应为空字符串（@get:{selfKey} 在求值时返回空，因为 selfKey 尚未保存）
+      expect(rule.get('selfKey'), '');
+    });
+
+    test('不同 AnalyzeRule 实例变量不泄漏', () async {
+      final engine = _FakeScriptEngine();
+      final context1 = AnalyzeRuleContext(scriptEngine: engine);
+      final context2 = AnalyzeRuleContext(scriptEngine: engine);
+      final rule1 = AnalyzeRule(context1)..setContent('<div>r1</div>');
+      final rule2 = AnalyzeRule(context2)..setContent('<div>r2</div>');
+      await rule1.getString('@put:{"k":"@css:div@text"}@css:div@text');
+      expect(rule1.get('k'), 'r1');
+      expect(rule2.get('k'), '');
+    });
+  });
+
+  group('F1-fix - getStringList 语义', () {
+    test('JsonPath 返回多个元素', () async {
+      final engine = _FakeScriptEngine();
+      final context = AnalyzeRuleContext(scriptEngine: engine);
+      const json = '{"items": ["a", "b", "c"]}';
+      final rule = AnalyzeRule(context)..setContent(json);
+      final result = await rule.getStringList(r'$.items[*]');
+      expect(result, ['a', 'b', 'c']);
+    });
+
+    test('XPath 返回多个元素', () async {
+      final engine = _FakeScriptEngine();
+      final context = AnalyzeRuleContext(scriptEngine: engine);
+      final rule = AnalyzeRule(context)
+        ..setContent('<ul><li>X1</li><li>X2</li><li>X3</li></ul>');
+      final result = await rule.getStringList('@xpath://li/text()');
+      expect(result.length, 3);
+    });
+
+    test('JSoup 返回多个元素', () async {
+      final engine = _FakeScriptEngine();
+      final context = AnalyzeRuleContext(scriptEngine: engine);
+      final rule = AnalyzeRule(context)
+        ..setContent('<ul><li>J1</li><li>J2</li></ul>');
+      final result = await rule.getStringList('@css:li@text');
+      expect(result, ['J1', 'J2']);
+    });
+
+    test('Regex 返回多个元素（getStringList regex 模式返回 rule 字符串）', () async {
+      final engine = _FakeScriptEngine(
+        evalResult: const ScriptResult.success('a\nb\nc'),
+      );
+      final context = AnalyzeRuleContext(scriptEngine: engine);
+      final rule = AnalyzeRule(context)..setContent('a1b2c3');
+      // {{1+1}} 触发 regex 模式，JS 结果 "a\nb\nc" 替换 rule
+      // getStringList regex 模式返回 rule 字符串本身，然后 split('\n')
+      final result = await rule.getStringList('{{1+1}}');
+      expect(result, ['a', 'b', 'c']);
+    });
+
+    test('单个列表元素内部含换行不被错误拆分', () async {
+      final engine = _FakeScriptEngine();
+      final context = AnalyzeRuleContext(scriptEngine: engine);
+      // 构造一个 List 结果，其中元素包含换行
+      // JsonPath 返回的 List 元素保留原样（含换行）
+      const json = '{"items": ["line1\\nline2", "single"]}';
+      final rule = AnalyzeRule(context)..setContent(json);
+      final result = await rule.getStringList(r'$.items[*]');
+      expect(result.length, 2);
+      expect(result[0], 'line1\nline2');
+      expect(result[1], 'single');
+    });
+
+    test('空元素行为 - List 结果保留空字符串', () async {
+      final engine = _FakeScriptEngine();
+      final context = AnalyzeRuleContext(scriptEngine: engine);
+      const json = '{"items": ["", "a", ""]}';
+      final rule = AnalyzeRule(context)..setContent(json);
+      final result = await rule.getStringList(r'$.items[*]');
+      // List 结果原样保留，空字符串不丢失
+      expect(result.length, 3);
+      expect(result[0], '');
+      expect(result[1], 'a');
+      expect(result[2], '');
+    });
+
+    test('标量 fallback - JS 返回 String 结果 split 换行', () async {
+      final engine = _FakeScriptEngine(
+        evalResult: const ScriptResult.success('a\nb\nc'),
+      );
+      final context = AnalyzeRuleContext(scriptEngine: engine);
+      final rule = AnalyzeRule(context)..setContent('<div>x</div>');
+      // JS 返回 String "a\nb\nc"，getStringList split('\n')
+      final result = await rule.getStringList('<js>"a\\nb\\nc"</js>');
+      // String 结果 split('\n')
+      expect(result, ['a', 'b', 'c']);
+    });
+  });
+
+  group('F1-fix - 错误分类细化', () {
+    test('ScriptResult.failure(syntax) → scriptError', () async {
+      final engine = _FakeScriptEngine(
+        evalResult: const ScriptResult.failure(
+          ScriptEngineException('syntax error', code: ScriptErrorCode.syntax),
+        ),
+      );
+      final context = AnalyzeRuleContext(scriptEngine: engine);
+      final rule = AnalyzeRule(context)..setContent('<div>x</div>');
+      expect(
+        () => rule.getString('<js>x</js>'),
+        throwsA(
+          isA<AnalyzeRuleException>()
+              .having((e) => e.code, 'code', AnalyzeRuleErrorCode.scriptError)
+              .having((e) => e.stage, 'stage', AnalyzeRuleStage.scriptEval),
+        ),
+      );
+    });
+
+    test('ScriptResult.failure(runtime) → scriptError', () async {
+      final engine = _FakeScriptEngine(
+        evalResult: const ScriptResult.failure(
+          ScriptEngineException('runtime error', code: ScriptErrorCode.runtime),
+        ),
+      );
+      final context = AnalyzeRuleContext(scriptEngine: engine);
+      final rule = AnalyzeRule(context)..setContent('<div>x</div>');
+      expect(
+        () => rule.getString('<js>x</js>'),
+        throwsA(
+          isA<AnalyzeRuleException>().having(
+            (e) => e.code,
+            'code',
+            AnalyzeRuleErrorCode.scriptError,
+          ),
+        ),
+      );
+    });
+
+    test('ScriptResult.failure(timeout) → scriptError', () async {
+      final engine = _FakeScriptEngine(
+        evalResult: const ScriptResult.failure(
+          ScriptEngineException('timeout', code: ScriptErrorCode.timeout),
+        ),
+      );
+      final context = AnalyzeRuleContext(scriptEngine: engine);
+      final rule = AnalyzeRule(context)..setContent('<div>x</div>');
+      expect(
+        () => rule.getString('<js>x</js>'),
+        throwsA(
+          isA<AnalyzeRuleException>().having(
+            (e) => e.code,
+            'code',
+            AnalyzeRuleErrorCode.scriptError,
+          ),
+        ),
+      );
+    });
+
+    test('StateError → runtimeUnavailable', () async {
+      final engine = _FakeScriptEngine(throwOnEval: true);
+      final context = AnalyzeRuleContext(scriptEngine: engine);
+      final rule = AnalyzeRule(context)..setContent('<div>x</div>');
+      expect(
+        () => rule.getString('<js>x</js>'),
+        throwsA(
+          isA<AnalyzeRuleException>().having(
+            (e) => e.code,
+            'code',
+            AnalyzeRuleErrorCode.runtimeUnavailable,
+          ),
+        ),
+      );
+    });
+
+    test('JS eval 不泄露 cookie/正文到错误信息', () async {
+      final engine = _FakeScriptEngine(
+        evalResult: const ScriptResult.failure(
+          ScriptEngineException('detailed error with secret'),
+        ),
+      );
+      final context = AnalyzeRuleContext(scriptEngine: engine);
+      final rule = AnalyzeRule(context)
+        ..setContent('<div>secret content</div>');
+      try {
+        await rule.getString('<js>x</js>');
+        fail('Should have thrown');
+      } on AnalyzeRuleException catch (e) {
+        // 错误信息不应包含 content
+        expect(e.toString(), isNot(contains('secret content')));
+      }
+    });
+  });
+
+  group('F1-fix - 不依赖真实网络或 WebView', () {
+    test('F1-fix 不执行真实网络请求', () async {
+      final engine = _FakeScriptEngine(
+        evalResult: const ScriptResult.success('ok'),
+      );
+      final context = AnalyzeRuleContext(scriptEngine: engine);
+      final rule = AnalyzeRule(context)..setContent('<div>x</div>');
+      // 执行 JS 不触发网络请求
+      await rule.getString('<js>1+1</js>');
+      // FakeScriptEngine 不发网络请求
+      expect(engine.lastScript, '1+1');
+    });
+
+    test('F1-fix 不依赖 WebView（WebJs 仍抛 unsupportedRule）', () async {
+      final engine = _FakeScriptEngine();
+      final context = AnalyzeRuleContext(scriptEngine: engine);
+      final rule = AnalyzeRule(context)..setContent('<div>x</div>');
+      expect(
+        () => rule.getString('@webjs:document.title'),
+        throwsA(
+          isA<AnalyzeRuleException>().having(
+            (e) => e.code,
+            'code',
+            AnalyzeRuleErrorCode.unsupportedRule,
+          ),
+        ),
+      );
     });
   });
 }

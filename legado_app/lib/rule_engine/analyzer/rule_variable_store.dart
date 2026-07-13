@@ -75,4 +75,13 @@ class RuleVariableStore {
 
   /// 当前局部变量数量（测试用）。
   int get localCount => _local.length;
+
+  /// 合并快照（local 覆盖 initial），用于 JS bindings 注入。
+  ///
+  /// 返回新的可变 Map，调用方可安全修改。
+  Map<String, String> snapshot() {
+    final result = Map<String, String>.from(_initial);
+    result.addAll(_local);
+    return result;
+  }
 }
