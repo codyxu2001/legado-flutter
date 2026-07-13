@@ -1,8 +1,15 @@
 import 'package:dio/dio.dart';
 import 'package:get_it/get_it.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../data/database/app_database.dart';
 import '../../data/database/database_connection.dart';
+import '../../data/prefs/app_config.dart';
+import '../../data/prefs/flutter_secure_settings_store.dart';
+import '../../data/prefs/secure_settings_store.dart';
+import '../../data/prefs/settings_store.dart';
+import '../../data/prefs/shared_preferences_settings_store.dart';
+import '../../data/prefs/theme_store.dart';
 import '../../js_engine/script_engine.dart';
 import '../../js_engine/script_engine_factory.dart';
 import '../../network/cookie/cookie.dart';
@@ -133,6 +140,29 @@ Future<void> configureDependencies() async {
     const factory = ScriptEngineFactory();
     getIt.registerFactory<ScriptEngine>(
       () => factory.create(mode: ScriptEngineMode.auto),
+    );
+  }
+  // C10: 设置持久化层
+  if (!getIt.isRegistered<SettingsStore>()) {
+    final prefs = await SharedPreferences.getInstance();
+    getIt.registerSingleton<SettingsStore>(
+      SharedPreferencesSettingsStore(prefs),
+    );
+  }
+  if (!getIt.isRegistered<SecureSettingsStore>()) {
+    getIt.registerSingleton<SecureSettingsStore>(FlutterSecureSettingsStore());
+  }
+  if (!getIt.isRegistered<AppConfig>()) {
+    getIt.registerSingleton<AppConfig>(
+      AppConfig(
+        settings: getIt<SettingsStore>(),
+        secure: getIt<SecureSettingsStore>(),
+      ),
+    );
+  }
+  if (!getIt.isRegistered<ThemeStore>()) {
+    getIt.registerSingleton<ThemeStore>(
+      ThemeStore(settings: getIt<SettingsStore>()),
     );
   }
 }

@@ -301,3 +301,24 @@ R2 Cronet（待确认书源依赖度，默认退化 dio）、R6 前台服务/保
 - 五平台：五平台（仅导入逻辑）
 - 缓解：C9-fix3 测试覆盖了字段映射、无阅读数据跳过、重复导入幂等、目标更新保护、无效索引 warning。不完整的字段记录在 D101。
 - 状态：已确认（C9-fix3 实现，低风险，字段丢失已文档化）。
+
+### R38. flutter_secure_storage Linux libsecret 系统依赖（C10）
+- 描述：C10 敏感配置（WebDAV 密码）使用 `flutter_secure_storage` 9.2.2 持久化。Linux 后端依赖 libsecret：编译期需 `libsecret-1-dev`，运行期需 `gnome-keyring` 或 `kwalletd5` 服务。当前 Linux 开发环境未确认是否已安装这些系统依赖，且不擅自 sudo 安装（硬规则）。
+- 影响：Linux 桌面用户若无 keyring 服务，WebDAV 密码无法持久化，WebDAV 备份/同步功能不可用。Android/iOS/Windows/macOS 不受影响（平台原生 keychain/DPAPI）。
+- 五平台：Linux 高风险；其余平台低风险。
+- 缓解：`FlutterSecureSettingsStore._probeAvailability` 通过尝试读取探测 key 判定可用性，不可用时抛 `SettingsException.secureUnavailable`，不降级为明文；UI 层捕获后提示用户。文档记录系统依赖（plugin_compatibility_matrix.md + settings.md）。J5 阶段补充 Linux runtime smoke。
+- 状态：代码支持五平台；Linux runtime smoke 待 J5。
+
+### R39. ReadBookConfig JSON 序列化兼容性（C10）
+- 描述：C10 `ReadBookConfig` 以 JSON 字符串存入 `SharedPreferences`（key=`readStyleSelect` 索引 + 配置名映射）。原 Android `ReadBookConfig` 使用 Gson 序列化，字段名/类型与 Flutter `dart:convert` 可能存在边缘差异（如 int/double 类型推断、null 处理）。
+- 影响：旧 Android 用户迁移后，若 ReadBookConfig JSON 含 Gson 特有格式（如 `"null"` 字符串、浮点 int），Flutter `fromJson` 需正确处理。
+- 五平台：五平台（仅配置解析）
+- 缓解：`ReadBookConfig.fromJson` 对每个字段进行类型检查 + 范围 clamp + 默认值回退（如 `clampInt`/`clampDouble`/`strOr`/`boolOr`），非法值不导致启动失败；测试覆盖非法值回退场景。
+- 状态：已确认（C10 实现，非法值回退测试通过）。
+
+### R40. shared_preferences 平台后端差异（C10）
+- 描述：C10 普通配置使用 `shared_preferences` 2.5.5。五平台后端不同：Android=SharedPreferences XML、iOS=NSUserDefaults、Windows/macOS=JSON file、Linux=JSON file。原 Android 仅用 SharedPreferences XML。
+- 影响：跨平台配置文件格式/位置不同，但 API 一致；不影响功能。跨平台配置迁移（如从 Android 备份恢复到桌面）需注意格式转换（C11 备份恢复 batch 处理）。
+- 五平台：五平台一致 API，后端不同。
+- 缓解：`SettingsStore` 抽象屏蔽平台差异；feature/domain 层不直接接触 `SharedPreferences` 类型；`FakeSettingsStore` 供 CI 单测使用。
+- 状态：已确认（C10 实现，低风险）。

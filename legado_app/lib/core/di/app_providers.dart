@@ -4,6 +4,10 @@ import 'package:get_it/get_it.dart';
 
 import '../../data/database/app_database.dart';
 import '../../data/database/database_connection.dart';
+import '../../data/prefs/app_config.dart';
+import '../../data/prefs/secure_settings_store.dart';
+import '../../data/prefs/settings_store.dart';
+import '../../data/prefs/theme_store.dart';
 import '../../network/cookie/cookie.dart';
 import '../platform/services/background_task_service.dart';
 import '../platform/services/deep_link_service.dart';
@@ -86,3 +90,24 @@ final Provider<ProcessTextService> processTextServiceProvider =
     Provider<ProcessTextService>(
       (ref) => ref.read(getItProvider)<ProcessTextService>(),
     );
+
+/// SettingsStore 抽象 provider（C10）。
+final Provider<SettingsStore> settingsStoreProvider = Provider<SettingsStore>(
+  (ref) => ref.read(getItProvider)<SettingsStore>(),
+);
+
+/// SecureSettingsStore 抽象 provider（C10）。
+final Provider<SecureSettingsStore> secureSettingsStoreProvider =
+    Provider<SecureSettingsStore>(
+      (ref) => ref.read(getItProvider)<SecureSettingsStore>(),
+    );
+
+/// AppConfig 抽象 provider（C10）。
+final Provider<AppConfig> appConfigProvider = Provider<AppConfig>(
+  (ref) => ref.read(getItProvider)<AppConfig>(),
+);
+
+/// ThemeStore 抽象 provider（C10）。
+final Provider<ThemeStore> themeStoreProvider = Provider<ThemeStore>(
+  (ref) => ref.read(getItProvider)<ThemeStore>(),
+);
