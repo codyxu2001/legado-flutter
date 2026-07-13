@@ -293,7 +293,7 @@ void main() {
 
       final importer = LegacyDbImporter(targetDb);
       final report = await importer.import(
-        LegacyDbImportOptions(sourcePath: fixture.path),
+        LegacyDbImportOptions(sourcePath: fixture.path, dryRun: true),
       );
 
       final chaptersResult = report.tableResults.firstWhere(
@@ -517,20 +517,21 @@ void main() {
       );
       addTearDown(badFixture.dispose);
 
-      final badReport = await importer.import(
-        LegacyDbImportOptions(sourcePath: badFixture.path, stopOnError: true),
+      await expectLater(
+        importer.import(
+          LegacyDbImportOptions(sourcePath: badFixture.path, stopOnError: true),
+        ),
+        throwsA(isA<LegacyImportTransactionException>()),
       );
 
-      // Import of bad fixture should report errors (null PK violation).
-      expect(badReport.errors, isNotEmpty);
-
-      // Import fails, previously written cookies in this transaction
-      // should be rolled back (not the ones from the first successful import).
       final allCookies = await targetDb
           .customSelect('SELECT * FROM cookies')
           .get();
-      // The first import's cookies should still be there.
       expect(allCookies.any((c) => c.data['url'] == 'http://good.com'), isTrue);
+      expect(
+        allCookies.any((c) => c.data['url'] == 'http://good2.com'),
+        isFalse,
+      );
     });
 
     test('13. Source database file is not modified', () async {
@@ -743,15 +744,16 @@ void main() {
         final importer = LegacyDbImporter(targetDb);
         await importer.import(LegacyDbImportOptions(sourcePath: fixture.path));
 
-        // Verify the book was updated with legacy values for mapped columns.
+        // The target has a newer reading timestamp, so all existing
+        // business values are preserved conservatively.
         final book = await targetDb
             .customSelect(
               'SELECT * FROM books WHERE book_url = ?',
               variables: <Variable<Object>>[const Variable<String>('book1')],
             )
             .getSingle();
-        expect(book.data['name'], 'Legacy Book'); // Updated from legacy.
-        expect(book.data['toc_url'], 'toc1'); // Updated from legacy.
+        expect(book.data['name'], 'PreExisting Book');
+        expect(book.data['toc_url'], '');
 
         // Verify target-only fields are preserved (NOT overwritten with
         // defaults or null from legacy).
@@ -909,7 +911,7 @@ void main() {
             ],
           )
           .getSingle();
-      expect(cookie.data['cookie'], 'a=b'); // Updated from legacy.
+      expect(cookie.data['cookie'], 'original');
     });
 
     test(
@@ -1054,19 +1056,13 @@ void main() {
         addTearDown(fixture.dispose);
 
         final importer = LegacyDbImporter(targetDb);
-        final report = await importer.import(
-          LegacyDbImportOptions(sourcePath: fixture.path, stopOnError: true),
+        await expectLater(
+          importer.import(
+            LegacyDbImportOptions(sourcePath: fixture.path, stopOnError: true),
+          ),
+          throwsA(isA<LegacyImportTransactionException>()),
         );
 
-        // The chapters import should fail (FK violation).
-        expect(report.errors, isNotEmpty);
-
-        // The cookies import in the same transaction should also be rolled
-        // back if the chapters failure caused a transaction-level abort.
-        // However, since each table is imported in its own transaction,
-        // cookies may have been committed before chapters failed.
-        // The key requirement is that the *chapters* transaction was rolled
-        // back — no chapters should exist.
         final chapters = await targetDb
             .customSelect('SELECT * FROM book_chapters')
             .get();
@@ -1074,6 +1070,14 @@ void main() {
           chapters,
           isEmpty,
           reason: 'chapters should be empty after FK failure rollback',
+        );
+        final cookies = await targetDb
+            .customSelect('SELECT * FROM cookies')
+            .get();
+        expect(
+          cookies,
+          isEmpty,
+          reason: 'earlier table was partially committed',
         );
       },
     );
@@ -1119,7 +1123,7 @@ void main() {
               ],
             )
             .getSingle();
-        expect(cookie.data['cookie'], 'new_value');
+        expect(cookie.data['cookie'], 'original_value');
 
         // The new cookie should be inserted.
         final newCookie = await targetDb
