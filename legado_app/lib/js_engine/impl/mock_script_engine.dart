@@ -33,6 +33,7 @@ class MockScriptEngine implements ScriptEngine {
   Future<ScriptResult> eval(
     String script, {
     Map<String, Object?>? bindings,
+    ScriptHostBridge? hostBridge,
     Duration? timeout,
   }) async {
     if (bindings != null) {

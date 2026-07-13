@@ -21,6 +21,7 @@
 // - JS 无法调用 source.getHeaderMap() / source.evalJS() 等方法
 // - 这些方法在 E5-E7 之后由其他 bridge 注入
 
+import '../script_engine.dart';
 import 'js_extension_context.dart';
 import 'js_extension_error.dart';
 import 'js_url.dart';
@@ -41,10 +42,24 @@ import 'js_url.dart';
 /// - 构造时传入 [JsExtensionContext]
 /// - 不同 AnalyzeRule 实例的 JsCoreExtensions 互不共享状态
 /// - 不使用全局单例保存当前规则上下文
-class JsCoreExtensions {
+class JsCoreExtensions implements ScriptHostBridge {
   JsCoreExtensions(this._context);
 
   final JsExtensionContext _context;
+
+  @override
+  Set<String> get methodNames => const {
+    'getSource',
+    'getTag',
+    'toNumChapter',
+    'toURL',
+  };
+
+  @override
+  Object? invokeForJs(String method, List<Object?> args) {
+    final value = invoke(method, args);
+    return value is JsUrl ? value.toMap() : value;
+  }
 
   /// 统一调用入口（供 JS bridge）。
   ///

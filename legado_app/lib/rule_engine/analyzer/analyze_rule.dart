@@ -38,6 +38,9 @@
 
 import 'dart:convert';
 
+import '../../js_engine/extensions/js_core_extensions.dart';
+import '../../js_engine/extensions/js_extension_context.dart';
+import '../../js_engine/script_engine.dart';
 import '../parser/parser_mode.dart';
 import '../parser/rule_prefix.dart';
 import '../url_utils.dart';
@@ -796,8 +799,11 @@ class AnalyzeRule {
   /// - catch (e) 引擎不可用（StateError/MissingPluginException/NotImplementedError）→ runtimeUnavailable
   /// - catch (e) 其他 → scriptError（保守归类为 JS 执行失败）
   Future<Object?> _evalJsAsync(String jsStr, Object? result) async {
+    final extensions = JsCoreExtensions(
+      JsExtensionContext.fromAnalyzeRuleContext(_context),
+    );
     final bindings = <String, Object?>{
-      'source': _context.source,
+      'source': extensions.getSource(),
       'tag': _context.tag,
       'baseUrl': baseUrl,
       'page': _context.page,
@@ -810,6 +816,7 @@ class AnalyzeRule {
       final scriptResult = await _context.scriptEngine.eval(
         jsStr,
         bindings: bindings,
+        hostBridge: extensions,
       );
       if (scriptResult.isFailure) {
         // JS 执行失败（syntax/runtime/timeout/compilation）→ scriptError
@@ -830,7 +837,11 @@ class AnalyzeRule {
       // StateError: 引擎未初始化（"Bad state: ..."）
       // UnimplementedError: 引擎 API 未实现
       // 其他异常：保守归类为 JS 执行失败（scriptError）
-      final isRuntimeUnavailable = e is StateError || e is UnimplementedError;
+      final isRuntimeUnavailable =
+          e is StateError ||
+          e is UnimplementedError ||
+          (e is ScriptEngineException &&
+              e.code == ScriptErrorCode.runtimeUnavailable);
       throw AnalyzeRuleException(
         isRuntimeUnavailable
             ? 'ScriptEngine runtime 不可用: ${e.toString()}'

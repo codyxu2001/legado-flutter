@@ -29,7 +29,11 @@ import 'package:legado_app/rule_engine/rule_engine.dart';
 
 /// 测试用 ScriptEngine：可预设 eval 结果。
 class _FakeScriptEngine implements ScriptEngine {
-  _FakeScriptEngine({this.evalResult, this.throwOnEval = false});
+  _FakeScriptEngine({
+    this.evalResult,
+    this.throwOnEval = false,
+    this.errorToThrow,
+  });
 
   /// 预设的 eval 返回值（成功）。
   ScriptResult? evalResult;
@@ -37,20 +41,29 @@ class _FakeScriptEngine implements ScriptEngine {
   /// 是否在 eval 时抛异常（模拟 runtime 不可用）。
   bool throwOnEval;
 
+  /// Optional explicit engine failure.
+  final Object? errorToThrow;
+
   /// 最近一次 eval 的 script。
   String? lastScript;
 
   /// 最近一次 eval 的 bindings。
   Map<String, Object?>? lastBindings;
 
+  /// 最近一次 eval 的 per-execution host bridge。
+  ScriptHostBridge? lastHostBridge;
+
   @override
   Future<ScriptResult> eval(
     String script, {
     Map<String, Object?>? bindings,
+    ScriptHostBridge? hostBridge,
     Duration? timeout,
   }) async {
     lastScript = script;
     lastBindings = bindings;
+    lastHostBridge = hostBridge;
+    if (errorToThrow case final error?) throw error;
     if (throwOnEval) {
       throw StateError('ScriptEngine runtime unavailable');
     }
@@ -443,7 +456,13 @@ void main() {
         final rule = AnalyzeRule(context)..setContent('content text');
         rule.put('localVar', 'localVal');
         await rule.getString('<js>java.getSource()</js>');
-        expect(engine.lastBindings!['source'], same(source));
+        expect(engine.lastBindings!['source'], {
+          'bookSourceUrl': 'https://src.example.com',
+          'bookSourceName': null,
+          'tag': 'myTag',
+          'key': 'https://src.example.com',
+        });
+        expect(engine.lastHostBridge, isNotNull);
         expect(engine.lastBindings!['baseUrl'], 'https://base.example.com');
         expect(engine.lastBindings!['result'], 'content text');
         expect(engine.lastBindings!['src'], 'content text');
@@ -515,6 +534,30 @@ void main() {
         ),
       );
     });
+
+    test(
+      'runtimeUnavailable error code remains recognizable by caller',
+      () async {
+        final engine = _FakeScriptEngine(
+          errorToThrow: const ScriptEngineException(
+            'runtime missing',
+            code: ScriptErrorCode.runtimeUnavailable,
+          ),
+        );
+        final rule = AnalyzeRule(AnalyzeRuleContext(scriptEngine: engine));
+
+        await expectLater(
+          rule.evalJS('1 + 1'),
+          throwsA(
+            isA<AnalyzeRuleException>().having(
+              (error) => error.code,
+              'code',
+              AnalyzeRuleErrorCode.runtimeUnavailable,
+            ),
+          ),
+        );
+      },
+    );
   });
 
   group('F1 AnalyzeRule - parser 异常归一化 (16)', () {
@@ -776,7 +819,13 @@ void main() {
       final rule = AnalyzeRule(context)..setContent('content');
       await rule.getString('{{result}}');
       // 验证内嵌 JS 注入了正确的 bindings
-      expect(engine.lastBindings!['source'], same(source));
+      expect(engine.lastBindings!['source'], {
+        'bookSourceUrl': 'https://src.example.com',
+        'bookSourceName': null,
+        'tag': 'myTag',
+        'key': 'https://src.example.com',
+      });
+      expect(engine.lastHostBridge, isNotNull);
       expect(engine.lastBindings!['tag'], 'myTag');
       expect(engine.lastBindings!['baseUrl'], 'https://base.example.com');
       expect(engine.lastBindings!['page'], 5);
