@@ -45,7 +45,7 @@
 | C7 | Room v1-v89 migration 映射 | P0 | done | C6 | C8 | migration_progress,known_diff | 完成 2026-07-10；legacy Room v89 schema mapping；22 relations (21 tables + 1 view)；不读取旧库、不实现导入 |
 | C8 | schema diff/migration test | P0 | done | C7 | C9,J7 | migration_progress | 完成 2026-07-10；schema diff/validator；22 legacy relations 完整 diff；0 errors；不读取旧库、不修改 schema |
 | C9 | LegacyDbImporter | P0 | done | B2,C8 | J7 | migration_progress,known_diff,model_map | 完成 2026-07-13；LegacyDbImporter + dryRun/execute + bookmarks 特殊转换 + 16 测试 |
-| C10 | SharedPreferences/settings | P0 | pending | B1 | G8,I14 | migration_progress | 移除 TTS 项 |
+| C10 | SharedPreferences/settings | P0 | done | B1 | G8,I14 | migration_progress,known_diff,model_map | 完成 2026-07-13；PreferKey 常量映射 + SettingsStore/SecureSettingsStore + AppConfig + ReadBookConfig + ThemeStore + DI + 112 测试；TTS/音视频/漫画/RSS key 标 outOfScope；WebDAV 密码走 secure storage；不修改 drift schema |
 | C11 | 备份恢复数据兼容 | P1 | pending | C4,B2 | I13 | migration_progress | |
 
 ## D. 网络与解析基础阶段

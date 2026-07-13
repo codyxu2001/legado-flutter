@@ -127,11 +127,17 @@ BookDao/BookChapterDao/BookGroupDao/BookmarkDao/BookSourceDao/CacheDao/CookieDao
 - **Android 老用户**：LegacyDbImporter 读原 io.legado.app SQLite → 映射导入 drift（见 flutter_architecture §6）。
 - 验证：drift `drift_dev schema` 导出 + `verifySelfDart` 单测；对比 app/schemas JSON。
 
-## 7. 配置/KV 映射
-- SharedPreferences → shared_preferences（AppConfig/ReadBookConfig/ThemeStore）。
-- PreferKey 常量一一对应。
-- 敏感（webdav 密码）→ flutter_secure_storage。
-- 部分配置以 JSON 字符串存（ReadBookConfig）→ 保留。
+## 7. 配置/KV 映射（C10 实现）
+- SharedPreferences → `shared_preferences` 2.5.5（普通配置 `SettingsStore`）。
+- 敏感配置（WebDAV 密码）→ `flutter_secure_storage` 9.2.2（`SecureSettingsStore`）。
+- PreferKey 常量与原 Android `PreferKey.kt` 一一对应，分 5 种 scope：
+  - `normal`：写入 `SettingsStore`（约 90 个 key，覆盖 AppConfig/ReadBookConfig/ThemeStore 全部 MVP 字段）。
+  - `sensitive`：仅 `web_dav_password`，写入 `SecureSettingsStore`，不得降级明文。
+  - `outOfScope`：TTS（appTtsEngine/ttsSpeechRate 等 11 个）+ 漫画（comicStyleSelect/mangaPreDownloadNum 等 15 个）+ 音视频（videoSetting/audioPlayWakeLock）+ RSS（showRss），仅映射记录，不进入正式 API。
+  - `deferred` / `deprecated`：用途待确认，不猜用途。
+- `ReadBookConfig` 以 JSON 字符串存（默认值对齐 Android `DefaultData.readConfigs[0]`），42 个字段，删除 TTS/朗读/漫画字段；`fromJson` 对数值字段范围 clamp（textSize[6,96] / lineSpacingExtra[0,64] / paragraphSpacing[0,64] / letterSpacing[0.0,2.0] / bgAlpha[0,100] 等）。
+- `ThemeStore` themeMode："0"system/"1"light/"2"dark/"3"EInk；EInk 映射为 `ThemeMode.light` + `isEInkMode=true`。
+- `AppConfig` 覆盖 MVP 范围通用配置（language/fontScale/userAgent/themeMode/clickAction/bookshelf/network/sync/export/import/翻页/亮度/WebDAV 非敏感字段），不含 TTS/音视频/漫画/RSS/字典字段。
 
 ## 8. 待确认
 - 规则子实体全集（ReviewRule 等）。

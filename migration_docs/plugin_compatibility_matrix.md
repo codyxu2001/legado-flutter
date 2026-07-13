@@ -43,6 +43,7 @@
 | sqlite3_flutter_libs | ✅ | ✅ | ✅ | ✅ | ✅ | sqlite 原生库 | 五平台 |
 | sqlite3 (ffi) | ✅ | ✅ | ✅ | ✅ | ✅ | 桌面/测试 ffi | 桌面用 ffi，移动用 libs |
 | shared_preferences | ✅ | ✅ | ✅ | ✅ | ✅ | KV（替代 SharedPreferences） | 五平台 |
+| flutter_secure_storage | ✅ | ✅ | ✅ | ✅ | ⚠️ | 敏感配置（WebDAV 密码，C10） | A:EncryptedSharedPreferences; i:Keychain; W:DPAPI; m:Keychain; L:libsecret(需 libsecret-1-dev + gnome-keyring/kwalletd5) |
 | path_provider | ✅ | ✅ | ✅ | ✅ | ✅ | 平台目录 | 五平台 |
 | file_picker | ✅ | ✅ | ✅ | ✅ | ✅ | 文件选择（替代 SAF 选择） | 五平台 |
 | (自研) FileService | ✅ | ✅ | ✅ | ✅ | ✅ | 存储路径/SAF/外部存储抽象 | A:SAF+外部存储; i:沙盒; W:AppData; m:AppSupport; L:XDG |

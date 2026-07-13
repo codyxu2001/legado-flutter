@@ -791,3 +791,38 @@ D01 Cronet、D02 Firebase 桌面、D03 QS 磁贴、D04 S Pen、D05 电池白名�
 - 影响：恢复章节索引和页内位置；不恢复 page 级别进度（legacy 无此数据）。
 - 降级/替代方案：无。
 - 状态：已确认（C9-fix3 实现）。
+
+### [D102] PreferKey 范围分类与 Android 单一 SharedPreferences 差异（C10）
+- 差异点：原 Android `PreferKey.kt` 所有 key 统一写入 `SharedPreferences`（含 WebDAV 密码明文）。Flutter C10 将每个 key 标记为 5 种 scope（normal/sensitive/outOfScope/deferred/deprecated），`SettingsStore` 仅允许 `normal`，`SecureSettingsStore` 仅允许 `sensitive`，outOfScope/deferred/deprecated 不得进入正式配置 API（抛 `SettingsException`）。
+- 影响平台：五平台
+- 影响：WebDAV 密码从 `SharedPreferences` 明文迁移至 `flutter_secure_storage`（Android EncryptedSharedPreferences / iOS Keychain / Windows DPAPI / macOS Keychain / Linux libsecret）；旧 Android 用户升级后需重新输入 WebDAV 密码（不自动迁移明文）。
+- 降级/替代方案：secure storage runtime 不可用时抛 `SettingsException.secureUnavailable`，不降级为明文 fallback；UI 层应捕获并提示用户。
+- 状态：已确认（C10 实现，112 测试覆盖）。
+
+### [D103] ReadBookConfig 字段精简（C10）
+- 差异点：原 Android `ReadBookConfig.Config` 含 TTS 朗读专用字段（ttsEngine/openCredits/closeCredits/splitLongChapter 等）与漫画专用字段。Flutter C10 `ReadBookConfig` 仅保留 MVP 文本阅读字段（textSize/letterSpacing/lineSpacingExtra/paragraphSpacing/titleMode/padding/bg/textColor/pageAnim/textBold/shareLayout/readBodyToLh/textFullJustify/textBottomJustify/useZhLayout 等 42 字段），删除所有 TTS/朗读/漫画专用字段。
+- 影响平台：五平台
+- 影响：旧 Android `ReadBookConfig` JSON 中 TTS/漫画字段在 Flutter `fromJson` 时被忽略（不报错、不崩溃），回退到默认值；`toJson` 不输出这些字段。
+- 降级/替代方案：数值字段（textSize/lineSpacingExtra/paragraphSpacing 等）在 `copyWith`/`fromJson` 时进行范围 clamp，非法持久化值回退到默认值，不导致启动失败。
+- 状态：已确认（C10 实现）。
+
+### [D104] ThemeStore EInk 模式映射（C10）
+- 差异点：原 Android `AppConfig.themeMode` 支持 4 值（"0" 跟随系统 / "1" 日间 / "2" 夜间 / "3" EInk）。Flutter `ThemeMode` 枚举仅有 system/light/dark 三值，无 EInk 概念。C10 `ThemeStore` 将 "3" EInk 映射为 `ThemeMode.light`（与 Android `AppConfig.isEInkMode` 语义一致：EInk 与夜间互斥，使用日间配色）；`isEInkMode` getter 单独保留 "3" 判定；`setRawThemeMode("3")` 可直接设置 EInk。
+- 影响平台：五平台
+- 影响：EInk 设备用户主题切换为 `ThemeMode.light`，但 `isEInkMode` 仍可被 UI/阅读器层用于触发 EInk 专用渲染（如灰阶/抖动）。
+- 降级/替代方案：无效 themeMode 字符串回退到 `ThemeMode.system`，不导致启动失败。
+- 状态：已确认（C10 实现）。
+
+### [D105] SecureSettingsStore 平台后端差异（C10）
+- 差异点：`flutter_secure_storage` 五平台后端不同：Android=EncryptedSharedPreferences(AES-256-GCM)、iOS=Keychain、Windows=DPAPI、macOS=Keychain(需 keychain sharing 或 default group)、Linux=libsecret(需 libsecret-1-dev 编译期 + gnome-keyring/kwalletd5 运行期)。原 Android 仅用 `SharedPreferences` 明文存储。
+- 影响平台：Linux 风险最高（需系统服务）；macOS 需 keychain 配置；其余平台稳定。
+- 影响：Linux 无 gnome-keyring/kwalletd5 时 secure storage 不可用，WebDAV 密码无法持久化；C10 `FlutterSecureSettingsStore` 通过 `_probeAvailability` 探测后抛 `SettingsException.secureUnavailable`，不降级为明文。
+- 降级/替代方案：UI 层捕获 `SettingsException` 并提示用户安装 keyring 或改用本地模式；不擅自 sudo 安装系统依赖（仅文档记录）。
+- 状态：代码支持五平台；当前 Linux 环境未做 secure storage runtime smoke（待 J5 五平台 smoke）。
+
+### [D106] AppConfig 夜间模式系统跟随判定限制（C10）
+- 差异点：原 Android `AppConfig.isNightTheme` 可通过 `PowerManager.isScreenOn`/系统夜间模式直接判定。Flutter C10 `AppConfig.isNightTheme` 在 `themeMode=="0"`（跟随系统）时返回 `false`，因为纯 Dart 层无法访问 `MediaQuery.platformBrightness`（需 BuildContext）。
+- 影响平台：五平台
+- 影响：UI 层不能仅依赖 `AppConfig.isNightTheme` 判定夜间状态；当 `themeMode=="0"` 时需结合 `MediaQuery.platformBrightness` 解析。
+- 降级/替代方案：`ThemeStore.themeMode` 返回 `ThemeMode.system`，由 Flutter `MaterialApp` 自动跟随系统；UI 层如需显式判定，使用 `MediaQuery.platformBrightness == Brightness.dark`。
+- 状态：已确认（C10 实现，data 层不依赖 BuildContext）。
