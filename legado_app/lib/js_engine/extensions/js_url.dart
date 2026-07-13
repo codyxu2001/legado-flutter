@@ -5,17 +5,23 @@
 // 等属性访问。
 //
 // E4 实现：
-// - 用 Dart `Uri` 解析，字段语义对齐 Android
+// - URL 绝对化复用 D6 的 `getAbsoluteURL`（rule_engine/url_utils.dart）
+// - 用 Dart `Uri` 解析绝对 URL 后提取 host/origin/pathname/searchParams
 // - searchParams 为 null 当 query 为空（与 Android 一致）
 // - 不执行网络请求，纯字符串解析
 //
-// 差异：
+// E4-fix：统一使用 D6 URL 工具，避免维护第二套相对 URL 合并规则。
+// 详见 known_differences.md D105（已修复/缩小差异）。
+//
+// 差异（剩余）：
 // - Android JsURL 不暴露 href / protocol / port 单独字段；E4 也不暴露
 // - Android 使用 `java.net.URL`，E4 使用 Dart `Uri`
 //   - java.net.URL 对相对路径抛 MalformedURLException；Dart Uri.parse 不抛
 //   - 两端对非法 URL 的处理可能不同，差异记录在 known_differences.md
 
 import 'dart:convert';
+
+import '../../rule_engine/url_utils.dart';
 
 /// 对应 Android `JsURL`，由 `toURL` 返回。
 ///
@@ -29,15 +35,14 @@ class JsUrl {
   ///
   /// 对应 Android `JsURL(url, baseUrl)`。
   ///
+  /// E4-fix：URL 绝对化复用 D6 `getAbsoluteURL(baseUrl, url)`，
+  /// 与 AnalyzeUrl / BookList 等使用同一套 URL 解析规则。
+  ///
   /// 抛 [FormatException] 当 baseUrl 非法导致无法解析时。
   factory JsUrl(String url, [String? baseUrl]) {
-    final Uri resolved;
-    if (baseUrl != null && baseUrl.isNotEmpty) {
-      final base = Uri.parse(baseUrl);
-      resolved = base.resolve(url);
-    } else {
-      resolved = Uri.parse(url);
-    }
+    // E4-fix：优先使用 D6 的 getAbsoluteURL 统一 URL 解析
+    final absoluteUrl = getAbsoluteURL(baseUrl, url);
+    final resolved = Uri.parse(absoluteUrl);
 
     final host = resolved.host;
     final origin = _buildOrigin(resolved);

@@ -802,22 +802,33 @@ D01 Cronet、D02 Firebase 桌面、D03 QS 磁贴、D04 S Pen、D05 电池白名�
 - 状态：已确认（E4 复核）
 
 ### [D103] getSource 返回 map 快照而非可调用对象（E4）
-- 差异点：Android `JsExtensions.getSource()` 返回 `BaseSource?` 对象，JS 可调用 `source.xxx()` 方法（如 `source.getTag()` / `source.getHeaderMap()` / `source.evalJS()`）。Flutter flutter_js 不能把 Dart 对象暴露给 JS，E4 `getSource()` 返回 JSON-serializable map 快照（仅包含 bookSourceUrl / tag / key 三个字段），JS 只能读取字段，不能调用方法。
+- 差异点：Android `JsExtensions.getSource()` 返回 `BaseSource?` 对象，JS 可调用 `source.xxx()` 方法（如 `source.getTag()` / `source.getHeaderMap()` / `source.evalJS()`）。Flutter flutter_js 不能把 Dart 对象暴露给 JS，E4 `getSource()` 返回 JSON-serializable map 快照（包含 bookSourceUrl / bookSourceName / tag / key 四个字段），JS 只能读取字段，不能调用方法。
 - 影响平台：五平台
 - 影响：JS 中 `source.getHeaderMap()` / `source.evalJS()` / `source.put()` / `source.get()` 等方法调用不可用。这些方法在 E5-E7 后由其他 bridge 注入（如 `java` 对象 / `cache` 对象）。
 - 降级/替代方案：E5-E7 实现时，通过 JS bridge 注入 `source` 对象的代理（host object），支持方法调用。
-- 状态：已确认（E4 实现）
+- 状态：已确认（E4 实现，E4-fix 更新：新增 bookSourceName 字段）
 
-### [D104] getTag fallback 到 bookSourceUrl 而非 ruleName（E4）
-- 差异点：Android `AnalyzeRule.getTag()` 返回 `source?.getTag() ?: ruleName`。其中 `source.getTag()` 返回 `bookSourceName`（BookSource.getTag()）。F1 `AnalyzeRuleContext.tag` 的 fallback 是：显式 tag > source.tag > source.bookSourceUrl > null。E4 `getTag()` 使用 context.tag，fallback 到 `source.bookSourceUrl` 而非 Android 的 `ruleName`。
+### [D104] getTag fallback 对齐 Android ruleName（E4-fix 已修复）
+- 差异点：Android `AnalyzeRule.getTag()` 返回 `source?.getTag() ?: ruleName`。其中 `source.getTag()` 返回 `bookSourceName`（BookSource.getTag()）或 `sourceName`（RssSource.getTag()）。
+- E4 原实现（已废弃）：fallback 顺序为 `显式 tag > source.tag > source.bookSourceUrl > null`，错误地用 bookSourceUrl 替代 ruleName。
+- E4-fix 修复后：fallback 顺序对齐 Android：`显式 tag > source.tag（= bookSourceName）> ruleName > null`。新增 `AnalyzeRuleContext.ruleName` 和 `JsExtensionContext.ruleName` 字段，`AnalyzeRuleSource` 新增 `bookSourceName` 字段，`SimpleAnalyzeRuleSource.tag` 默认返回 `bookSourceName`（对齐 Android `BookSource.getTag() = bookSourceName`）。
 - 影响平台：五平台
-- 影响：当 source 为 null 且 ruleName 非空时，Android 返回 ruleName，E4 返回 null。
-- 降级/替代方案：F2+ AnalyzeRule 实例化时传入 ruleName 作为显式 tag。
-- 状态：已确认（E4 实现）
+- 影响：当 source 为 null 且 ruleName 非空时，E4-fix 返回 ruleName（对齐 Android）。不再回退到 bookSourceUrl。
+- 降级/替代方案：无（已对齐 Android）。
+- 状态：已修复（E4-fix 实现）
 
-### [D105] toURL 使用 Dart Uri 而非 java.net.URL（E4）
-- 差异点：Android `JsURL` 使用 `java.net.URL` 解析，port > 0 时附加端口。Dart `Uri` 对 https:// 默认端口 443 会返回 `port=443`，http:// 默认端口 80 返回 `port=80`。E4 `JsUrl` 排除 scheme 默认端口（http=80, https=443），使 origin 不附加默认端口，对齐 Android 行为。
+### [D105] toURL 使用 D6 URL 工具 + Dart Uri 解析（E4-fix 更新）
+- 差异点：Android `JsURL` 使用 `java.net.URL` 解析，port > 0 时附加端口。E4 原实现直接使用 `Uri.parse(baseUrl).resolve(url)`，与项目已有 D6 `getAbsoluteURL`（rule_engine/url_utils.dart）形成两套 URL 解析规则。
+- E4-fix 修复后：`JsUrl` 优先调用 D6 `getAbsoluteURL(baseUrl, url)` 进行 URL 绝对化，与 AnalyzeUrl / BookList 等使用同一套 URL 解析规则。绝对化后再用 `Uri.parse` 提取 host/origin/pathname/searchParams。
+- 剩余差异：Dart `Uri` 对 https:// 默认端口 443 会返回 `port=443`，http:// 默认端口 80 返回 `port=80`。E4 `JsUrl` 排除 scheme 默认端口（http=80, https=443），使 origin 不附加默认端口，对齐 Android 行为。对非法 URL 的处理可能不同（java.net.URL 抛 MalformedURLException；Dart Uri.parse 不抛，但后续访问 host 可能为空）。
 - 影响平台：五平台
-- 影响：对非法 URL 的处理可能不同。java.net.URL 对相对路径抛 MalformedURLException；Dart Uri.parse 不抛，但后续访问 host 可能为空。
+- 影响：URL 解析行为与 D6 AnalyzeUrl 一致，避免分叉。
 - 降级/替代方案：E4 对无法解析的 baseUrl 抛 JsExtensionError(conversionError)。
-- 状态：已确认（E4 实现）
+- 状态：已修复（E4-fix 实现，缩小差异）
+
+### [D106] AnalyzeRuleSource 新增 bookSourceName 字段（E4-fix）
+- 差异点：Android `BaseSource` 接口通过 `getTag()` 返回书源名称（BookSource.bookSourceName / RssSource.sourceName），但未单独暴露 name 字段。F1 `AnalyzeRuleSource` 原仅有 `bookSourceUrl / tag / key / variableMap`，E4-fix 新增 `bookSourceName` 字段以正确表达 Android `BookSource.bookSourceName` 语义。
+- 影响平台：五平台
+- 影响：`SimpleAnalyzeRuleSource.tag` 默认返回 `bookSourceName`（对齐 Android `BookSource.getTag() = bookSourceName`）。`getSource()` 快照包含 `bookSourceName` 字段。
+- 降级/替代方案：无（新增字段，向后兼容）。
+- 状态：已确认（E4-fix 实现）

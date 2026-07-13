@@ -111,7 +111,8 @@ class JsCoreExtensions {
   ///
   /// 字段（仅包含非敏感公开字段）：
   /// - bookSourceUrl
-  /// - tag
+  /// - bookSourceName（E4-fix 新增，对应 Android BookSource.bookSourceName）
+  /// - tag（= source.getTag() = bookSourceName）
   /// - key（= bookSourceUrl）
   /// - 不包含 header / loginUrl / loginUi / loginCheckJs / coverDecodeJs
   ///   等敏感或需要 evalJS 的字段
@@ -121,6 +122,7 @@ class JsCoreExtensions {
 
     return <String, Object?>{
       'bookSourceUrl': source.bookSourceUrl,
+      'bookSourceName': source.bookSourceName,
       'tag': source.tag,
       'key': source.key ?? source.bookSourceUrl,
     };
@@ -130,17 +132,14 @@ class JsCoreExtensions {
   ///
   /// 对应 Android `JsExtensions.getTag(): String?`。
   ///
-  /// 优先级（对齐 AnalyzeRuleContext.tag）：
-  /// - 显式传入的 tag（context.tag）
-  /// - source.tag
-  /// - source.bookSourceUrl
-  /// - null
+  /// 优先级（对齐 Android `AnalyzeRule.getTag()`，见 E4-fix）：
+  /// 1. 显式传入的 tag（context 构造参数）
+  /// 2. source.getTag()（即 source.tag，默认 = bookSourceName）
+  /// 3. ruleName（对应 Android `?: ruleName`）
+  /// 4. null
   ///
-  /// Android AnalyzeRule.getTag() 的 fallback：
-  ///   source?.getTag() ?: ruleName
-  /// 其中 source.getTag() 返回 bookSourceName（BookSource）或 sourceName（RssSource）。
-  /// E4 的 fallback 是 bookSourceUrl（因为 AnalyzeRuleSource 未持有 bookSourceName），
-  /// 差异记录在 known_differences.md D104。
+  /// E4-fix：不再回退到 source.bookSourceUrl。
+  /// 详见 known_differences.md D104（已修复）。
   String? getTag() => _context.tag;
 
   /// 将 `第X章` 中的 X 转为阿拉伯数字。

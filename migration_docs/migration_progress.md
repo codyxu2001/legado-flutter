@@ -2072,3 +2072,79 @@
 - 原项目影响：未修改/删除原 Android 项目任何文件（仅只读参考 JsExtensions.kt / AnalyzeRule.kt / BaseSource.kt / JsURL.kt / AppPattern.kt / StringUtils.kt）
 - 新增依赖：无
 - 风险：低（getSource 返回 map 快照而非可调用对象，与 Android 行为不同，记录在 known_differences D103；getTag fallback 到 bookSourceUrl 而非 ruleName，记录在 D104；toURL 使用 Dart Uri 而非 java.net.URL，默认端口处理不同，记录在 D105）
+
+## E4-fix 执行记录（done）
+
+- 完成时间：2026-07-13
+- 范围：修复 E4 的 getTag Android 兼容性、统一 toURL 与 D6 URL 工具、校正 E5 依赖状态
+- 对齐的 Android 源：
+  - `app/src/main/java/io/legado/app/model/analyzeRule/AnalyzeRule.kt`（getTag 实现：`source?.getTag() ?: ruleName`）
+  - `app/src/main/java/io/legado/app/data/entities/BaseSource.kt`（getTag 抽象声明）
+  - `app/src/main/java/io/legado/app/data/entities/BookSource.kt`（getTag() = bookSourceName）
+  - `app/src/main/java/io/legado/app/data/entities/RssSource.kt`（getTag() = sourceName）
+  - `app/src/main/java/io/legado/app/help/JsExtensions.kt`（getTag 声明）
+  - `app/src/main/java/io/legado/app/model/analyzeRule/RuleData.kt`（ruleName 相关）
+
+### 修复内容
+
+1. **getTag Android 兼容性**：
+   - `AnalyzeRuleSource` 新增 `bookSourceName` 字段（对应 Android `BookSource.bookSourceName`）
+   - `SimpleAnalyzeRuleSource.tag` 默认返回 `bookSourceName`（对齐 Android `BookSource.getTag() = bookSourceName`）
+   - `AnalyzeRuleContext` 新增 `ruleName` 字段（对应 Android `AnalyzeRule.ruleName`）
+   - `AnalyzeRuleContext.tag` fallback 顺序改为：显式 tag > source.tag（= bookSourceName）> ruleName > null
+   - `JsExtensionContext` 新增 `ruleName` 字段，同步 fallback 逻辑
+   - 不再回退到 `source.bookSourceUrl`
+
+2. **getSource 快照调整**：
+   - 新增 `bookSourceName` 字段到 getSource 返回的 map 快照
+   - 快照现在包含 4 个字段：bookSourceUrl / bookSourceName / tag / key
+
+3. **toURL 统一使用 D6 URL 工具**：
+   - `JsUrl` 改为优先调用 `getAbsoluteURL(baseUrl, url)`（rule_engine/url_utils.dart）
+   - 与 AnalyzeUrl / BookList 等使用同一套 URL 解析规则
+   - 不再维护第二套相对 URL 合并规则
+
+4. **E5 依赖状态校正**：
+   - D1-D11 均已完成（不是 pending）
+   - D1：dio 网络骨架（done）
+   - D2：network interceptors（done）
+   - D3：CookieStore（done）
+   - D4：proxy/TLS/platform network（done）
+   - D6：AnalyzeUrl（done）
+   - E5 正确前置依赖已具备：D1/D2/D3/D4/D6 + E4 core/error protocol
+
+### 修改文件
+- 修改：`legado_app/lib/rule_engine/analyzer/analyze_rule_source.dart`（新增 bookSourceName 字段，SimpleAnalyzeRuleSource.tag 默认返回 bookSourceName）
+- 修改：`legado_app/lib/rule_engine/analyzer/analyze_rule_context.dart`（新增 ruleName 字段，tag fallback 对齐 Android）
+- 修改：`legado_app/lib/js_engine/extensions/js_extension_context.dart`（新增 ruleName 字段，tag fallback 对齐 Android）
+- 修改：`legado_app/lib/js_engine/extensions/js_core_extensions.dart`（getSource 新增 bookSourceName，getTag 文档更新）
+- 修改：`legado_app/lib/js_engine/extensions/js_url.dart`（使用 D6 getAbsoluteURL 替代 Uri.resolve）
+- 修改：`legado_app/test/js_engine/extensions/js_core_extensions_test.dart`（更新 getSource/getTag 测试，新增 E4-fix 测试）
+- 修改：`legado_app/test/rule_engine/analyzer/analyze_rule_test.dart`（更新 tag fallback 测试）
+- 修改：`legado_app/docs/js_engine_platform_availability.md`（E4 章节更新，E5 依赖校正）
+- 修改：`migration_docs/known_differences.md`（D103/D104/D105 更新，新增 D106）
+- 修改：`migration_docs/risk_register.md`（R38 更新）
+- 修改：`migration_docs/migration_progress.md`（本记录）
+
+### 新增测试
+- getSource 快照包含安全的书源名称
+- getTag 无显式 tag 时返回 source.tag（= bookSourceName）
+- getTag 不再用 bookSourceUrl 代替 bookSourceName
+- getTag source name 为空时按 Android ruleName fallback
+- getTag source/context 均为空时返回 null
+- getTag source 为 null 但有 ruleName 时返回 ruleName
+- context.tag 回退到 ruleName（对齐 Android AnalyzeRule.getTag）
+- context.tag source 和 ruleName 均为空时返回 null
+- context.tag source 为 null 时回退到 ruleName
+
+### 执行命令及结果
+- `flutter pub get`（成功）
+- `dart format lib test integration_test tool`（0 changed）
+- `flutter analyze`（成功，2 info-level lints about prefer_initializing_formals，无 error）
+- `flutter test`（成功，1157 passed, 2 skipped，较 E4 基线 1152 新增 5 个测试）
+- `dart run tool/check_module_boundaries.dart`（成功，module boundaries: OK）
+- `git diff --check`（成功）
+- 未执行 build_runner（E4-fix 无 drift/freezed codegen）
+- 未修改原 Android 项目
+- 未生成二进制报告
+- 风险：低（getTag 已对齐 Android；toURL 使用 D6 统一 URL 工具；getSource 新增 bookSourceName 字段向后兼容）

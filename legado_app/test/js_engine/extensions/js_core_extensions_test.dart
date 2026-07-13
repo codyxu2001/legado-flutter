@@ -32,7 +32,7 @@ void main() {
         final ctx = JsExtensionContext(
           source: const SimpleAnalyzeRuleSource(
             bookSourceUrl: 'https://www.example.com',
-            tag: '示例书源',
+            bookSourceName: '示例书源',
             key: 'https://www.example.com',
           ),
         );
@@ -42,6 +42,7 @@ void main() {
 
         expect(result, isNotNull);
         expect(result!['bookSourceUrl'], 'https://www.example.com');
+        expect(result['bookSourceName'], '示例书源');
         expect(result['tag'], '示例书源');
         expect(result['key'], 'https://www.example.com');
       });
@@ -57,7 +58,7 @@ void main() {
         final ctx = JsExtensionContext(
           source: const SimpleAnalyzeRuleSource(
             bookSourceUrl: 'https://www.example.com',
-            tag: 'tag',
+            bookSourceName: 'name',
           ),
         );
         final ext = JsCoreExtensions(ctx);
@@ -73,9 +74,31 @@ void main() {
         expect(result.containsKey('coverDecodeJs'), isFalse);
         expect(result.containsKey('loginInfo'), isFalse);
         expect(result.containsKey('cookie'), isFalse);
-        // 只包含预期的 3 个字段
-        expect(result.length, 3);
-        expect(result.keys.toSet(), {'bookSourceUrl', 'tag', 'key'});
+        // E4-fix: 现在包含 4 个字段（新增 bookSourceName）
+        expect(result.length, 4);
+        expect(result.keys.toSet(), {
+          'bookSourceUrl',
+          'bookSourceName',
+          'tag',
+          'key',
+        });
+      });
+
+      test('getSource 快照包含安全的书源名称', () {
+        // E4-fix 新增：getSource 包含 bookSourceName
+        final ctx = JsExtensionContext(
+          source: const SimpleAnalyzeRuleSource(
+            bookSourceUrl: 'https://www.example.com',
+            bookSourceName: '安全书源名称',
+          ),
+        );
+        final ext = JsCoreExtensions(ctx);
+
+        final result = ext.getSource()!;
+
+        expect(result['bookSourceName'], '安全书源名称');
+        // tag 也等于 bookSourceName（对齐 Android BookSource.getTag()）
+        expect(result['tag'], '安全书源名称');
       });
     });
 
@@ -85,7 +108,7 @@ void main() {
           tag: 'explicit-tag',
           source: const SimpleAnalyzeRuleSource(
             bookSourceUrl: 'https://www.example.com',
-            tag: 'source-tag',
+            bookSourceName: 'source-name',
           ),
         );
         final ext = JsCoreExtensions(ctx);
@@ -93,35 +116,67 @@ void main() {
         expect(ext.getTag(), 'explicit-tag');
       });
 
-      test('显式 tag 为空时从 source.tag fallback', () {
+      test('无显式 tag 时返回 source.tag（= bookSourceName）', () {
+        // E4-fix: source.getTag() 返回 bookSourceName，不是 bookSourceUrl
         final ctx = JsExtensionContext(
           source: const SimpleAnalyzeRuleSource(
             bookSourceUrl: 'https://www.example.com',
-            tag: 'source-tag',
+            bookSourceName: '示例书源',
           ),
         );
         final ext = JsCoreExtensions(ctx);
 
-        expect(ext.getTag(), 'source-tag');
+        expect(ext.getTag(), '示例书源');
       });
 
-      test('source 也为空时从 source.bookSourceUrl fallback', () {
+      test('不再用 bookSourceUrl 代替 bookSourceName', () {
+        // E4-fix: 验证不再回退到 bookSourceUrl
         final ctx = JsExtensionContext(
           source: const SimpleAnalyzeRuleSource(
             bookSourceUrl: 'https://www.example.com',
-            tag: null,
+            bookSourceName: null,
           ),
+          ruleName: null,
         );
         final ext = JsCoreExtensions(ctx);
 
-        expect(ext.getTag(), 'https://www.example.com');
+        // source.tag 为空（bookSourceName=null），ruleName 也为空 → 返回 null
+        // 不再回退到 bookSourceUrl
+        expect(ext.getTag(), isNull);
       });
 
-      test('完全无上下文返回 null', () {
+      test('source name 为空时按 Android ruleName fallback', () {
+        // E4-fix: 对齐 Android AnalyzeRule.getTag() = source?.getTag() ?: ruleName
+        final ctx = JsExtensionContext(
+          source: const SimpleAnalyzeRuleSource(
+            bookSourceUrl: 'https://www.example.com',
+            bookSourceName: null,
+          ),
+          ruleName: 'fallback-rule-name',
+        );
+        final ext = JsCoreExtensions(ctx);
+
+        expect(ext.getTag(), 'fallback-rule-name');
+      });
+
+      test('source/context 均为空时返回 null（对齐 Android）', () {
+        // E4-fix: 完全无上下文返回 null
         final ctx = JsExtensionContext(source: null);
         final ext = JsCoreExtensions(ctx);
 
         expect(ext.getTag(), isNull);
+      });
+
+      test('source 为 null 但有 ruleName 时返回 ruleName', () {
+        // E4-fix: Android AnalyzeRule.getTag() = source?.getTag() ?: ruleName
+        // source 为 null → 走 ruleName 分支
+        final ctx = JsExtensionContext(
+          source: null,
+          ruleName: 'rule-only-name',
+        );
+        final ext = JsCoreExtensions(ctx);
+
+        expect(ext.getTag(), 'rule-only-name');
       });
     });
 
@@ -308,6 +363,7 @@ void main() {
       });
 
       test('invoke getTag', () {
+        // ctx-tag 优先（显式传入的 tag）
         expect(ext.invoke('getTag', <Object?>[]), 'ctx-tag');
       });
 
@@ -407,14 +463,14 @@ void main() {
           tag: 'tag-1',
           source: const SimpleAnalyzeRuleSource(
             bookSourceUrl: 'https://src1.com',
-            tag: 'src-1',
+            bookSourceName: 'src-1',
           ),
         );
         final ctx2 = JsExtensionContext(
           tag: 'tag-2',
           source: const SimpleAnalyzeRuleSource(
             bookSourceUrl: 'https://src2.com',
-            tag: 'src-2',
+            bookSourceName: 'src-2',
           ),
         );
 
@@ -428,7 +484,9 @@ void main() {
         final src2 = ext2.getSource();
 
         expect(src1!['bookSourceUrl'], 'https://src1.com');
+        expect(src1['bookSourceName'], 'src-1');
         expect(src2!['bookSourceUrl'], 'https://src2.com');
+        expect(src2['bookSourceName'], 'src-2');
       });
     });
 

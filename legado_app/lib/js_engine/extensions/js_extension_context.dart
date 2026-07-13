@@ -13,6 +13,12 @@
 //
 // 注意：js_engine 模块边界允许依赖 rule_engine 的公开 API（analyze_rule_context.dart
 // 是公开 barrel），但不允许依赖 analyzer/impl 私有辅助。
+//
+// E4-fix（getTag Android 兼容性）：
+// - 新增 [ruleName] 字段，对应 Android `AnalyzeRule.ruleName`。
+// - [tag] 的 fallback 顺序对齐 Android `AnalyzeRule.getTag()`：
+//   `source?.getTag() ?: ruleName`，不再回退到 bookSourceUrl。
+// - 详见 known_differences.md D104（已修复）。
 
 import '../../rule_engine/analyzer/analyze_rule_context.dart';
 import '../../rule_engine/analyzer/analyze_rule_source.dart';
@@ -26,6 +32,7 @@ class JsExtensionContext {
     String? tag,
     this.baseUrl,
     Map<String, String>? variables,
+    this.ruleName,
   }) : _explicitTag = tag,
        variables = variables ?? const <String, String>{};
 
@@ -33,9 +40,13 @@ class JsExtensionContext {
   ///
   /// 使用 AnalyzeRuleContext 的公开 getter：
   /// - context.source → JsExtensionContext.source
-  /// - context.tag → JsExtensionContext.tag（含 source.tag fallback）
+  /// - context.ruleName → JsExtensionContext.ruleName
+  /// - context.tag → JsExtensionContext._explicitTag（已是 fallback 后的最终值）
   /// - context.baseUrl → JsExtensionContext.baseUrl
   /// - context.variables.snapshot() → JsExtensionContext.variables
+  ///
+  /// 注意：传入的是 `context.tag`（已经过 AnalyzeRuleContext.tag fallback），
+  /// 此处作为 _explicitTag 直接使用，不再二次 fallback。
   factory JsExtensionContext.fromAnalyzeRuleContext(
     AnalyzeRuleContext context,
   ) {
@@ -44,6 +55,7 @@ class JsExtensionContext {
       tag: context.tag,
       baseUrl: context.baseUrl,
       variables: context.variables.snapshot(),
+      ruleName: context.ruleName,
     );
   }
 
@@ -52,18 +64,29 @@ class JsExtensionContext {
   /// 对应 Android `AnalyzeRule.getSource()` 返回的 `BaseSource?`。
   final AnalyzeRuleSource? source;
 
+  /// 规则名称（对应 Android `AnalyzeRule.ruleName`，由 setRuleName 设置）。
+  ///
+  /// 当 source 为 null 或 source.tag 为空时，tag 回退到此值。
+  final String? ruleName;
+
   final String? _explicitTag;
 
   /// 当前 tag。
   ///
-  /// 优先级（对齐 AnalyzeRuleContext.tag）：
-  /// 显式 tag > source.tag > source.bookSourceUrl > null
+  /// 优先级（对齐 Android `AnalyzeRule.getTag()`）：
+  /// 1. 显式传入的 tag（context 构造参数）
+  /// 2. source.getTag()（即 source.tag，默认 = bookSourceName）
+  /// 3. ruleName（对应 Android `?: ruleName`）
+  /// 4. null
+  ///
+  /// E4-fix：不再回退到 source.bookSourceUrl。
   String? get tag {
-    if (_explicitTag != null && _explicitTag.isNotEmpty) return _explicitTag;
+    final explicit = _explicitTag;
+    if (explicit != null && explicit.isNotEmpty) return explicit;
     final sourceTag = source?.tag;
     if (sourceTag != null && sourceTag.isNotEmpty) return sourceTag;
-    final url = source?.bookSourceUrl;
-    if (url != null && url.isNotEmpty) return url;
+    final name = ruleName;
+    if (name != null && name.isNotEmpty) return name;
     return null;
   }
 

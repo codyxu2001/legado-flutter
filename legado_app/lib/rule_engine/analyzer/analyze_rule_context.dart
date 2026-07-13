@@ -30,6 +30,12 @@ import 'rule_variable_store.dart';
 /// - E4 通过 `context.tag` 读取当前 tag。
 /// - E4 通过 `context.variables.get(key)` / `variables.put(key, value)`
 ///   读写变量。
+///
+/// E4-fix（getTag Android 兼容性）：
+/// - 新增 [ruleName] 字段，对应 Android `AnalyzeRule.ruleName`（setRuleName 设置）。
+/// - [tag] 的 fallback 顺序对齐 Android `AnalyzeRule.getTag()`：
+///   `source?.getTag() ?: ruleName`，不再回退到 bookSourceUrl。
+/// - 详见 known_differences.md D104（已修复）。
 class AnalyzeRuleContext {
   AnalyzeRuleContext({
     AnalyzeRuleSource? source,
@@ -40,7 +46,9 @@ class AnalyzeRuleContext {
     required this._scriptEngine,
     ParserFactory? parserFactory,
     AnalyzeRuleDiagnosticSink? diagnostics,
+    String? ruleName,
   }) : _source = source,
+       _ruleName = ruleName,
        _variables = RuleVariableStore(
          initial: initialVariables,
          source: source,
@@ -50,6 +58,7 @@ class AnalyzeRuleContext {
 
   final AnalyzeRuleSource? _source;
   final String? _tag;
+  final String? _ruleName;
   final String? _baseUrl;
   final int? _page;
   final RuleVariableStore _variables;
@@ -62,16 +71,27 @@ class AnalyzeRuleContext {
   /// E4 getSource() 返回此对象。
   AnalyzeRuleSource? get source => _source;
 
+  /// 规则名称（对应 Android `AnalyzeRule.ruleName`，由 setRuleName 设置）。
+  ///
+  /// 当 source 为 null 或 source.tag 为空时，tag 回退到此值。
+  /// 仅在非空且非空白时生效（对齐 Android `setRuleName` 的 isNotBlank 检查）。
+  String? get ruleName => _ruleName;
+
   /// 当前 tag。
   ///
-  /// 优先级：显式传入的 tag > source.tag > source.bookSourceUrl > null。
+  /// 优先级（对齐 Android `AnalyzeRule.getTag()`）：
+  /// 1. 显式传入的 tag（context 构造参数）
+  /// 2. source.getTag()（即 source.tag，默认 = bookSourceName）
+  /// 3. ruleName（对应 Android `?: ruleName`）
+  /// 4. null
+  ///
+  /// E4-fix：不再回退到 source.bookSourceUrl。
   /// E4 getTag() 返回此值。
   String? get tag {
     if (_tag != null && _tag.isNotEmpty) return _tag;
     final sourceTag = _source?.tag;
     if (sourceTag != null && sourceTag.isNotEmpty) return sourceTag;
-    final url = _source?.bookSourceUrl;
-    if (url != null && url.isNotEmpty) return url;
+    if (_ruleName != null && _ruleName.isNotEmpty) return _ruleName;
     return null;
   }
 
