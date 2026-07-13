@@ -691,3 +691,21 @@ D01 Cronet、D02 Firebase 桌面、D03 QS 磁贴、D04 S Pen、D05 电池白名�
 - 影响：MVP 后期或 MVP+1 补齐。zip 解压（unzipFile/getZipStringContent/getZipByteArrayContent）在 E6 实现。
 - 降级/替代方案：later 批次补 TTF 解析库 + LibArchiveUtils。
 - 状态：已确认（E3 实现）。
+
+### [D84] F1 AnalyzeRule 规则预处理简化
+- 差异点：F1 AnalyzeRule 规则预处理与原 Android 存在以下简化：
+  1. **JS_PATTERN / WebJS_PATTERN 切分**：Android 使用两个 Matcher 顺序扫描；F1 先全切 JS_PATTERN，再在 plain 段中切 WebJS_PATTERN。同时出现两种 JS 块的混合规则切分顺序可能不同（实际书源极少同时使用）。
+  2. **@put:{...} value 求值**：Android 对 @put:{...} 的 value 调用 `getString(value)` 求值后保存；F1 直接保存规则字符串值（不求值）。
+  3. **{{...}} 内嵌 JS**：Android Rhino eval 是同步的，makeUpRule 中直接执行；Dart flutter_js eval 是 async，makeUpRule 是同步调用。F1 简化为 makeUpRule 中的 {{...}} 不执行 JS（返回空字符串）。顶层 `<js>...</js>` / `@js:...` 段的 JS 正常异步执行。
+  4. **{{@css:...}} 内嵌规则**：Android makeUpRule 中对 {{...}} 内为规则的场景递归求值；F1 简化为返回原字符串（不递归）。
+  5. **$N 占位符**：Android 使用 `chompCodeBalanced` 处理引号/括号嵌套；F1 使用 RegExp `\$\d{1,2}` 简单匹配。
+  6. **## 切分顺序**：Android splitRegex 先匹配 $N 再按 ## 切分；F1 先按 ## 切分，前半部分再按 $N 切分。对包含 $N 和 ## 的复杂规则，切分结果可能不同。
+  7. **HTML4 反转义**：Android 使用 `StringEscapeUtils.unescapeHtml4`（完整 HTML4 实体表）；F1 简化为仅处理 6 个常见实体（&amp; &lt; &gt; &quot; &#39; &nbsp;）。
+  8. **NativeObject / LinkedTreeMap**：Android 对 Rhino NativeObject 和 GSON LinkedTreeMap 有特殊路径（键值直接访问）；F1 不涉及（无 Rhino/GSON）。
+  9. **规则缓存**：Android 缓存 stringRuleCache / scriptCache / regexCache；F1 不缓存（每次重新解析）。
+  10. **redirectUrl**：Android 支持 redirectUrl 跨域重定向；F1 不实现。
+  11. **SourceRule 命名**：Android `AnalyzeRule.SourceRule` 内部类；F1 命名为 `AnalyzeSourceRule` 以避免与 `parser/jsoup_parser.dart` 的 `SourceRule` 冲突。
+- 影响平台：五平台
+- 影响：F1 可解析大多数常见书源规则，但含 {{...}} 内嵌 JS、@put 求值、复杂 $N + ## 组合的规则可能行为不一致。
+- 降级/替代方案：F2-F8 或 E8 补齐 {{...}} 异步 JS 求值；F8 调试链路验证差异。
+- 状态：已确认（F1 实现，需 F2-F8 + E4-E7 持续验证）。
