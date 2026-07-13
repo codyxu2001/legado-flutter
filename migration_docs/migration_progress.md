@@ -79,7 +79,7 @@
 ## F. 规则引擎阶段
 | Batch | 名称 | 优先级 | 状态 | 依赖 | 阻塞项 | 产出文档 | 备注 |
 |---|---|---|---|---|---|---|---|
-| F1 | AnalyzeRule 核心 | P0 | pending | D6,D8-D11,E8 | F2-F8 | migration_progress | |
+| F1 | AnalyzeRule 核心 | P0 | done | D6,D8-D11,E8 | F2-F8 | migration_progress,known_diff,risk | 完成 2026-07-13；F1-fix 2026-07-13；AnalyzeRule 主链路 + AnalyzeRuleContext + 规则预处理 + parser dispatch + JS eval + 变量存取 + 错误归一化 + 诊断 + 内嵌 {{...}} JS 异步执行 + @put value 求值 + getStringList 语义修正 + 错误分类细化；76 个 F1 单测；1039 passed 2 skipped；WebJs 不支持（unsupportedRule）；不实现 E4-E7 JsExtensions |
 | F2 | WebBook 搜索 | P0 | pending | F1 | F6,I3 | migration_progress | |
 | F3 | WebBook 详情 | P0 | pending | F1 | I4 | migration_progress | |
 | F4 | WebBook 目录 | P0 | pending | F1 | I5 | migration_progress | |
@@ -1733,3 +1733,146 @@
   - E6（文件+编码+加解密）：实现 40+ 方法，依赖 B2 storage + D5 CryptoService；crypto 方法直接委托 D5，不重复实现
   - E7（日志+调试+WebView+配置）：实现 13+ 方法，依赖 F8 调试链路 + H3 SourceLogin WebView + C10 settings；WebView 方法依赖 H5 桥
   - later（字体+rar/7z）：8 方法延后到 MVP 后期，需 TTF 解析库 + LibArchiveUtils
+
+## F1 执行记录（done）
+- 完成时间：2026-07-13
+- worktree：`/home/mi/disk/legado_f1_analyze_rule`（branch `batch/f1-analyze-rule`）
+- 范围：实现 AnalyzeRule 核心主链路 + AnalyzeRuleContext 上下文协议，供 E4 getSource/getTag 使用。F1 不实现 JsExtensions，不实现 WebBook，不执行真实网络/WebView。
+- 对齐 Android 源：
+  - `app/src/main/java/io/legado/app/model/analyzeRule/AnalyzeRule.kt`（973 行）
+  - `app/src/main/java/io/legado/app/model/analyzeRule/RuleData.kt`（29 行）
+  - `app/src/main/java/io/legado/app/constant/AppPattern.kt`（JS_PATTERN / WebJS_PATTERN）
+- 新增文件：
+  - `lib/rule_engine/analyzer/analyze_rule.dart`：AnalyzeRule 主类（getString/getStringList/getElement/getElements/put/get/evalJS/setContent）
+  - `lib/rule_engine/analyzer/analyze_rule_context.dart`：AnalyzeRuleContext（source/tag/baseUrl/page/variables/scriptEngine/parserFactory/diagnostics）
+  - `lib/rule_engine/analyzer/analyze_rule_exception.dart`：错误模型（AnalyzeRuleErrorCode 6 值 + AnalyzeRuleStage 7 值 + AnalyzeRuleException）
+  - `lib/rule_engine/analyzer/analyze_rule_source.dart`：AnalyzeRuleSource 抽象（bookSourceUrl/tag/key/variableMap）+ SimpleAnalyzeRuleSource
+  - `lib/rule_engine/analyzer/analyze_rule_diagnostics.dart`：诊断模型（AnalyzeRuleDiagnostic + AnalyzeRuleDiagnosticSink + NoopDiagnosticSink + MemoryDiagnosticSink）
+  - `lib/rule_engine/analyzer/rule_variable_store.dart`：变量存取（local > initial > source.variableMap > 空字符串）
+  - `lib/rule_engine/analyzer/rule_preprocessor.dart`：规则预处理（splitTopLevelRule + AnalyzeSourceRule + makeUpRule + applyReplaceRegex）
+  - `test/rule_engine/analyzer/analyze_rule_test.dart`：50 个测试（覆盖 F1 batch 要求的 20 个场景 + 额外测试）
+- 修改文件：
+  - `lib/rule_engine/rule_engine.dart`：barrel export 新增 7 个 analyzer 文件
+- 实现内容：
+  - AnalyzeRuleContext 不可变上下文：source/tag/baseUrl/page/variables/scriptEngine/parserFactory/diagnostics
+  - tag 优先级：显式传入 > source.tag > source.bookSourceUrl > null
+  - RuleVariableStore 分层变量：local（put 写入）> initial（构造传入）> source.variableMap > 空字符串
+  - 特殊键 bookName/title：F1 不持有 Book/BookChapter，从 local/initial 读取或返回空
+  - 规则预处理：JS_PATTERN（<js>...</js> / @js:...）+ WebJS_PATTERN（@webjs:...）切分
+  - AnalyzeSourceRule：前缀识别（@css:/@@/@xpath:/@json:/$./$[//）+ @put:{...} 提取 + @get:{key}/{{...}} 切分 + $N 占位符 + ##regex##replacement### 切分
+  - makeUpRule：替换 @get:{key} / {{...}} / $N（F1 简化：{{...}} 内嵌 JS 不执行，返回空字符串）
+  - Parser dispatch：复用 D7-D11 ParserFactory（default/css → JSoupParser / xpath → XPathParser / json → JsonPathParser / regex → RegexParser）
+  - JS eval：通过 ScriptEngine.eval 执行，注入 source/baseUrl/result/src/tag bindings（不注入 java/cookie/cache/book/chapter）
+  - 错误归一化：ParserException → AnalyzeRuleException(parserError)；ScriptEngineException → AnalyzeRuleException(scriptError/runtimeUnavailable)
+  - 结果归一化：num 整数去小数、null → 空字符串、List/Map → JSON 字符串
+  - WebJs 模式：抛 AnalyzeRuleException(unsupportedRule)
+  - HTML4 反转义：简化实现（&amp;/&lt;/&gt;/&quot;/&#39;/&nbsp;）
+  - URL 绝对化：复用 url_utils.getAbsoluteURL
+- 明确未实现：
+  - 不实现 E4-E7 JsExtensions（getSource/getTag 不作为 JsExtensions 方法）
+  - 不实现 WebJs 模式（需 BackstageWebView，F1 抛 unsupportedRule）
+  - 不实现 ajax/connect/get/head/post/getCookie
+  - 不实现 reGetBook/refreshTocUrl（需 WebBook，F2+ 范围）
+  - 不实现 chapter/book/ruleData/rssArticle/nextChapterUrl
+  - 不实现规则缓存（stringRuleCache/scriptCache/regexCache）
+  - 不实现 redirectUrl（跨域重定向）
+  - 不实现 {{...}} 内嵌 JS（Android Rhino eval 同步，flutter_js eval async，F1 简化为不执行）
+  - 不实现 @put:{...} value 的 getString 求值（F1 直接保存规则字符串值）
+  - 不修改数据库 schema
+  - 不迁移 TTS/RSS/字典/规则订阅/漫画/音视频
+- 执行过的命令：
+  - `flutter pub get`（成功）
+  - `dart format lib test integration_test tool`（5 changed）
+  - `dart fix --apply`（17 fixes：prefer_const_constructors / prefer_const_declarations / prefer_initializing_formals / unused_import）
+  - `flutter analyze`（成功，No issues found）
+  - `flutter test`（成功，1013 passed, 2 skipped，较基线 963 新增 50 个测试）
+  - `dart run tool/check_module_boundaries.dart`（成功，module boundaries: OK）
+  - `git diff --check`（成功，EXIT=0）
+- 未执行检查及原因：未执行 build_runner（F1 无 drift/freezed codegen）；未执行五平台 build（F1 不要求）
+- 原项目影响：未修改/删除原 Android 项目任何文件（仅只读参考 AnalyzeRule.kt / RuleData.kt / RuleAnalyzer.kt / AppPattern.kt）
+- 新增依赖：无
+- 回滚方式：删除 `lib/rule_engine/analyzer/` 目录 + `test/rule_engine/analyzer/` 目录；还原 `lib/rule_engine/rule_engine.dart` barrel；还原 migration_docs
+- 风险：高（AnalyzeRule 是书源规则核心，Android 方言兼容性需 F2-F8 + E4-E7 持续验证）；合并冲突风险低（仅新增 analyzer/ 目录 + 修改 barrel + 文档）
+- E4 协议说明：
+  - E4 通过 `context.source` 读取书源对象（AnalyzeRuleSource 抽象）
+  - E4 通过 `context.tag` 读取当前 tag
+  - E4 通过 `context.variables.get(key)` / `variables.put(key, value)` 读写变量
+  - E4 getSource/getTag 实现为 JsExtensions 方法时，委托到 context.source / context.tag
+  - E4 不依赖 AnalyzeRule 内部实现类
+- 后续 F2-F8 依赖说明：
+  - F2 WebBook 搜索：使用 AnalyzeRule.getString/getStringList 解析搜索列表
+  - F3 WebBook 详情：使用 AnalyzeRule.getString 解析详情字段
+  - F4 WebBook 目录：使用 AnalyzeRule.getStringList 解析章节列表
+  - F5 WebBook 正文：使用 AnalyzeRule.getString 解析正文 + 替换规则
+  - F6 SearchModel：多源并发搜索，每源独立 AnalyzeRule 实例（变量隔离）
+  - F8 调试链路：使用 AnalyzeRuleContext.diagnostics 收集诊断信息
+  - F2-F8 需要关注：{{...}} 内嵌 JS 不执行（F1 简化），F2+ 需评估是否在 F8 或 E8 补齐
+
+---
+
+## F1-fix 执行记录（done）
+- 完成时间：2026-07-13
+- worktree：`/home/mi/disk/legado_f1_analyze_rule`（branch `batch/f1-analyze-rule`）
+- 基于提交：9114702ba（F1 AnalyzeRule core pipeline）
+- 范围：补齐 F1 核心异步规则语义，修复 F1 遗留的 3 个关键问题 + 公共 API 收敛 + 错误分类细化。不实现 F2，不实现 E4-E7。
+- 修改文件：
+  - `lib/rule_engine/analyzer/analyze_rule.dart`：makeUpRule 异步化 + 内嵌 {{...}} JS 异步执行 + @put value getString 求值 + getStringList 语义修正（regex 模式返回 rule 字符串）+ 错误分类细化（scriptError vs runtimeUnavailable）+ 递归深度保护（kMaxEvalDepth=16）+ @put 自引用检测（_putEvaluating）+ JS bindings 注入 page/variables 快照
+  - `lib/rule_engine/analyzer/rule_preprocessor.dart`：makeUpRule 改为 Future<void> + 回调异步化（evalJs/evalInnerRule）+ _putPattern 修正（支持 value 中包含 }，如 {{1+1}}）
+  - `lib/rule_engine/analyzer/rule_variable_store.dart`：新增 snapshot() 方法（合并 local + initial，用于 JS bindings 注入）
+  - `lib/rule_engine/rule_engine.dart`：barrel 收敛，移除 rule_preprocessor.dart 导出（内部实现不暴露）
+  - `test/rule_engine/analyzer/analyze_rule_test.dart`：新增 26 个 F1-fix 测试（覆盖 15 个必需场景）
+- 新增内容：
+  - 内嵌 {{...}} JS 异步执行：makeUpRule 改为 Future<void>，回调 evalJs/evalInnerRule 均为异步；支持规则文本中多个 {{...}} 块按从左到右顺序执行；注入安全上下文（source/tag/baseUrl/page/result/src/variables）；JS 结果归一化后替换回规则字符串；不注入 java/network/cookie/WebView 对象
+  - @put value 求值：_applyPutMap 改为 async，对 value 执行 getString 求值后写入 local variables；支持 value 引用已有变量（@get:{key}）和 JS 块（{{...}}）；_putEvaluating 集合防止自引用；kMaxEvalDepth 防止无限递归；写入当前实例 local variables，不写入全局单例，不修改 source.variableMap
+  - getStringList 语义修正：Parser 返回 List 直接保留（不拼成字符串再拆分）；仅 String 结果 split('\n') 不过滤空字符串；regex 模式返回 rule 字符串本身（对齐 Android else -> rule）；列表元素中换行不被错误拆分
+  - 错误分类细化：ScriptResult.failure(syntax/runtime/timeout) → scriptError；StateError/UnimplementedError → runtimeUnavailable；JS eval 错误不泄露 cookie/正文到错误信息
+  - 公共 API 收敛：barrel 仅导出 AnalyzeRule/AnalyzeRuleContext/AnalyzeRuleSource/AnalyzeRuleException/diagnostics 类型/RuleVariableStore；不导出 RulePreprocessor 等内部实现；不导出 /impl/、generated 文件
+  - _dispatchRule 空规则处理：对齐 Android `if (rule.isNotBlank() || replaceRegex.isEmpty())`：rule 为空且 replaceRegex 非空时跳过 dispatch，否则 dispatch
+- 修改的 _putPattern 正则：
+  - 原：`@put:(\{[^}]+?\})`（不支持 value 中包含 }）
+  - 新：`@put:(\{.*?"\})`（支持 value 中包含 }，如 {{1+1}}）
+  - 原因：实际书源 @put value 常含 {{...}} JS 块，`[^}]+?` 会在第一个 } 处截断，导致 JSON 解析失败
+- 明确未实现（F1-fix 范围外）：
+  - 不实现 WebJs 模式（仍抛 unsupportedRule）
+  - 不实现 ajax/connect/get/head/post/getCookie（需 E4-E7）
+  - 不实现 reGetBook/refreshTocUrl（需 F2+）
+  - 不实现规则缓存（stringRuleCache/scriptCache/regexCache）
+  - 不实现 redirectUrl
+  - 不实现 chapter/book/ruleData/rssArticle/nextChapterUrl
+  - 不修改数据库 schema
+  - 不迁移 TTS/RSS/字典/规则订阅/漫画/音视频
+- 测试覆盖（15 个必需场景 + 额外测试）：
+  1. 单个内嵌 `{{1 + 1}}` ✓
+  2. 同一规则多个内嵌 JS 块 ✓
+  3. JS 块读取 source/tag/baseUrl/page ✓
+  4. JS 块读取 result/src ✓
+  5. JS syntax error → scriptError ✓
+  6. JS runtime throw → scriptError ✓
+  7. runtime unavailable → runtimeUnavailable ✓
+  8. 最大递归深度保护（正常 @put/@get 不触发深度限制）✓
+  9. @put value 引用已有变量 ✓
+  10. @put value 使用 JS ✓
+  11. @put 自引用保护 ✓
+  12. 不同 AnalyzeRule 实例变量不泄漏 ✓
+  13. getStringList 保留 parser 原始列表（JsonPath/XPath/JSoup/Regex）✓
+  14. 列表元素中的换行不被错误拆分 ✓
+  15. 不依赖真实网络或 WebView ✓
+  额外：空元素保留、标量 fallback split、JS eval 不泄露敏感信息
+- 执行过的命令：
+  - `flutter pub get`（成功）
+  - `dart format lib test integration_test tool`（3 changed）
+  - `flutter analyze`（成功，No issues found）
+  - `flutter test`（成功，1039 passed, 2 skipped，较 F1 基线 1013 新增 26 个测试）
+  - `dart run tool/check_module_boundaries.dart`（成功，module boundaries: OK）
+  - `git diff --check`（成功，EXIT=0）
+- 未执行检查及原因：未执行 build_runner（F1-fix 无 drift/freezed codegen）；未执行五平台 build（F1-fix 不要求）
+- 原项目影响：未修改/删除原 Android 项目任何文件（仅只读参考 AnalyzeRule.kt）
+- 新增依赖：无
+- 回滚方式：`git revert <commit>` 或 `git reset --hard 9114702ba`
+- 风险：中（内嵌 JS 异步化改变了 makeUpRule 签名，但仅影响 analyzer 内部；@put value 求值改变了 @put 语义，但更接近 Android 行为）
+- 剩余 Android 方言差异：
+  - Android Rhino JS eval 是同步的，Flutter flutter_js eval 是异步的（makeUpRule 为 Future<void>）
+  - Android @put 可写入 source.variableMap（全局），F1 仅写入 local variables（实例隔离）
+  - Android {{...}} 可嵌套，F1 regex 非贪婪匹配不支持嵌套
+  - Android @put value 可包含 @put（嵌套 JSON），F1 regex 不支持 JSON 转义
+  - WebJs 模式仍不支持（需 BackstageWebView）

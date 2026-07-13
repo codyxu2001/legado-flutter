@@ -259,3 +259,10 @@ R2 Cronet（待确认书源依赖度，默认退化 dio）、R6 前台服务/保
 - 五平台：桌面风险高
 - 缓解：H5 阶段优先验证桌面 WebView，fallback 自研 PV。
 - 状态：待确认（H5 实测后更新）。
+
+### R30. AnalyzeRule Android 方言兼容性（F1/F1-fix）
+- 描述：F1 AnalyzeRule 规则预处理与原 Android 存在差异（见 known_differences.md [D84]）。F1-fix 已修复关键 4 项（{{...}} 内嵌 JS 异步执行、@put value 求值、{{@css:...}} 内嵌规则递归求值、getStringList Regex 模式语义），剩余 9 项保留。
+- 影响（F1-fix 后）：含 {{...}} 内嵌 JS 和 @put 动态值的书源规则现已可正确解析；剩余差异（嵌套 {{...}}、嵌套 @put JSON 转义、$N + ## 切分顺序、HTML4 实体、规则缓存、redirectUrl）影响范围较窄，需真实书源验证。
+- 五平台：五平台一致（Dart 实现）。
+- 缓解：F2-F8 WebBook 实现时验证真实书源规则兼容性；F8 调试链路提供规则执行诊断；嵌套 {{...}} 需重构 regex 为 balanced matcher（若真实书源需要）。
+- 状态：部分缓解（F1-fix 修复 4/13 项；剩余 9 项需 F2-F8 + E4-E7 持续验证）。
