@@ -78,3 +78,40 @@ ScriptEngineCapability
 - ScriptEngineFactory auto 模式自动回退 MockScriptEngine（不执行真实 JS）
 - 后续可自研 `legado/js_engine` 原生桥（MethodChannel + EventChannel）
 - Dart 侧 ScriptEngine 接口不变，业务代码无感知
+
+## E3 JsExtensions 范围重判
+
+E3 完成了 JsExtensions / JsEncodeUtils 的范围重判与分批规划，产出 `lib/js_engine/extensions/` 目录。
+
+### 方法总数
+- JsExtensions.kt：67 唯一方法（102 含重载）
+- JsEncodeUtils.kt：27 唯一方法（30 含重载）
+- 总计：94 唯一方法 / 132 含重载
+
+### 范围分布
+| scope | 数量 | 说明 |
+|---|---|---|
+| inScope | 40 | MVP 主链路 |
+| replacedByExistingService | 28 | 委托 D5/D3/D6 |
+| requiresNetwork | 7 | 依赖 D1/D6 |
+| requiresWebView | 6 | 依赖 H3/H5 |
+| requiresCookie | 1 | 依赖 D3 |
+| deferred | 8 | 字体/rar/7z |
+| outOfScope | 1 | openVideoPlayer |
+
+### 批次分布
+| batch | 方法数 | 内容 |
+|---|---|---|
+| E4 | 4 | getSource/getTag/toNumChapter/toURL |
+| E5 | 8 | ajax/ajaxAll/ajaxTestAll/connect/get/head/post/getCookie |
+| E6 | 40+ | 文件/编码/加解密/压缩/时间/中文转换 |
+| E7 | 13+ | 日志/调试/WebView/配置/UI/平台标识 |
+| later | 8 | 字体/rar/7z |
+| excluded | 1 | openVideoPlayer |
+
+### 关键判定
+- openVideoPlayer：outOfScope + excluded（MVP 不迁移音视频）
+- t2s/s2t：inScope（中文繁简转换，非听书 TTS）
+- JsEncodeUtils 全部：replacedByExistingService + 依赖 D5 CryptoService
+- WebView 6 方法：requiresWebView + E7，依赖 H3/H5
+- 字体/rar/7z 8 方法：deferred + later
