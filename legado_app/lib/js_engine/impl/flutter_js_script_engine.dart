@@ -12,11 +12,11 @@ import '../script_engine_capability.dart';
 /// 通过 flutter_js 的 [JavascriptRuntime]（QuickJS on Android/Windows/Linux，
 /// JavaScriptCore on iOS/macOS）执行 JS 代码。
 ///
-/// runtime 不可用时（FFI 库缺失 / 构建产物缺失）构造抛
-/// [ScriptEngineException]（code = runtime），由 factory 捕获并回退 mock。
+/// runtime 不可用时（FFI 库缺失 / 构建产物缺失），factory 抛出
+/// code 为 runtimeUnavailable 的 [ScriptEngineException]，不会回退 mock。
 ///
-/// E2 范围：基础 eval / call / error handling / capability 探测。
-/// 不实现 JsExtensions 102 方法、不实现 AnalyzeRule、不实现网络/WebView。
+/// E4 host bridge 仅暴露调用方显式提供的同步方法；网络/WebView 方法
+/// 未实现，也不会注册。
 class FlutterJsScriptEngine implements ScriptEngine {
   FlutterJsScriptEngine({JavascriptRuntime? runtime, bool xhr = false})
     : _runtime = runtime ?? getJavascriptRuntime(xhr: xhr) {
@@ -28,6 +28,8 @@ class FlutterJsScriptEngine implements ScriptEngine {
 
   final Map<String, String> _compiledHandles = {};
   int _compileCounter = 0;
+  int _hostBridgeCounter = 0;
+  Future<void> _evalTail = Future<void>.value();
 
   void _setupConsoleLog() {
     // flutter_js 已内置 console.log/warn/error → onMessage('ConsoleLog')。
@@ -52,14 +54,48 @@ class FlutterJsScriptEngine implements ScriptEngine {
   Future<ScriptResult> eval(
     String script, {
     Map<String, Object?>? bindings,
+    ScriptHostBridge? hostBridge,
+    Duration? timeout,
+  }) {
+    return _serializeEval(
+      () => _evalInternal(
+        script,
+        bindings: bindings,
+        hostBridge: hostBridge,
+        timeout: timeout,
+      ),
+    );
+  }
+
+  Future<T> _serializeEval<T>(Future<T> Function() action) async {
+    final previous = _evalTail;
+    final release = Completer<void>();
+    _evalTail = release.future;
+    await previous;
+    try {
+      return await action();
+    } finally {
+      release.complete();
+    }
+  }
+
+  Future<ScriptResult> _evalInternal(
+    String script, {
+    Map<String, Object?>? bindings,
+    ScriptHostBridge? hostBridge,
     Duration? timeout,
   }) async {
-    if (bindings != null) {
-      for (final entry in bindings.entries) {
-        _bindToContext(entry.key, entry.value);
-      }
-    }
+    String? hostChannel;
     try {
+      if (hostBridge != null) {
+        hostChannel = _installHostBridge(hostBridge);
+      }
+      if (bindings != null) {
+        for (final entry in bindings.entries) {
+          _bindToContext(entry.key, entry.value);
+        }
+      }
+
       final JsEvalResult result;
       if (timeout != null) {
         result = await _runtime
@@ -74,29 +110,119 @@ class FlutterJsScriptEngine implements ScriptEngine {
         result = await _runtime.evaluateAsync(script);
       }
 
-      // 检测 promise
       if (result.isPromise) {
         final promiseResult = await _runtime.handlePromise(result);
         return _toScriptResult(promiseResult);
       }
       return _toScriptResult(result);
-    } on TimeoutException catch (e) {
+    } on TimeoutException catch (error) {
       return ScriptResult.failure(
         ScriptEngineException(
-          e.message ?? 'timeout',
+          error.message ?? 'timeout',
           code: ScriptErrorCode.timeout,
         ),
       );
     } on ScriptEngineException {
       rethrow;
-    } catch (e) {
-      // 区分语法错误与运行时错误
-      final msg = e.toString();
-      final code = _classifyError(msg, script);
+    } catch (error) {
+      final message = error.toString();
       return ScriptResult.failure(
-        ScriptEngineException(msg, code: code, cause: e),
+        ScriptEngineException(
+          message,
+          code: _classifyError(message, script),
+          cause: error,
+        ),
+      );
+    } finally {
+      if (hostChannel != null) {
+        _removeHostBridge(hostChannel);
+      }
+    }
+  }
+
+  String _installHostBridge(ScriptHostBridge bridge) {
+    final channelName = 'legado_e4_${_hostBridgeCounter++}';
+    _runtime.onMessage(channelName, (dynamic message) {
+      if (message is! Map) {
+        return <String, Object?>{
+          'ok': false,
+          'error': 'Invalid host bridge request',
+        };
+      }
+
+      final method = message['method'];
+      final rawArgs = message['args'];
+      if (method is! String || rawArgs is! List) {
+        return <String, Object?>{
+          'ok': false,
+          'error': 'Invalid host bridge request',
+        };
+      }
+
+      try {
+        return <String, Object?>{
+          'ok': true,
+          'value': bridge.invokeForJs(method, rawArgs.cast<Object?>()),
+        };
+      } catch (error) {
+        return <String, Object?>{
+          'ok': false,
+          'error': 'java.$method failed (${error.runtimeType})',
+        };
+      }
+    });
+
+    final methods = bridge.methodNames
+        .map(
+          (method) =>
+              '${jsonEncode(method)}: (...args) => '
+              'callHost(${jsonEncode(method)}, args)',
+        )
+        .join(', ');
+    final bootstrap =
+        '''
+(() => {
+  const callHost = (method, args) => {
+    const response = sendMessage(
+      ${jsonEncode(channelName)},
+      JSON.stringify({ method, args }),
+    );
+    if (!response || response.ok !== true) {
+      const message = response && response.error
+        ? response.error
+        : `java.\${method} failed`;
+      throw new Error(message);
+    }
+    return response.value;
+  };
+  const implemented = Object.freeze({ $methods });
+  globalThis.java = new Proxy(implemented, {
+    get(target, property, receiver) {
+      if (Reflect.has(target, property)) {
+        return Reflect.get(target, property, receiver);
+      }
+      if (typeof property !== 'string') return undefined;
+      return () => {
+        throw new Error(`java.\${property} is not implemented`);
+      };
+    },
+  });
+})();
+''';
+    final result = _runtime.evaluate(bootstrap);
+    if (result.isError) {
+      _removeHostBridge(channelName);
+      throw ScriptEngineException(
+        'Failed to install JavaScript host bridge: ${result.stringResult}',
+        code: ScriptErrorCode.runtime,
       );
     }
+    return channelName;
+  }
+
+  void _removeHostBridge(String channelName) {
+    JavascriptRuntime.channelFunctionsRegistered[_runtime.getEngineInstanceId()]
+        ?.remove(channelName);
   }
 
   ScriptResult _toScriptResult(JsEvalResult result) {
@@ -226,7 +352,7 @@ class FlutterJsScriptEngine implements ScriptEngine {
 
   /// 尝试创建 [FlutterJsScriptEngine]，失败时返回 null。
   ///
-  /// 供 factory 使用：runtime 不可用时不抛异常，返回 null 以触发 mock 回退。
+  /// 供 factory 使用：runtime 不可用时返回 null，由 factory 抛出明确异常。
   static FlutterJsScriptEngine? tryCreate({bool xhr = false}) {
     try {
       return FlutterJsScriptEngine(xhr: xhr);

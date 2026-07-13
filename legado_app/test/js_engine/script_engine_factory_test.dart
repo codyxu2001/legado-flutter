@@ -8,79 +8,87 @@ import 'package:legado_app/js_engine/script_engine_capability.dart';
 import 'package:legado_app/js_engine/script_engine_factory.dart';
 
 void main() {
-  const ScriptEngineFactory factory = ScriptEngineFactory();
-
-  // 探测当前环境
-  final ScriptEngineCapability capability = FlutterJsScriptEngine.probe();
-  final bool flutterJsAvailable = capability.available;
+  const factory = ScriptEngineFactory();
+  final capability = FlutterJsScriptEngine.probe();
 
   group('ScriptEngineFactory', () {
-    test('create(mode: mock) 返回 MockScriptEngine', () {
+    test('test mode can explicitly create MockScriptEngine', () async {
       final engine = factory.create(mode: ScriptEngineMode.mock);
       expect(engine, isA<MockScriptEngine>());
-      engine.dispose();
+      await engine.dispose();
     });
 
-    test('create(mode: flutterJs) runtime 可用时返回 FlutterJsScriptEngine', () {
-      final engine = factory.create(mode: ScriptEngineMode.flutterJs);
-      if (flutterJsAvailable) {
-        expect(engine, isA<FlutterJsScriptEngine>());
-      } else {
-        expect(engine, isA<MockScriptEngine>());
-      }
-      engine.dispose();
+    test('auto mode never falls back to MockScriptEngine', () {
+      const unavailable = ScriptEngineFactory(_noRuntime);
+
+      expect(
+        () => unavailable.create(mode: ScriptEngineMode.auto),
+        throwsA(
+          isA<ScriptEngineException>()
+              .having(
+                (error) => error.code,
+                'code',
+                ScriptErrorCode.runtimeUnavailable,
+              )
+              .having((error) => error.message, 'message', isNotEmpty),
+        ),
+      );
     });
 
-    test('create(mode: flutterJs, forceFlutterJs: true) runtime 不可用时抛异常', () {
-      if (flutterJsAvailable) {
-        final engine = factory.create(
-          mode: ScriptEngineMode.flutterJs,
-          forceFlutterJs: true,
-        );
-        expect(engine, isA<FlutterJsScriptEngine>());
-        engine.dispose();
-      } else {
-        expect(
-          () => factory.create(
-            mode: ScriptEngineMode.flutterJs,
-            forceFlutterJs: true,
+    test('flutterJs mode never returns a successful null fake result', () {
+      const unavailable = ScriptEngineFactory(_noRuntime);
+
+      expect(
+        () => unavailable.create(mode: ScriptEngineMode.flutterJs),
+        throwsA(
+          isA<ScriptEngineException>().having(
+            (error) => error.code,
+            'code',
+            ScriptErrorCode.runtimeUnavailable,
           ),
-          throwsA(isA<ScriptEngineException>()),
-        );
-      }
+        ),
+      );
     });
 
-    test('create(mode: auto) 返回可用实现', () {
-      final engine = factory.create(mode: ScriptEngineMode.auto);
-      if (flutterJsAvailable) {
-        expect(engine, isA<FlutterJsScriptEngine>());
-      } else {
-        expect(engine, isA<MockScriptEngine>());
-      }
-      engine.dispose();
-    });
+    test('runtime initialization errors are preserved as the cause', () {
+      const unavailable = ScriptEngineFactory(_throwRuntimeInitialization);
 
-    test('probeCapability 返回当前平台 capability', () {
-      final cap = factory.probeCapability();
-      expect(cap, isA<ScriptEngineCapability>());
-      expect(cap.platform, Platform.operatingSystem);
-      expect(cap.available, flutterJsAvailable);
+      expect(
+        () => unavailable.create(mode: ScriptEngineMode.auto),
+        throwsA(
+          isA<ScriptEngineException>()
+              .having(
+                (error) => error.code,
+                'code',
+                ScriptErrorCode.runtimeUnavailable,
+              )
+              .having((error) => error.cause, 'cause', isA<StateError>()),
+        ),
+      );
     });
 
     test(
-      'runtime 不可用时 capability 有 unavailableReason',
-      () {
-        if (!flutterJsAvailable) {
-          final cap = factory.probeCapability();
-          expect(cap.unavailableReason, isNotEmpty);
-        }
+      'production mode returns FlutterJsScriptEngine when available',
+      () async {
+        if (!capability.available) return;
+
+        final engine = factory.create(mode: ScriptEngineMode.auto);
+        expect(engine, isA<FlutterJsScriptEngine>());
+        expect(engine, isNot(isA<MockScriptEngine>()));
+        await engine.dispose();
       },
-      skip: flutterJsAvailable ? 'runtime 可用' : null,
     );
+
+    test('probeCapability returns current platform capability', () {
+      final probed = factory.probeCapability();
+      expect(probed, isA<ScriptEngineCapability>());
+      expect(probed.platform, Platform.operatingSystem);
+      expect(probed.available, capability.available);
+    });
   });
 
   group('ScriptEngineMode', () {
-    test('包含 auto / flutterJs / mock 三个值', () {
+    test('contains auto / flutterJs / mock', () {
       expect(ScriptEngineMode.values, hasLength(3));
       expect(ScriptEngineMode.values, contains(ScriptEngineMode.auto));
       expect(ScriptEngineMode.values, contains(ScriptEngineMode.flutterJs));
@@ -88,3 +96,8 @@ void main() {
     });
   });
 }
+
+ScriptEngine? _noRuntime() => null;
+
+ScriptEngine? _throwRuntimeInitialization() =>
+    throw StateError('native runtime missing');

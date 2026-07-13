@@ -11,6 +11,7 @@ abstract class ScriptEngine {
   Future<ScriptResult> eval(
     String script, {
     Map<String, Object?>? bindings,
+    ScriptHostBridge? hostBridge,
     Duration? timeout,
   });
 
@@ -42,6 +43,16 @@ abstract class ScriptEngine {
 
   /// 释放引擎资源。
   Future<void> dispose();
+}
+
+/// A per-execution bridge for synchronous host methods exposed to JavaScript.
+///
+/// Implementations must return JSON-serializable values and must not retain
+/// rule context globally. The engine only exposes [methodNames].
+abstract interface class ScriptHostBridge {
+  Set<String> get methodNames;
+
+  Object? invokeForJs(String method, List<Object?> args);
 }
 
 /// ScriptResult: eval/call 返回值封装。
@@ -84,4 +95,11 @@ class ScriptEngineException implements Exception {
 }
 
 /// ScriptEngine 错误码。
-enum ScriptErrorCode { syntax, runtime, timeout, compilation, unknown }
+enum ScriptErrorCode {
+  syntax,
+  runtime,
+  runtimeUnavailable,
+  timeout,
+  compilation,
+  unknown,
+}
