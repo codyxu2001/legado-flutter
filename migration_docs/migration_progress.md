@@ -69,7 +69,7 @@
 | E1 | ScriptEngine 抽象 | P0 | done | A4 | E2-E9,F1 | migration_progress | 完成 2026-07-10；ScriptEngine 接口 + MockScriptEngine + ScriptResult/Exception |
 | E2 | flutter_js 五平台实测 | P0 | done-partial | E1 | E3-E9 | migration_progress,known_diff,risk,plugin | 完成 2026-07-10；flutter_js 0.8.7 接入 + FlutterJsScriptEngine + capability 探测 + factory；仅 Linux runtime 真实验证通过（LIBQUICKJSC_TEST_PATH 指向预编译 .so，QuickJsRuntime2 + eval 1+1=2 + JSON/function/error 全通过，825 passed 2 skipped）；Android/iOS/macOS/Windows 待对应环境验证 |
 | E3 | JsExtensions 102 方法范围重判 | P0 | done | E1 | E4-E7 | migration_progress,known_diff,api_contract | 完成 2026-07-10；94 唯一方法 catalog（67 JsExtensions + 27 JsEncodeUtils）；openVideoPlayer outOfScope；t2s/s2t inScope（非听书 TTS）；E4(4)/E5(8)/E6(40+)/E7(13+)/later(8)/excluded(1) |
-| E4 | JsExtensions 接口分类 | P0 | pending | E3 | E5-E7 | migration_progress | t2s/s2t 保留 |
+| E4 | JsExtensions 接口分类 | P0 | done | E3 | E5-E7 | migration_progress | 4 core methods 实现；@JavascriptInterface 复核完成；getSource 返回 map 快照 |
 | E5 | JsExtensions 实现1(网络/cookie) | P0 | pending | E4,D1,D3 | E8,F2 | migration_progress,known_diff | |
 | E6 | JsExtensions 实现2(文件/编码/加解密) | P0 | pending | E4,B2,D5 | E8 | migration_progress | |
 | E7 | JsExtensions 实现3(解析/日志/调试/WebView登录) | P0 | pending | E4 | E8,F8,H3 | migration_progress,known_diff | D09 |
@@ -2017,3 +2017,183 @@
   - `dart run tool/check_module_boundaries.dart`（成功，module boundaries: OK）
   - `git diff --check`（成功，EXIT=0）
 - 风险：低；合并冲突风险低（仅修改 legacy/ 目录文件 + 测试文件 + 文档）
+
+## E4 执行记录（done）
+- 完成时间：2026-07-13
+- worktree：`/home/mi/disk/legado_e4_js_extensions_core`（branch `batch/e4-js-extensions-core`）
+- 范围：实现 E3 catalog 中 E4 的 4 个 core methods（getSource / getTag / toNumChapter / toURL），不实现 E5-E7 的网络/Cookie/WebView/文件/加解密方法。
+- 对齐 Android 源：
+  - `app/src/main/java/io/legado/app/help/JsExtensions.kt`（getSource/getTag/toNumChapter/toURL 定义）
+  - `app/src/main/java/io/legado/app/model/analyzeRule/AnalyzeRule.kt`（getSource/getTag override）
+  - `app/src/main/java/io/legado/app/data/entities/BaseSource.kt`（getSource 返回 this）
+  - `app/src/main/java/io/legado/app/utils/JsURL.kt`（toURL 返回 JsURL）
+  - `app/src/main/java/io/legado/app/constant/AppPattern.kt`（titleNumPattern = `第(.+?)章`）
+  - `app/src/main/java/io/legado/app/utils/StringUtils.kt`（stringToInt / chineseNumToInt / fullToHalf）
+- 新增文件：
+  - `lib/js_engine/extensions/js_core_extensions.dart`：JsCoreExtensions 类（4 个 core methods + invoke 统一调用入口）
+  - `lib/js_engine/extensions/js_extension_context.dart`：JsExtensionContext（从 AnalyzeRuleContext 适配）
+  - `lib/js_engine/extensions/js_extension_error.dart`：错误模型（unknownMethod/invalidArguments/missingContext/conversionError）
+  - `lib/js_engine/extensions/js_url.dart`：JsUrl（对应 Android JsURL）
+  - `test/js_engine/extensions/js_core_extensions_test.dart`：4 方法 + invoke + 错误模型测试
+  - `test/js_engine/extensions/js_url_test.dart`：JsUrl 字段解析测试
+  - `test/js_engine/extensions/e4_javascript_interface_audit_test.dart`：@JavascriptInterface 全量复核测试
+- 修改文件：
+  - `lib/js_engine/extensions/extensions.dart`：barrel 新增 E4 导出
+- @JavascriptInterface 全量复核结果：
+  - 全仓库 grep @JavascriptInterface 总数：114
+  - E3 catalog 覆盖：JsExtensions.kt(46) + JsEncodeUtils.kt(20) + BaseSource.kt(9) + WebJsExtensions.kt(12) + CacheManager.kt(9) + RssSource.kt(2) + 其他 = 114
+  - E3 catalog 中 94 unique 方法（JsExtensions 67 + JsEncodeUtils 27），无重复
+  - getSource / getTag 在 Android 中无 @JavascriptInterface 注解（JsExtensions interface 中声明的 abstract 方法），但 Rhino 暴露所有 public 方法，E3 catalog 分类正确
+  - toURL 在 Android 中无 @JavascriptInterface 注解，但作为 JsExtensions.kt 的 public fun 被 Rhino 暴露
+  - toNumChapter 有 @JavascriptInterface 注解
+  - E3 catalog 无需修正
+- 实现细节：
+  - getSource()：返回 JSON map 快照（bookSourceUrl/tag/key），不返回可变 Dart 对象，不暴露 header/loginUrl 等敏感字段
+  - getTag()：优先级 显式 tag > source.tag > source.bookSourceUrl > null（对齐 AnalyzeRuleContext.tag）
+  - toNumChapter()：正则 `第(.+?)章` + stringToInt（fullToHalf + parseInt + chineseNumToInt），支持中文数字但不支持罗马数字
+  - toURL()：返回 JsUrl（host/origin/pathname/searchParams），复用 Dart Uri，排除默认端口（80/443）
+  - invoke()：统一调用入口，支持 unknownMethod/invalidArguments 错误分类
+- 明确未实现：
+  - E5（ajax/get/post/head/connect/ajaxAll/ajaxTestAll/getCookie）
+  - E6（文件/编码/加解密 40+ 方法）
+  - E7（日志/调试/WebView 13+ 方法）
+  - 完整 JsExtensions 102 methods
+  - 真实网络请求
+  - WebView 登录
+  - JS bridge 注册（只建立 invoke 协议，不绑定 flutter_js）
+- 执行过的命令：
+  - `flutter pub get`（成功）
+  - `dart format lib test integration_test tool`（1 changed）
+  - `flutter analyze`（成功，No issues found）
+  - `flutter test`（成功，1152 passed, 2 skipped，较 F1 基线 1091 新增 61 个测试）
+  - `dart run tool/check_module_boundaries.dart`（成功，module boundaries: OK）
+  - `git diff --check`（成功，EXIT=0）
+- 未执行检查及原因：未执行 build_runner（E4 无 drift/freezed codegen）；未执行五平台 build（E4 不要求）
+- 原项目影响：未修改/删除原 Android 项目任何文件（仅只读参考 JsExtensions.kt / AnalyzeRule.kt / BaseSource.kt / JsURL.kt / AppPattern.kt / StringUtils.kt）
+- 新增依赖：无
+- 风险：低（getSource 返回 map 快照而非可调用对象，与 Android 行为不同，记录在 known_differences D108；getTag fallback 到 bookSourceUrl 而非 ruleName，记录在 D109；toURL 使用 Dart Uri 而非 java.net.URL，默认端口处理不同，记录在 D110）
+
+## E4-fix 执行记录（done）
+
+- 完成时间：2026-07-13
+- 范围：修复 E4 的 getTag Android 兼容性、统一 toURL 与 D6 URL 工具、校正 E5 依赖状态
+- 对齐的 Android 源：
+  - `app/src/main/java/io/legado/app/model/analyzeRule/AnalyzeRule.kt`（getTag 实现：`source?.getTag() ?: ruleName`）
+  - `app/src/main/java/io/legado/app/data/entities/BaseSource.kt`（getTag 抽象声明）
+  - `app/src/main/java/io/legado/app/data/entities/BookSource.kt`（getTag() = bookSourceName）
+  - `app/src/main/java/io/legado/app/data/entities/RssSource.kt`（getTag() = sourceName）
+  - `app/src/main/java/io/legado/app/help/JsExtensions.kt`（getTag 声明）
+  - `app/src/main/java/io/legado/app/model/analyzeRule/RuleData.kt`（ruleName 相关）
+
+### 修复内容
+
+1. **getTag Android 兼容性**：
+   - `AnalyzeRuleSource` 新增 `bookSourceName` 字段（对应 Android `BookSource.bookSourceName`）
+   - `SimpleAnalyzeRuleSource.tag` 默认返回 `bookSourceName`（对齐 Android `BookSource.getTag() = bookSourceName`）
+   - `AnalyzeRuleContext` 新增 `ruleName` 字段（对应 Android `AnalyzeRule.ruleName`）
+   - `AnalyzeRuleContext.tag` fallback 顺序改为：显式 tag > source.tag（= bookSourceName）> ruleName > null
+   - `JsExtensionContext` 新增 `ruleName` 字段，同步 fallback 逻辑
+   - 不再回退到 `source.bookSourceUrl`
+
+2. **getSource 快照调整**：
+   - 新增 `bookSourceName` 字段到 getSource 返回的 map 快照
+   - 快照现在包含 4 个字段：bookSourceUrl / bookSourceName / tag / key
+
+3. **toURL 统一使用 D6 URL 工具**：
+   - `JsUrl` 改为优先调用 `getAbsoluteURL(baseUrl, url)`（rule_engine/url_utils.dart）
+   - 与 AnalyzeUrl / BookList 等使用同一套 URL 解析规则
+   - 不再维护第二套相对 URL 合并规则
+
+4. **E5 依赖状态校正**：
+   - D1-D11 均已完成（不是 pending）
+   - D1：dio 网络骨架（done）
+   - D2：network interceptors（done）
+   - D3：CookieStore（done）
+   - D4：proxy/TLS/platform network（done）
+   - D6：AnalyzeUrl（done）
+   - E5 正确前置依赖已具备：D1/D2/D3/D4/D6 + E4 core/error protocol
+
+### 修改文件
+- 修改：`legado_app/lib/rule_engine/analyzer/analyze_rule_source.dart`（新增 bookSourceName 字段，SimpleAnalyzeRuleSource.tag 默认返回 bookSourceName）
+- 修改：`legado_app/lib/rule_engine/analyzer/analyze_rule_context.dart`（新增 ruleName 字段，tag fallback 对齐 Android）
+- 修改：`legado_app/lib/js_engine/extensions/js_extension_context.dart`（新增 ruleName 字段，tag fallback 对齐 Android）
+- 修改：`legado_app/lib/js_engine/extensions/js_core_extensions.dart`（getSource 新增 bookSourceName，getTag 文档更新）
+- 修改：`legado_app/lib/js_engine/extensions/js_url.dart`（使用 D6 getAbsoluteURL 替代 Uri.resolve）
+- 修改：`legado_app/test/js_engine/extensions/js_core_extensions_test.dart`（更新 getSource/getTag 测试，新增 E4-fix 测试）
+- 修改：`legado_app/test/rule_engine/analyzer/analyze_rule_test.dart`（更新 tag fallback 测试）
+- 修改：`legado_app/docs/js_engine_platform_availability.md`（E4 章节更新，E5 依赖校正）
+- 修改：`migration_docs/known_differences.md`（D108/D109/D110 更新，新增 D111）
+- 修改：`migration_docs/risk_register.md`（R41 更新）
+- 修改：`migration_docs/migration_progress.md`（本记录）
+
+### 新增测试
+- getSource 快照包含安全的书源名称
+- getTag 无显式 tag 时返回 source.tag（= bookSourceName）
+- getTag 不再用 bookSourceUrl 代替 bookSourceName
+- getTag source name 为空时按 Android ruleName fallback
+- getTag source/context 均为空时返回 null
+- getTag source 为 null 但有 ruleName 时返回 ruleName
+- context.tag 回退到 ruleName（对齐 Android AnalyzeRule.getTag）
+- context.tag source 和 ruleName 均为空时返回 null
+- context.tag source 为 null 时回退到 ruleName
+
+### 执行命令及结果
+- `flutter pub get`（成功）
+- `dart format lib test integration_test tool`（0 changed）
+- `flutter analyze`（成功，2 info-level lints about prefer_initializing_formals，无 error）
+- `flutter test`（成功，1157 passed, 2 skipped，较 E4 基线 1152 新增 5 个测试）
+- `dart run tool/check_module_boundaries.dart`（成功，module boundaries: OK）
+- `git diff --check`（成功）
+- 未执行 build_runner（E4-fix 无 drift/freezed codegen）
+- 未修改原 Android 项目
+- 未生成二进制报告
+- 风险：低（getTag 已对齐 Android；toURL 使用 D6 统一 URL 工具；getSource 新增 bookSourceName 字段向后兼容）
+
+## E4-fix2 执行记录（done）
+
+- 完成时间：2026-07-13
+- 范围：清理 analyze lint（prefer_initializing_formals）、修复 known_differences/risk_register 编号冲突（C10 合并后 D102-D106 / R38-R40 被 C10 占用）
+- base：0c8cf5c12（fix: align E4 source tag semantics）
+
+### 修复内容
+
+1. **flutter analyze lint 修复（2 个 info → 0 issues）**：
+   - `analyze_rule_context.dart:51` — `String? ruleName` + `: _ruleName = ruleName` 改为 `this._ruleName`
+   - `analyze_rule_source.dart:72` — `String? tag` + `: _tag = tag` 改为 `this._tag`
+   - 不改变行为，仅使用 initializing formal 语法
+
+2. **known_differences.md 编号顺延**（C10 占用 D102-D106）：
+   - E4 原 D102 → D107（@JavascriptInterface 注解覆盖范围）
+   - E4 原 D103 → D108（getSource 返回 map 快照）
+   - E4 原 D104 → D109（getTag fallback 对齐 Android ruleName，已修复）
+   - E4 原 D105 → D110（toURL 使用 D6 URL 工具）
+   - E4 原 D106 → D111（AnalyzeRuleSource 新增 bookSourceName 字段）
+
+3. **risk_register.md 编号顺延**（C10 占用 R38-R40）：
+   - E4 原 R38 → R41（getSource 返回 map 快照限制 JS 方法调用）
+   - E4 原 R39 → R42（getTag fallback 错误，已修复）
+
+4. **交叉引用更新**：
+   - migration_progress.md 中 E4/E4-fix 风险行引用 D103→D108、D104→D109、D105→D110
+   - migration_progress.md 中 E4-fix 修改文件清单 D103/D104/D105/D106 → D108/D109/D110/D111、R38→R41
+   - risk_register.md R41 状态行 D103/D106 → D108/D111
+   - risk_register.md R42 状态行 D104 → D109
+   - js_engine_platform_availability.md 差异记录行 D103/D104/D105/D106 → D108/D109/D110/D111
+   - js_core_extensions.dart 注释 D102→D107、D103→D108、D104→D109、D105→D110
+   - js_extension_context.dart 注释 D104→D109
+   - js_url.dart 注释 D105→D110
+   - analyze_rule_context.dart 注释 D104→D109
+   - analyze_rule_source.dart 注释 D104→D109
+   - e4_javascript_interface_audit_test.dart 注释 D102→D107
+
+### 验证结果
+- `flutter pub get`（成功）
+- `dart format lib test integration_test tool`（0 changed）
+- `flutter analyze`（No issues found!）
+- `flutter test`（1157 passed, 2 skipped）
+- `dart run tool/check_module_boundaries.dart`（module boundaries: OK）
+- `git diff --check`（成功）
+- D 编号重复检查：`grep -oE '^### \[D[0-9]+\]' | sort | uniq -d` 无输出
+- R 编号重复检查：`grep -oE '^### R[0-9]+\.' | sort | uniq -d` 无输出
+- 未修改原 Android 项目
+- 未生成二进制报告

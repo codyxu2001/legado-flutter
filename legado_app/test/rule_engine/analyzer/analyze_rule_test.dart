@@ -279,14 +279,45 @@ void main() {
       expect(rule.context.tag, 'sourceTag');
     });
 
-    test('context.tag 回退到 source.bookSourceUrl', () {
+    test('context.tag 回退到 ruleName（对齐 Android AnalyzeRule.getTag）', () {
+      // E4-fix: Android AnalyzeRule.getTag() = source?.getTag() ?: ruleName
+      // 不再回退到 source.bookSourceUrl
       final engine = _FakeScriptEngine();
       const source = SimpleAnalyzeRuleSource(
         bookSourceUrl: 'https://src.example.com',
+        bookSourceName: null,
+      );
+      final context = AnalyzeRuleContext(
+        scriptEngine: engine,
+        source: source,
+        ruleName: 'fallback-rule-name',
+      );
+      final rule = AnalyzeRule(context);
+      expect(rule.context.tag, 'fallback-rule-name');
+    });
+
+    test('context.tag source 和 ruleName 均为空时返回 null', () {
+      // E4-fix: 不再回退到 bookSourceUrl
+      final engine = _FakeScriptEngine();
+      const source = SimpleAnalyzeRuleSource(
+        bookSourceUrl: 'https://src.example.com',
+        bookSourceName: null,
       );
       final context = AnalyzeRuleContext(scriptEngine: engine, source: source);
       final rule = AnalyzeRule(context);
-      expect(rule.context.tag, 'https://src.example.com');
+      expect(rule.context.tag, isNull);
+    });
+
+    test('context.tag source 为 null 时回退到 ruleName', () {
+      // E4-fix: Android AnalyzeRule.getTag() = source?.getTag() ?: ruleName
+      final engine = _FakeScriptEngine();
+      final context = AnalyzeRuleContext(
+        scriptEngine: engine,
+        source: null,
+        ruleName: 'rule-only',
+      );
+      final rule = AnalyzeRule(context);
+      expect(rule.context.tag, 'rule-only');
     });
   });
 

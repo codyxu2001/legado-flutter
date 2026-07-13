@@ -115,3 +115,55 @@ E3 完成了 JsExtensions / JsEncodeUtils 的范围重判与分批规划，产�
 - JsEncodeUtils 全部：replacedByExistingService + 依赖 D5 CryptoService
 - WebView 6 方法：requiresWebView + E7，依赖 H3/H5
 - 字体/rar/7z 8 方法：deferred + later
+
+## E4 JsExtensions core methods
+
+E4 实现了 4 个 core methods，不依赖 flutter_js runtime，纯 Dart 实现。
+
+### 实现文件
+- `lib/js_engine/extensions/js_core_extensions.dart`：JsCoreExtensions 类
+- `lib/js_engine/extensions/js_extension_context.dart`：JsExtensionContext
+- `lib/js_engine/extensions/js_extension_error.dart`：错误模型
+- `lib/js_engine/extensions/js_url.dart`：JsUrl
+
+### 方法实现
+| 方法 | Android 签名 | E4 行为 |
+|---|---|---|
+| getSource | `fun getSource(): BaseSource?` | 返回 map 快照（bookSourceUrl/bookSourceName/tag/key），不返回可调用对象 |
+| getTag | `fun getTag(): String?` | 显式 tag > source.tag（= bookSourceName）> ruleName > null |
+| toNumChapter | `fun toNumChapter(s: String?): String?` | 正则 `第(.+?)章` + stringToInt（支持中文数字，不支持罗马数字） |
+| toURL | `fun toURL(url, baseUrl): JsURL` | 返回 JsUrl（host/origin/pathname/searchParams），使用 D6 getAbsoluteURL 统一 URL 解析 |
+
+### @JavascriptInterface 复核结论
+- 全仓库 114 个 @JavascriptInterface 注解
+- E3 catalog 94 unique 方法无重复
+- getSource/getTag/toURL 无 @JavascriptInterface 注解，但 Rhino 暴露所有 public 方法
+- E3 catalog 分类正确，无需修正
+
+### 调用协议
+- `JsCoreExtensions.invoke(method, args)` 统一入口
+- 错误分类：unknownMethod / invalidArguments / missingContext / conversionError
+- 不直接绑定 flutter_js API
+
+### E4-fix 修复内容
+- getTag 对齐 Android `AnalyzeRule.getTag() = source?.getTag() ?: ruleName`
+- AnalyzeRuleSource 新增 `bookSourceName` 字段
+- AnalyzeRuleContext / JsExtensionContext 新增 `ruleName` 字段
+- getSource 快照新增 `bookSourceName` 字段（4 字段：bookSourceUrl/bookSourceName/tag/key）
+- toURL 改用 D6 `getAbsoluteURL` 统一 URL 解析（不再维护第二套规则）
+- 差异记录：D108（getSource map 快照，保留）/ D109（getTag fallback 已修复）/ D110（toURL 使用 D6 工具，缩小差异）/ D111（bookSourceName 字段新增）
+
+### E5 依赖状态（校正）
+- D1-D11 均已完成（不是 pending）
+- D1：dio 网络骨架（done）
+- D2：network interceptors（done）
+- D3：CookieStore（done）
+- D4：proxy/TLS/platform network（done）
+- D6：AnalyzeUrl（done）
+- E5 正确前置依赖已具备：D1/D2/D3/D4/D6 + E4 core/error protocol
+- 真实网络集成测试尚未完成可作为风险，但基础 batch 已完成
+
+### E5-E7 仍未实现
+- E5：ajax/get/post/head/connect/ajaxAll/ajaxTestAll/getCookie（前置依赖已具备，可启动）
+- E6：文件/编码/加解密 40+ 方法
+- E7：日志/调试/WebView 13+ 方法
