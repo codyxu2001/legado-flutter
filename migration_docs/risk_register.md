@@ -259,3 +259,18 @@ R2 Cronet（待确认书源依赖度，默认退化 dio）、R6 前台服务/保
 - 五平台：桌面风险高
 - 缓解：H5 阶段优先验证桌面 WebView，fallback 自研 PV。
 - 状态：待确认（H5 实测后更新）。
+
+### R32. LegacyDbImporter bookmarks bookUrl lookup 依赖 books 先导入（C9）
+- 描述：C9 bookmarks 特殊转换按 `(bookName, bookAuthor)` 在已导入的 `books` 表中查找 `book_url`。这依赖 books 表在 bookmarks 之前导入（由 `legacyRoomSchema` 顺序保证：books 是第 1 张表，bookmarks 是第 10 张表）。若未来调整 schema 顺序或并行导入，bookmarks 可能找不到匹配书籍。
+- 影响：若 books 导入失败或顺序错误，所有 bookmarks 都会被跳过（记录 field loss）。
+- 五平台：五平台（仅数据导入逻辑）
+- 缓解：schema 顺序硬编码为 books 在 bookmarks 之前；C9 测试覆盖了 bookmarks 在 books 之后导入的场景。
+- 状态：已确认（C9 实现，低风险）。
+
+### R33. LegacyDbImporter 未在真实用户数据库上验证（C9）
+- 描述：C9 使用临时 SQLite fixture 测试，未在真实用户 Room v89 数据库上验证。真实数据库可能存在 fixture 未覆盖的数据变体（如 NULL 值、异常类型、部分缺失列）。
+- 影响：真实导入时可能遇到 fixture 未覆盖的类型转换错误。
+- 五平台：五平台
+- 缓解：C9 的 `_coerceInt` 辅助函数处理了 int/String/num 类型转换；J7 阶段可用真实数据库（如有）补充集成测试。
+- 状态：待确认（J7 阶段补充真实数据库测试）。
+

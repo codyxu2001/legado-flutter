@@ -691,3 +691,20 @@ D01 Cronet、D02 Firebase 桌面、D03 QS 磁贴、D04 S Pen、D05 电池白名�
 - 影响：MVP 后期或 MVP+1 补齐。zip 解压（unzipFile/getZipStringContent/getZipByteArrayContent）在 E6 实现。
 - 降级/替代方案：later 批次补 TTF 解析库 + LibArchiveUtils。
 - 状态：已确认（E3 实现）。
+
+## C9 差异：LegacyDbImporter 实现差异
+
+### [D84] bookmarks legacy bookName/bookAuthor → Flutter bookUrl FK lookup
+- 差异点：legacy Room v89 `bookmarks` 表通过 `bookName` + `bookAuthor` 标识所属书籍（无 `bookUrl` 列，参见 `app/src/main/java/io/legado/app/data/entities/Bookmark.kt`）；Flutter drift `bookmarks` 表使用 `book_url` 外键关联 `books(book_url)`（ON DELETE CASCADE）。C9 LegacyDbImporter 实现特殊转换：导入 bookmarks 时，按 `(bookName, bookAuthor)` 在已导入的 `books` 表中查找 `bookUrl`；若未找到匹配书籍则跳过该行并记录 field loss。
+- 影响平台：五平台（仅导入时数据转换）
+- 影响：bookmarks 导入依赖 books 表先导入（schema 顺序保证 books 在 bookmarks 之前）；未匹配书籍的 bookmarks 不会被导入。
+- 降级/替代方案：无（FK 约束必须满足）；未匹配的 bookmarks 记录在 fieldLossWarnings 中。
+- 状态：已确认（C9 实现）。
+
+### [D85] bookmarks legacy time PK → Flutter autoIncrement id + created_at
+- 差异点：legacy Room v89 `bookmarks` 表使用 `time`（Long）作为主键；Flutter drift `bookmarks` 表使用 `id`（Int autoIncrement）作为主键，并有 `created_at` / `updated_at`（DateTime milliseconds）列。C9 LegacyDbImporter 实现特殊转换：`time` 不硬塞进新 `id`（由 autoIncrement 自动分配），而是映射到 `created_at` 和 `updated_at`。
+- 影响平台：五平台（仅导入时数据转换）
+- 影响：导入后 bookmarks 的 `id` 与原 `time` 不同；`created_at` 保留原始时间戳。
+- 降级/替代方案：无（autoIncrement 主键策略）；`time` 值保留在 `created_at` 中，不丢失。
+- 状态：已确认（C9 实现）。
+

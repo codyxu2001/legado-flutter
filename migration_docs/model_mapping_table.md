@@ -189,3 +189,37 @@ BookSourcePart（viewName=book_sources_part，SELECT from book_sources）
 
 ### C7 legacyRoomSchema 覆盖
 C7 的 `legacyRoomSchema`（`lib/data/database/legacy/legacy_room_schema.dart`）完整覆盖上述 22 个 relations，不包含非持久化对象。
+
+## C9 LegacyDbImporter 特殊转换映射
+
+C9 实现了以下特殊转换，不修改 C7 mapping 元数据，而是在 importer 中处理：
+
+### chapters 复合键 → autoIncrement + UNIQUE
+- legacy: `chapters` 复合主键 `(url, bookUrl)`
+- Flutter: `book_chapters` autoIncrement `id` + `UNIQUE(book_url, chapter_url)`
+- 策略: `INSERT ... ON CONFLICT(book_url, chapter_url) DO UPDATE`（upsert）
+- legacy `url` → `chapter_url`，legacy `bookUrl` → `book_url`
+
+### bookmarks bookName/bookAuthor → bookUrl FK lookup
+- legacy: `bookmarks` 有 `bookName` + `bookAuthor`（无 `bookUrl` 列）
+- Flutter: `bookmarks` 有 `book_url` FK → `books(book_url)` ON DELETE CASCADE
+- 策略: 导入时按 `(bookName, bookAuthor)` 在已导入 `books` 表中查找 `book_url`；未找到则跳过并记录 field loss
+- 依赖: books 表必须在 bookmarks 之前导入（schema 顺序保证）
+
+### bookmarks time PK → autoIncrement + created_at
+- legacy: `bookmarks.time`（Long PK）
+- Flutter: `bookmarks.id`（Int autoIncrement）+ `created_at` / `updated_at`（DateTime milliseconds）
+- 策略: `time` 不硬塞进新 `id`，映射到 `created_at` 和 `updated_at`
+
+### bookmarks 幂等策略
+- 策略: pre-check `(book_url, chapter_index, position)`，已存在则 skip
+
+### 表名映射
+- `chapters` → `book_chapters`
+- `search_keywords` → `search_history`
+- `caches` → `cache_entries`
+
+### 跳过的表（out-of-scope / deferred）
+- out-of-scope: httpTTS / rssSources / rssArticles / rssReadRecords / rssStars / dictRules / ruleSubs / book_sources_part
+- deferred: servers / keyboardAssists
+

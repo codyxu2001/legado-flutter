@@ -264,3 +264,51 @@ C7 建立旧 Android Room v89 数据库的 schema 元数据，为 C8 schema diff
 - `columnMappings()`：所有列级映射
 - `flutterTargetTableNames()`：所有 Flutter 目标表名
 - `isKnownFlutterTable(name)`：是否为已知 Flutter 表
+
+## C8 schema diff / validator
+
+C8 基于 C7 的 `legacyRoomSchema` / `columnMappings`，对比当前 Flutter drift schema，建立 schema diff / migration validation 结果。C8 不读取旧库，不执行导入，不修改 schema。
+
+- `lib/data/database/legacy/flutter_schema_metadata.dart`：Flutter drift schema 元数据（16 张表完整列定义）
+- `lib/data/database/legacy/legacy_schema_diff.dart`：schema diff model
+- `lib/data/database/legacy/legacy_schema_validator.dart`：`validateLegacySchema()` → `LegacySchemaDiffResult`
+- C9 importer readiness 4 级分类：readyToImport / importWithFieldLoss / needsSpecialConversion / mustSkip
+- 验证结果：22 legacy relations 完整 diff，0 errors
+
+## C9 LegacyDbImporter
+
+C9 实现可测试的 LegacyDbImporter，从旧 Room v89 SQLite 数据库读取数据并导入 Flutter drift 数据库。
+
+- `lib/data/database/legacy/legacy_db_importer.dart`：LegacyDbImporter 核心类
+- `lib/data/database/legacy/legacy_db_import_options.dart`：导入选项（sourcePath / dryRun / stopOnError）
+- `lib/data/database/legacy/legacy_db_import_report.dart`：结构化报告模型
+- `lib/data/database/legacy/legacy_db_import_exception.dart`：异常类型
+
+### 导入流程
+1. 检查文件存在 → 以只读模式打开（`PRAGMA query_only = 1` fallback）
+2. 检查 `PRAGMA user_version = 89` → 不匹配则抛 `LegacyDbVersionMismatchException`
+3. 调用 `validateLegacySchema()` → diff errors 非空则拒绝导入
+4. 遍历 `legacyRoomSchema`，按 scope 分类处理
+5. out-of-scope / deferred 表跳过
+6. in-scope 表按 C7 mapping 导入（dryRun 不写入，execute 使用事务）
+7. 致命错误回滚事务，非致命字段丢失写入报告
+8. 校验源文件 mtime 未变
+
+### 特殊转换
+- chapters: 复合键 `(url, bookUrl)` → autoIncrement `id` + `UNIQUE(book_url, chapter_url)` upsert
+- bookmarks: `time` PK → autoIncrement `id` + `created_at`/`updated_at`；`bookName`+`bookAuthor` → `bookUrl` FK lookup
+- 表名映射: chapters→book_chapters, search_keywords→search_history, caches→cache_entries
+
+### 幂等性策略
+- cookies/books/book_sources/book_groups/search_keywords/readRecord/caches/txtTocRules/searchBooks: INSERT OR REPLACE
+- chapters/book_chapter_contents: ON CONFLICT DO UPDATE
+- bookmarks: pre-check `(book_url, chapter_index, position)` skip
+- replace_rules: INSERT OR IGNORE
+
+### 安全性
+- 不修改源数据库（只读打开 + mtime 校验）
+- 不删除目标现有数据
+- 不执行 DROP TABLE / 旧 Room migration
+- 不改变 schemaVersion（保持为 3）
+- 致命失败回滚目标事务
+
