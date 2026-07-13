@@ -260,9 +260,44 @@ R2 Cronet（待确认书源依赖度，默认退化 dio）、R6 前台服务/保
 - 缓解：H5 阶段优先验证桌面 WebView，fallback 自研 PV。
 - 状态：待确认（H5 实测后更新）。
 
-### R30. AnalyzeRule Android 方言兼容性（F1/F1-fix）
+### R37. AnalyzeRule Android 方言兼容性（F1/F1-fix）
 - 描述：F1 AnalyzeRule 规则预处理与原 Android 存在差异（见 known_differences.md [D84]）。F1-fix 已修复关键 4 项（{{...}} 内嵌 JS 异步执行、@put value 求值、{{@css:...}} 内嵌规则递归求值、getStringList Regex 模式语义），剩余 9 项保留。
 - 影响（F1-fix 后）：含 {{...}} 内嵌 JS 和 @put 动态值的书源规则现已可正确解析；剩余差异（嵌套 {{...}}、嵌套 @put JSON 转义、$N + ## 切分顺序、HTML4 实体、规则缓存、redirectUrl）影响范围较窄，需真实书源验证。
 - 五平台：五平台一致（Dart 实现）。
 - 缓解：F2-F8 WebBook 实现时验证真实书源规则兼容性；F8 调试链路提供规则执行诊断；嵌套 {{...}} 需重构 regex 为 balanced matcher（若真实书源需要）。
 - 状态：部分缓解（F1-fix 修复 4/13 项；剩余 9 项需 F2-F8 + E4-E7 持续验证）。
+
+### R32. LegacyDbImporter bookmarks bookUrl lookup 依赖 books 先导入（C9）
+- 描述：C9 bookmarks 特殊转换按 `(bookName, bookAuthor)` 在已导入的 `books` 表中查找 `book_url`。这依赖 books 表在 bookmarks 之前导入（由 `legacyRoomSchema` 顺序保证：books 是第 1 张表，bookmarks 是第 10 张表）。若未来调整 schema 顺序或并行导入，bookmarks 可能找不到匹配书籍。
+- 影响：若 books 导入失败或顺序错误，所有 bookmarks 都会被跳过（记录 field loss）。
+- 五平台：五平台（仅数据导入逻辑）
+- 缓解：schema 顺序硬编码为 books 在 bookmarks 之前；C9 测试覆盖了 bookmarks 在 books 之后导入的场景。
+- 状态：已确认（C9 实现，低风险）。
+
+### R33. LegacyDbImporter 未在真实用户数据库上验证（C9）
+- 描述：C9 使用临时 SQLite fixture 测试，未在真实用户 Room v89 数据库上验证。真实数据库可能存在 fixture 未覆盖的数据变体（如 NULL 值、异常类型、部分缺失列）。C9-fix 保留了此风险，并增加了非破坏性导入策略的测试覆盖（10 个新测试）。
+- 影响：真实导入时可能遇到 fixture 未覆盖的类型转换错误。
+- 五平台：五平台
+- 缓解：C9 的 `_coerceInt` 辅助函数处理了 int/String/num 类型转换；C9-fix 的 COALESCE 策略确保 legacy null 不覆盖目标库已有值；J7 阶段可用真实数据库（如有）补充集成测试。WAL sidecar 和损坏数据库场景留到 J7。
+- 状态：待确认（J7 阶段补充真实数据库测试）。
+
+### R34. LegacyDbImporter replace_rules 内容指纹幂等性边缘字段（C9-fix2）
+- 描述：C9-fix2 为 `replace_rules` 实现了内容指纹预检查幂等性，覆盖所有 legacy-mapped 业务字段（name, group, pattern, replacement, scope, exclude_scope, scope_title, scope_content, enabled, is_regex, timeout_millisecond, sort_order）。如果未来 drift schema 为 replace_rules 新增字段且该字段未纳入指纹，重复导入可能因新字段值不同而误判为不同规则。
+- 影响：仅当 replace_rules schema 扩展且指纹未同步更新时可能发生。当前 12 个业务字段已全部覆盖。
+- 五平台：五平台（仅导入逻辑）
+- 缓解：C9-fix2 测试覆盖了 3 次导入幂等性、相同规则跳过、不同规则分别导入、已有规则不被覆盖。如未来扩展 replace_rules schema，需同步更新 `_importReplaceRules` 中的指纹列。
+- 状态：已确认（C9-fix2 实现，低风险，R34 原"不幂等"风险已消除）。
+
+### R35. LegacyDbImporter book_group_members 位掩码语义依赖（C9-fix3）
+- 描述：C9-fix3 从 legacy `Book.group` 位掩码派生 `book_group_members`。位掩码语义依据原 Android `BookGroupDao.kt` 和 `BookAdapter.kt` 代码：`book.group & group.groupId > 0` 表示归属。如果原 Android 在其他地方有额外的分组逻辑（如特殊分组计算），C9-fix3 不会覆盖。
+- 影响：仅影响用户自定义分组（groupId > 0）。特殊分组（负 ID）由 book type 运行时计算，不在位掩码中。
+- 五平台：五平台（仅导入逻辑）
+- 缓解：C9-fix3 测试覆盖了单分组、多分组、未分组、重复导入、已有关联保留、未知位 warning。未知位记录到报告的 fieldLossWarnings。
+- 状态：已确认（C9-fix3 实现，低风险）。
+
+### R36. LegacyDbImporter reading_progress 字段不完整恢复（C9-fix3）
+- 描述：C9-fix3 从 legacy Book 阅读字段派生 `reading_progress`，但 legacy 无 `chapterUrl`、`pageIndex`、`pageCount`、`progress` 字段。这些字段在导入时设为 null 或默认值 0。如果 Flutter 阅读器依赖这些字段，导入后的进度可能不完整。
+- 影响：恢复章节索引和页内字符位置；不恢复 page 级别进度和 chapter URL。
+- 五平台：五平台（仅导入逻辑）
+- 缓解：C9-fix3 测试覆盖了字段映射、无阅读数据跳过、重复导入幂等、目标更新保护、无效索引 warning。不完整的字段记录在 D101。
+- 状态：已确认（C9-fix3 实现，低风险，字段丢失已文档化）。

@@ -264,3 +264,126 @@ C7 建立旧 Android Room v89 数据库的 schema 元数据，为 C8 schema diff
 - `columnMappings()`：所有列级映射
 - `flutterTargetTableNames()`：所有 Flutter 目标表名
 - `isKnownFlutterTable(name)`：是否为已知 Flutter 表
+
+## C8 schema diff / validator
+
+C8 基于 C7 的 `legacyRoomSchema` / `columnMappings`，对比当前 Flutter drift schema，建立 schema diff / migration validation 结果。C8 不读取旧库，不执行导入，不修改 schema。
+
+- `lib/data/database/legacy/flutter_schema_metadata.dart`：Flutter drift schema 元数据（16 张表完整列定义）
+- `lib/data/database/legacy/legacy_schema_diff.dart`：schema diff model
+- `lib/data/database/legacy/legacy_schema_validator.dart`：`validateLegacySchema()` → `LegacySchemaDiffResult`
+- C9 importer readiness 4 级分类：readyToImport / importWithFieldLoss / needsSpecialConversion / mustSkip
+- 验证结果：22 legacy relations 完整 diff，0 errors
+
+## C9 LegacyDbImporter
+
+C9 实现可测试的 LegacyDbImporter，从旧 Room v89 SQLite 数据库读取数据并导入 Flutter drift 数据库。
+
+- `lib/data/database/legacy/legacy_db_importer.dart`：LegacyDbImporter 核心类
+- `lib/data/database/legacy/legacy_db_import_options.dart`：导入选项（sourcePath / dryRun / stopOnError）
+- `lib/data/database/legacy/legacy_db_import_report.dart`：结构化报告模型
+- `lib/data/database/legacy/legacy_db_import_exception.dart`：异常类型
+
+### 导入流程
+1. 检查文件存在 → 以只读模式打开（`PRAGMA query_only = 1` fallback）
+2. 检查 `PRAGMA user_version = 89` → 不匹配则抛 `LegacyDbVersionMismatchException`
+3. 调用 `validateLegacySchema()` → diff errors 非空则拒绝导入
+4. 遍历 `legacyRoomSchema`，按 scope 分类处理
+5. out-of-scope / deferred 表跳过
+6. in-scope 表按 C7 mapping 导入（dryRun 不写入，execute 使用事务）
+7. 致命错误回滚事务，非致命字段丢失写入报告
+8. 校验源文件 mtime 未变
+
+### 特殊转换
+- chapters: 复合键 `(url, bookUrl)` → autoIncrement `id` + `UNIQUE(book_url, chapter_url)` upsert
+- bookmarks: `time` PK → autoIncrement `id` + `created_at`/`updated_at`；`bookName`+`bookAuthor` → `bookUrl` FK lookup
+- 表名映射: chapters→book_chapters, search_keywords→search_history, caches→cache_entries
+
+### 幂等性策略
+- cookies/books/book_sources/book_groups/search_keywords/readRecord/caches/txtTocRules/searchBooks: INSERT OR REPLACE
+- chapters/book_chapter_contents: ON CONFLICT DO UPDATE
+- bookmarks: pre-check `(book_url, chapter_index, position)` skip
+- replace_rules: INSERT OR IGNORE
+
+### 安全性
+- 不修改源数据库（只读打开 + mtime 校验）
+- 不删除目标现有数据
+- 不执行 DROP TABLE / 旧 Room migration
+- 不改变 schemaVersion（保持为 3）
+- 致命失败回滚目标事务
+
+## C9-fix 非破坏性导入策略
+
+C9-fix 修复了 C9 初版的安全问题，移除了所有 `INSERT OR REPLACE` 和 `INSERT OR IGNORE`。
+
+### 非破坏性 UPSERT
+- 有 PK/UNIQUE 的表：`ON CONFLICT(pk_or_unique) DO UPDATE SET col = COALESCE(excluded.col, table.col)`
+  - 仅更新 legacy-mapped 列（不包含 extra required 列如 created_at/updated_at）
+  - COALESCE 确保 legacy null 不覆盖目标库已有值
+- 无自然唯一键的表（replace_rules）：`ON CONFLICT DO NOTHING`（跳过冲突）
+- bookmarks：pre-check `(book_url, chapter_index, position)` 后 skip
+
+### 每张表的冲突策略
+| 表 | 冲突目标 | 策略 |
+|---|---|---|
+| book_sources | UNIQUE(source_url) | ON CONFLICT DO UPDATE (COALESCE) |
+| book_groups | PK(id) | ON CONFLICT DO UPDATE (COALESCE) |
+| books | PK(book_url) | ON CONFLICT DO UPDATE (COALESCE) |
+| book_chapters | UNIQUE(book_url, chapter_url) | ON CONFLICT DO UPDATE (COALESCE) |
+| bookmarks | (无 UNIQUE) | pre-check skip |
+| searchBooks | PK(book_url) | ON CONFLICT DO UPDATE (COALESCE) |
+| search_history | PK(keyword) | ON CONFLICT DO UPDATE (COALESCE) |
+| cookies | PK(url) | ON CONFLICT DO UPDATE (COALESCE) |
+| replace_rules | (无自然唯一键) | 内容指纹预检查 skip (C9-fix2) |
+| txtTocRules | PK(id) | ON CONFLICT DO UPDATE (COALESCE) |
+| readRecord | PK(device_id, book_name) | ON CONFLICT DO UPDATE (COALESCE) |
+| cache_entries | PK(key) | ON CONFLICT DO UPDATE (COALESCE) |
+
+### 显式导入计划
+C9-fix 新增 `legacy_import_plan.dart`，定义显式导入顺序：
+1. book_sources → 2. book_groups → 3. books → 4. chapters → 5. bookmarks → 6. searchBooks → 7. search_keywords → 8. cookies → 9. replace_rules → 10. txtTocRules → 11. readRecord → 12. caches
+
+`validateImportPlan()` 检查所有 in-scope 表都在计划中，未知表会报错。
+
+## C9-fix2 replace_rules 内容指纹幂等性
+
+`replace_rules` 表使用 autoIncrement `id` 主键，无自然唯一键。C9-fix2 实现内容指纹预检查幂等性：
+
+- 导入前查询目标库是否已存在相同业务内容的行
+- 指纹覆盖所有 legacy-mapped 业务字段（排除 autoIncrement id）：name, group, pattern, replacement, scope, exclude_scope, scope_title, scope_content, enabled, is_regex, timeout_millisecond, sort_order
+- 存在相同指纹的行则跳过（rowsSkipped）
+- 不新增数据库列、不新增 UNIQUE 约束、不修改 schemaVersion
+
+## C9-fix2 非导入对象
+
+以下 Flutter-native 表在 legacy Room v89 中没有对应 @Entity 表：
+
+- `book_chapter_contents`: Flutter 新增，legacy 使用文件系统存储章节正文；不属于 C9 SQLite 导入范围
+
+## C9-fix3 派生导入
+
+以下 Flutter-native 表通过派生步骤从 legacy 字段导入（C9-fix3）：
+
+### book_group_members 派生
+- 从 legacy `Book.group` 位掩码派生（`bitmask & groupId > 0`）
+- 依赖 books + book_groups 先导入
+- 非破坏性：已存在关联跳过；不删除目标库已有关联
+- 未知 group bits 记录 warning
+
+### reading_progress 派生
+- 从 legacy Book 阅读字段派生：
+  - `durChapterIndex` → `chapter_index`
+  - `durChapterPos` → `position`
+  - `durChapterTime` → `updated_at`
+  - `chapterUrl` → null（legacy 无对应字段）
+  - `pageIndex`/`pageCount`/`progress` → 默认值 0
+- 仅对有阅读数据的书创建进度行
+- 非破坏性：若目标 `updated_at >= legacy last_read_time` 则跳过
+- 无效章节索引记录 warning
+
+### 派生步骤顺序
+1. derive_book_group_members (depends on: books, book_groups)
+2. derive_reading_progress (depends on: books, chapters)
+
+
+

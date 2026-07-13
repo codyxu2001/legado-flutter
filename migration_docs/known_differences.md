@@ -711,3 +711,83 @@ D01 Cronet、D02 Firebase 桌面、D03 QS 磁贴、D04 S Pen、D05 电池白名�
 - 影响：F1-fix 可解析大多数常见书源规则（含 {{...}} 内嵌 JS、@put 求值），但嵌套 {{...}}、嵌套 @put JSON 转义、复杂 $N + ## 组合的规则可能行为不一致。
 - 降级/替代方案：F8 调试链路验证差异；嵌套 {{...}} 需重构 regex 为 balanced matcher。
 - 状态：部分修复（F1-fix 修复 #2/#3/#4/#13；#1/#5/#6/#7/#8/#9/#10/#11/#12 保留，需 F2-F8 + E4-E7 持续验证）。
+
+## C9 差异：LegacyDbImporter 实现差异
+
+### [D93] bookmarks legacy bookName/bookAuthor → Flutter bookUrl FK lookup
+- 差异点：legacy Room v89 `bookmarks` 表通过 `bookName` + `bookAuthor` 标识所属书籍（无 `bookUrl` 列，参见 `app/src/main/java/io/legado/app/data/entities/Bookmark.kt`）；Flutter drift `bookmarks` 表使用 `book_url` 外键关联 `books(book_url)`（ON DELETE CASCADE）。C9 LegacyDbImporter 实现特殊转换：导入 bookmarks 时，按 `(bookName, bookAuthor)` 在已导入的 `books` 表中查找 `bookUrl`；若未找到匹配书籍则跳过该行并记录 field loss。
+- 影响平台：五平台（仅导入时数据转换）
+- 影响：bookmarks 导入依赖 books 表先导入（schema 顺序保证 books 在 bookmarks 之前）；未匹配书籍的 bookmarks 不会被导入。
+- 降级/替代方案：无（FK 约束必须满足）；未匹配的 bookmarks 记录在 fieldLossWarnings 中。
+- 状态：已确认（C9 实现）。
+
+### [D94] bookmarks legacy time PK → Flutter autoIncrement id + created_at
+- 差异点：legacy Room v89 `bookmarks` 表使用 `time`（Long）作为主键；Flutter drift `bookmarks` 表使用 `id`（Int autoIncrement）作为主键，并有 `created_at` / `updated_at`（DateTime milliseconds）列。C9 LegacyDbImporter 实现特殊转换：`time` 不硬塞进新 `id`（由 autoIncrement 自动分配），而是映射到 `created_at` 和 `updated_at`。
+- 影响平台：五平台（仅导入时数据转换）
+- 影响：导入后 bookmarks 的 `id` 与原 `time` 不同；`created_at` 保留原始时间戳。
+- 降级/替代方案：无（autoIncrement 主键策略）；`time` 值保留在 `created_at` 中，不丢失。
+- 状态：已确认（C9 实现）。
+
+## C9-fix 差异：非破坏性导入策略
+
+### [D95] LegacyDbImporter 不使用 INSERT OR REPLACE（C9-fix）
+- 差异点：C9 初版使用 `INSERT OR REPLACE` 导入 cookies/books/book_sources 等表。SQLite `REPLACE` 会先 DELETE 旧行再 INSERT 新行，可能破坏外键关系、触发 DELETE 行为、重置 autoIncrement、覆盖目标库已有字段。C9-fix 移除所有 `INSERT OR REPLACE` 和 `INSERT OR IGNORE`，改为：
+  - 有 PK/UNIQUE 的表：`ON CONFLICT(pk_or_unique) DO UPDATE SET col = COALESCE(excluded.col, table.col)`，仅更新 legacy-mapped 列，保留目标库已有值
+  - 无自然唯一键的表（replace_rules）：`ON CONFLICT DO NOTHING`（跳过冲突）
+  - bookmarks：pre-check `(book_url, chapter_index, position)` 后 skip
+- 影响平台：五平台（仅导入逻辑）
+- 影响：导入不会删除或重建目标库已有行；目标库的 target-only 字段（如 created_at/updated_at）不被覆盖；legacy null 不覆盖目标库已有有效值。
+- 降级/替代方案：无（安全要求）。
+- 状态：已确认（C9-fix 实现）。
+
+### [D96] LegacyDbImporter 使用显式导入计划（C9-fix）
+- 差异点：C9 初版依赖 `legacyRoomSchema` 的声明顺序导入表。C9-fix 新增 `legacyImportPlan` 显式导入计划，不依赖 schema 声明顺序。导入顺序：book_sources → book_groups → books → chapters → bookmarks → searchBooks → search_keywords → cookies → replace_rules → txtTocRules → readRecord → caches。`validateImportPlan()` 检查所有 in-scope 表都在计划中。
+- 影响平台：五平台（仅导入逻辑）
+- 影响：保证 FK 依赖顺序（books 在 chapters/bookmarks 之前）；未知 in-scope 表会被检测并报告错误。
+- 降级/替代方案：无（安全要求）。
+- 状态：已确认（C9-fix 实现）。
+
+## C9-fix2 差异：全表幂等性与导入计划一致性
+
+### [D97] replace_rules 内容指纹幂等性（C9-fix2）
+- 差异点：C9-fix 中 `replace_rules` 使用 `ON CONFLICT DO NOTHING`，但由于 autoIncrement `id` 从不冲突，重复导入会插入新行。C9-fix2 改为使用内容指纹预检查：导入前查询目标库是否已存在相同业务内容的行（name, group, pattern, replacement, scope, exclude_scope, scope_title, scope_content, enabled, is_regex, timeout_millisecond, sort_order 全部匹配），存在则跳过。
+- 影响平台：五平台（仅导入逻辑）
+- 影响：重复导入 replace_rules 不再产生重复行；不同内容的规则仍能分别导入；不新增数据库列或 UNIQUE 约束。
+- 降级/替代方案：无（不修改 schema 的前提下唯一方案）。
+- 状态：已确认（C9-fix2 实现）。
+
+### [D98] book_group_members / book_chapter_contents / reading_progress 派生迁移（C9-fix3 修正）
+- 差异点：
+  - `book_group_members`：Flutter-native 表，legacy 无独立 @Entity。但 legacy `Book.group` 位掩码存储了书籍与分组的关联关系。C9-fix3 从 `Book.group` 位掩码派生 `book_group_members` 行（`bitmask & groupId > 0`）。
+  - `reading_progress`：Flutter-native 表，legacy 无独立 @Entity。但 legacy `Book` 实体的 `durChapterIndex`、`durChapterPos`、`durChapterTime` 字段存储了阅读进度。C9-fix3 从这些字段派生 `reading_progress` 行。
+  - `book_chapter_contents`：Flutter-native 表，legacy 无独立 @Entity 且 legacy 正文存储在文件系统（非数据库）。不属于 C9 SQLite 导入范围，留给后续文件迁移或 C11/J 阶段。
+- 影响平台：五平台（仅导入逻辑）
+- 影响：book_group_members 和 reading_progress 通过派生步骤导入，不丢失分组关联和阅读进度。book_chapter_contents 不导入（正文在文件系统）。
+- 降级/替代方案：无（派生迁移是唯一方案）。
+- 状态：已确认（C9-fix3 实现，修正 C9-fix2 的 D89 描述）。
+
+### [D99] Book.group 位掩码语义（C9-fix3）
+- 差异点：legacy Android `Book.group` 是 Long 位掩码，每个位对应一个 `book_groups.groupId`（正整数，通常是 2 的幂如 1, 2, 4, 8）。A book belongs to group X if `book.group & X.groupId > 0`。特殊分组（负 ID 如 IdAll=-1, IdLocal=-2）不是位掩码的一部分，由 book type 运行时计算。
+- 影响平台：五平台（仅导入逻辑）
+- 影响：C9-fix3 从位掩码派生 book_group_members 关联；未知位（无对应 book_groups 记录）记录为 warning。
+- 降级/替代方案：无。
+- 状态：已确认（C9-fix3 实现，依据原 Android `BookGroupDao.kt` 和 `BookAdapter.kt` 代码）。
+
+### [D100] reading_progress 非破坏性更新策略（C9-fix3）
+- 差异点：C9-fix3 派生 reading_progress 时，若目标库已存在该书的进度行且 `target.updated_at >= legacy.last_read_time`，则跳过（目标更新）。仅当目标为空或目标更旧时才插入/更新。
+- 影响平台：五平台（仅导入逻辑）
+- 影响：导入不会用较旧的 legacy 阅读进度覆盖目标库中更新的进度。
+- 降级/替代方案：无（安全要求）。
+- 状态：已确认（C9-fix3 实现）。
+
+### [D101] reading_progress 字段映射（C9-fix3）
+- 差异点：legacy Book 阅读字段到 Flutter reading_progress 的映射：
+  - `durChapterIndex` → `reading_progress.chapter_index`
+  - `durChapterPos` → `reading_progress.position`
+  - `durChapterTime` → `reading_progress.updated_at`
+  - `chapterUrl` → null（legacy 无对应字段，不伪造）
+  - `pageIndex`/`pageCount`/`progress` → 默认值 0（legacy 无对应字段）
+- 影响平台：五平台（仅导入逻辑）
+- 影响：恢复章节索引和页内位置；不恢复 page 级别进度（legacy 无此数据）。
+- 降级/替代方案：无。
+- 状态：已确认（C9-fix3 实现）。

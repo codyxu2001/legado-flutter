@@ -44,7 +44,7 @@
 | C6 | TypeConverter | P0 | done | C2 | C7 | migration_progress | 完成 2026-07-10；typed rule models + BookSourceType + ReadConfig；排除 TTS/audio 字段 |
 | C7 | Room v1-v89 migration 映射 | P0 | done | C6 | C8 | migration_progress,known_diff | 完成 2026-07-10；legacy Room v89 schema mapping；22 relations (21 tables + 1 view)；不读取旧库、不实现导入 |
 | C8 | schema diff/migration test | P0 | done | C7 | C9,J7 | migration_progress | 完成 2026-07-10；schema diff/validator；22 legacy relations 完整 diff；0 errors；不读取旧库、不修改 schema |
-| C9 | LegacyDbImporter | P0 | pending | B2,C8 | J7 | migration_progress,known_diff,model_map | 跳过漫画/音视频/TTS D45 |
+| C9 | LegacyDbImporter | P0 | done | B2,C8 | J7 | migration_progress,known_diff,model_map | 完成 2026-07-13；LegacyDbImporter + dryRun/execute + bookmarks 特殊转换 + 16 测试 |
 | C10 | SharedPreferences/settings | P0 | pending | B1 | G8,I14 | migration_progress | 移除 TTS 项 |
 | C11 | 备份恢复数据兼容 | P1 | pending | C4,B2 | I13 | migration_progress | |
 
@@ -1858,7 +1858,144 @@
   14. 列表元素中的换行不被错误拆分 ✓
   15. 不依赖真实网络或 WebView ✓
   额外：空元素保留、标量 fallback split、JS eval 不泄露敏感信息
+
+## C9 执行记录（done）
+- 完成时间：2026-07-13
+- worktree：`/home/mi/disk/legado_c9_legacy_importer`（branch `batch/c9-legacy-importer`）
+- 范围：实现可测试的 LegacyDbImporter，从旧 Room v89 SQLite 数据库读取数据并导入 Flutter drift 数据库。支持 dryRun / execute 两种模式，跳过 out-of-scope / deferred 表，对 chapters 和 bookmarks 执行特殊转换，生成结构化导入报告，确保源数据库不被修改、失败时目标事务回滚。
+- 对齐 Android 源：仅只读参考 `app/src/main/java/io/legado/app/data/entities/Bookmark.kt`（确认 legacy bookmarks 只有 bookName/bookAuthor，无 bookUrl）+ C7 `legacy_room_schema.dart` + C8 `legacy_schema_validator.dart` + Flutter drift 表定义
+- 新增文件：
+  - `lib/data/database/legacy/legacy_db_importer.dart`：LegacyDbImporter 核心类（import / _importTable / _importBookmarks / _insertRow / _upsertStrategy / _lookupBookUrlByName / _coerceInt）
+  - `lib/data/database/legacy/legacy_db_import_options.dart`：LegacyDbImportOptions（sourcePath / dryRun / stopOnError）
+  - `lib/data/database/legacy/legacy_db_import_report.dart`：LegacyDbImportReport + LegacyTableImportResult（结构化报告模型）
+  - `lib/data/database/legacy/legacy_db_import_exception.dart`：LegacyDbImportException + 子类（FileNotFoundException / VersionMismatchException / SchemaValidationException / ImportTransactionException）
+  - `test/data/database/legacy/legacy_db_import_fixture.dart`：buildLegacyFixture + buildComprehensiveFixture（临时 SQLite fixture 构造器）
+  - `test/data/database/legacy/legacy_db_importer_test.dart`：16 个测试（版本验证 / dryRun / cookies / chapters / bookmarks / 表重命名 / out-of-scope / deferred / 字段丢失 / 幂等 / 事务回滚 / 源文件完整性 / schemaVersion / comprehensive / file not found）
+- 修改文件：
+  - `lib/data/database/legacy/legacy.dart`：barrel export 新增 4 个文件
+  - `pubspec.yaml` / `pubspec.lock`：sqlite3 升级到 ^3.3.4（与 drift 兼容版本）
+- 实现内容：
+  - 导入前校验：检查文件存在 → 以只读模式打开（`PRAGMA query_only = 1` fallback）→ 检查 `PRAGMA user_version = 89` → 调用 `validateLegacySchema()` → diff errors 非空时拒绝导入
+  - dryRun 模式：扫描数据、计算数量、不写入目标数据库
+  - execute 模式：使用目标数据库事务，发生致命错误时整体回滚
+  - 结构化报告：legacyVersion / targetSchemaVersion / startedAt / completedAt / dryRun / sourcePath / importedTables / skippedTables / tableResults / totalRowsRead / totalRowsImported / totalRowsSkipped / totalRowsFailed / fieldLossWarnings / specialConversions / errors / success
+  - 表名映射：chapters → book_chapters、search_keywords → search_history、caches → cache_entries
+  - 跳过表：httpTTS / rssSources / rssArticles / rssReadRecords / rssStars / dictRules / ruleSubs / book_sources_part / servers / keyboardAssists
+  - chapters 特殊转换：旧复合键 (url, bookUrl) → autoIncrement id + UNIQUE(book_url, chapter_url) upsert
+  - bookmarks 特殊转换：time PK → autoIncrement id；bookName+bookAuthor → bookUrl FK lookup（从已导入 books 表按 name+author 查 bookUrl）；time → created_at/updated_at；按 (book_url, chapter_index, position) 预检查去重
+  - 幂等性：cookies/books/book_sources/book_groups/search_keywords/readRecord/caches/txtTocRules/searchBooks 使用 INSERT OR REPLACE；chapters/book_chapter_contents 使用 ON CONFLICT DO UPDATE；bookmarks 使用 pre-check skip；replace_rules 使用 INSERT OR IGNORE
+  - 安全性：不修改源数据库（只读打开 + mtime 校验）、不删除目标现有数据、不执行 DROP TABLE、不执行旧 Room migration、不改变 schemaVersion、致命失败回滚目标事务、非致命字段丢失写入报告
+  - Flutter schemaVersion 保持为 3
+- 明确未实现：
+  - 不实现文件选择 UI
+  - 不实现设置页面
+  - 不自动寻找用户真实旧数据库
+  - 不读取或修改真实用户数据库
+  - 不修改 Flutter drift schema（不新增表、不新增列、不改 schemaVersion）
+  - 不把 drift schemaVersion 改成 89
+  - 不导入 out-of-scope 表
+  - 不实现 Repository/UI
+  - 不实现同步、备份或云端恢复
 - 执行过的命令：
+  - `flutter pub get`（成功）
+  - `dart format lib test integration_test tool`（2 changed）
+  - `flutter analyze`（成功，No issues found）
+  - `flutter test`（成功，979 passed, 2 skipped，较基线新增 16 个测试）
+  - `dart run tool/check_module_boundaries.dart`（成功，module boundaries: OK）
+  - `git diff --check`（成功，EXIT=0）
+- 未执行检查及原因：未执行 build_runner（C9 无 drift codegen 输入变更）；未执行五平台 build（C9 不要求）；未执行真实旧库导入（C9 使用 fixture）
+- 原项目影响：未修改/删除原 Android 项目任何文件（仅只读参考 Bookmark.kt 确认字段）
+- 新增依赖：sqlite3 ^3.3.4（升级版本以兼容 drift，非全新依赖）
+- 回滚方式：删除新增的 4 个 lib 文件 + 2 个 test 文件；还原 legacy.dart barrel；还原 pubspec.yaml/pubspec.lock；还原 migration_docs 文档
+- 风险：低（纯数据导入逻辑，使用 fixture 测试，无运行时副作用）；合并冲突风险低（仅新增 legacy/ 目录文件 + 修改 barrel + 文档 + pubspec 版本）
+- 后续 J7 依赖说明：
+  - J7 可基于 LegacyDbImporter 编写更完整的 Room v89 集成测试
+  - C11 备份恢复可复用 LegacyDbImporter 的导入流程
+  - bookmarks bookUrl lookup 策略依赖 books 表先导入（schema 顺序保证 books 在 bookmarks 之前）
+
+## C9-fix 执行记录（done）
+- 完成时间：2026-07-13
+- worktree：`/home/mi/disk/legado_c9_legacy_importer`（branch `batch/c9-legacy-importer`）
+- 范围：修复 C9 LegacyDbImporter 的非破坏性导入策略。移除所有 `INSERT OR REPLACE` 和 `INSERT OR IGNORE`，改为基于 drift schema 真实 PK/UNIQUE 的非破坏性 UPSERT；新增显式导入计划（`legacyImportPlan`）不依赖 schema 声明顺序；确保目标库已有字段不被 legacy null/default 覆盖。
+- 新增文件：
+  - `lib/data/database/legacy/legacy_import_plan.dart`：显式导入计划（`LegacyImportPlanEntry` + `legacyImportPlan` 常量 + `validateImportPlan()` + `orderedInScopeTables()`）
+- 修改文件：
+  - `lib/data/database/legacy/legacy_db_importer.dart`：移除 `_UpsertKind.insertOrReplace` 和 `_UpsertKind.insertOrIgnore`；新增 `_UpsertKind.insertOnConflictDoNothing`；`_insertRow` 使用 `ON CONFLICT(...) DO UPDATE SET col = COALESCE(excluded.col, table.col)` 非破坏性 UPSERT；`_upsertStrategy` 为每张表定义基于真实 PK/UNIQUE 的冲突策略；主循环使用 `orderedInScopeTables()` 按显式顺序导入
+  - `lib/data/database/legacy/legacy.dart`：barrel export 新增 `legacy_import_plan.dart`
+  - `test/data/database/legacy/legacy_db_importer_test.dart`：新增 10 个 C9-fix 测试
+- 实现内容：
+  - 移除所有 `INSERT OR REPLACE`：不再使用 `_UpsertKind.insertOrReplace`
+  - 移除所有 `INSERT OR IGNORE`：不再使用 `_UpsertKind.insertOrIgnore`
+  - 新增非破坏性 UPSERT：`ON CONFLICT(conflict_cols) DO UPDATE SET col = COALESCE(excluded.col, table.col)`，仅更新 legacy-mapped 列，保留目标库已有值
+  - 新增 `ON CONFLICT DO NOTHING`：用于无自然唯一键的表（replace_rules）
+  - 显式导入计划：12 张 in-scope 表按依赖顺序导入（book_sources → book_groups → books → chapters → bookmarks → searchBooks → search_keywords → cookies → replace_rules → txtTocRules → readRecord → caches）
+  - 导入计划验证：`validateImportPlan()` 检查所有 in-scope 表都在计划中、无重复、依赖顺序正确
+  - 未知 in-scope 表检测：如果 legacy schema 中有 in-scope 表未列入计划，导入报告会包含明确错误
+  - COALESCE 策略：legacy null 不覆盖目标库已有值；extra required 列（created_at/updated_at）不在 UPDATE SET 中，仅用于 INSERT
+  - 每张表的冲突策略基于 drift schema 真实 PK/UNIQUE：books(book_url)、book_sources(source_url)、book_chapters(book_url,chapter_url)、cookies(url)、book_groups(id)、searchBooks(book_url)、search_history(keyword)、cache_entries(key)、txtTocRules(id)、readRecord(device_id,book_name)、replace_rules(ON CONFLICT DO NOTHING)、bookmarks(pre-check skip)
+- 明确未修改：
+  - 不修改 Flutter drift schema（不新增表、不新增列、不改 schemaVersion）
+  - 不修改原 Android 项目
+  - 不生成 docx/pdf/xlsx/pptx
+  - sqlite3 ^3.3.4 版本保持不变（C9 已确认与 drift 兼容）
+- 执行过的命令：
+  - `flutter pub get`（成功）
+  - `dart format lib test integration_test tool`（3 changed）
+  - `dart fix --apply`（8 fixes：prefer_const_constructors）
+  - `flutter analyze`（成功，No issues found）
+  - `flutter test`（成功，989 passed, 2 skipped，较 C9 基线 979 新增 10 个测试）
+  - `dart run tool/check_module_boundaries.dart`（成功，module boundaries: OK）
+  - `git diff --check`（成功，EXIT=0）
+- 风险：低；合并冲突风险低（仅修改 legacy/ 目录文件 + barrel + 文档）
+
+## C9-fix2 执行记录（done）
+- 完成时间：2026-07-13
+- worktree：`/home/mi/disk/legado_c9_legacy_importer`（branch `batch/c9-legacy-importer`）
+- 范围：补齐 C9 LegacyDbImporter 的全表幂等性与导入计划一致性。修复 replace_rules 不具备幂等性的问题（使用内容指纹预检查）；确认 book_group_members / book_chapter_contents / reading_progress 不是 legacy in-scope relations（Flutter-native 表，无 legacy 对应表），从支持列表中移除；新增全表幂等性测试覆盖 books/book_sources/chapters/bookmarks/cookies/replace_rules。
+- 修改文件：
+  - `lib/data/database/legacy/legacy_db_importer.dart`：新增 `_importReplaceRules` 特殊处理器（内容指纹预检查）；主循环分发 replace_rules 到新处理器
+  - `test/data/database/legacy/legacy_db_importer_test.dart`：新增 12 个 C9-fix2 测试（replace_rules 幂等性 5 个 + 导入计划一致性 7 个）
+- 实现内容：
+  - replace_rules 幂等性：使用所有 legacy-mapped 业务字段（排除 autoIncrement id）组成内容指纹：name, group, pattern, replacement, scope, exclude_scope, scope_title, scope_content, enabled, is_regex, timeout_millisecond, sort_order
+  - 导入前查询目标库是否已存在相同指纹的行，存在则跳过（rowsSkipped）
+  - 不新增数据库列、不新增 UNIQUE 约束、不修改 schemaVersion
+  - 确认 book_group_members / book_chapter_contents / reading_progress 不是 legacy in-scope relations（legacy schema 中无对应表定义），不在导入计划中，不在支持列表中
+  - 导入计划覆盖全部 12 张 in-scope legacy relations：book_sources, book_groups, books, chapters, bookmarks, searchBooks, search_keywords, cookies, replace_rules, txtTocRules, readRecord, caches
+- 明确未修改：
+  - 不修改 Flutter drift schema（不新增表、不新增列、不改 schemaVersion）
+  - 不修改原 Android 项目
+  - 不生成 docx/pdf/xlsx/pptx
+  - R34 风险缩小为"replace_rules 仅按业务内容指纹匹配，不含边缘字段差异（如未来新增字段未纳入指纹）"
+- 执行过的命令：
+  - `flutter pub get`（成功）
+  - `dart format lib test integration_test tool`（1 changed）
+  - `flutter analyze`（成功，No issues found）
+  - `flutter test`（成功，1001 passed, 2 skipped，较 C9-fix 基线 989 新增 12 个测试）
+  - `dart run tool/check_module_boundaries.dart`（成功，module boundaries: OK）
+  - `git diff --check`（成功，EXIT=0）
+- 风险：低；合并冲突风险低（仅修改 legacy_db_importer.dart + 测试文件 + 文档）
+
+## C9-fix3 执行记录（done）
+- 完成时间：2026-07-13
+- worktree：`/home/mi/disk/legado_c9_legacy_importer`（branch `batch/c9-legacy-importer`）
+- 范围：补齐 C9 的派生数据转换。从 legacy `Book.group` 位掩码派生 `book_group_members` 关联表；从 legacy Book 阅读字段（`durChapterIndex`/`durChapterPos`/`durChapterTime`）派生 `reading_progress` 表。修正 C9-fix2 中"book_group_members 和 reading_progress 不迁移"的口径。
+- 修改文件：
+  - `lib/data/database/legacy/legacy_db_import_report.dart`：新增 `LegacyDerivedImportResult` 类；`LegacyDbImportReport` 新增 `derivedResults` 字段
+  - `lib/data/database/legacy/legacy_import_plan.dart`：新增 `LegacyDerivedImportStep` 类、`legacyDerivedSteps` 常量、`validateDerivedSteps()`、`orderedDerivedSteps()`
+  - `lib/data/database/legacy/legacy_db_importer.dart`：新增 `_deriveBookGroupMembers` 和 `_deriveReadingProgress` 方法；主流程在 legacy 表导入后执行派生步骤；新增 `validateDerivedSteps()` 校验
+  - `test/data/database/legacy/legacy_db_importer_test.dart`：新增 14 个 C9-fix3 测试；更新全量幂等性测试覆盖 book_group_members 和 reading_progress
+- 实现内容：
+  - **book_group_members 派生**：读取已导入 books 的 `group_id`（legacy `Book.group` 位掩码），查询 `book_groups` 中 `id > 0` 的用户分组，对每个 `(book, group)` 对检查 `bitmask & groupId > 0`，匹配则插入 `book_group_members`。非破坏性：已存在的关联跳过；不删除目标库已有关联。
+  - **reading_progress 派生**：从已导入 books 读取 `dur_chapter_index`、`dur_chapter_pos`、`last_read_time`，写入 `reading_progress` 表。仅对有阅读数据的书（`last_read_time > 0 OR dur_chapter_index > 0 OR dur_chapter_pos > 0`）创建进度行。非破坏性：若目标 `reading_progress.updated_at >= legacy last_read_time` 则跳过（目标更新）。
+  - **显式派生步骤**：`legacyDerivedSteps` 定义派生顺序：derive_book_group_members (order=1) → derive_reading_progress (order=2)。依赖关系可验证：book_group_members 依赖 books + book_groups；reading_progress 依赖 books + chapters。
+  - **未知 group bits 检测**：若 book 的 group 位掩码包含 book_groups 中不存在的位，记录 warning 到报告。
+  - **无效章节索引检测**：若 `dur_chapter_index < 0` 或 `>= total_chapter_num`，记录 warning。
+  - **修正口径**：book_group_members 和 reading_progress 不是"不迁移"，而是由 legacy 字段派生迁移。book_chapter_contents 仍不迁移（legacy 正文在文件系统）。
+- 明确未修改：
+  - 不修改 Flutter drift schema（不新增表、不新增列、不改 schemaVersion）
+  - 不修改原 Android 项目
+  - 不生成 docx/pdf/xlsx/pptx
+- 执行过的命令（F1-fix）：
   - `flutter pub get`（成功）
   - `dart format lib test integration_test tool`（3 changed）
   - `flutter analyze`（成功，No issues found）
@@ -1876,3 +2013,7 @@
   - Android {{...}} 可嵌套，F1 regex 非贪婪匹配不支持嵌套
   - Android @put value 可包含 @put（嵌套 JSON），F1 regex 不支持 JSON 转义
   - WebJs 模式仍不支持（需 BackstageWebView）
+  - `flutter test`（成功，1015 passed, 2 skipped，较 C9-fix2 基线 1001 新增 14 个测试）
+  - `dart run tool/check_module_boundaries.dart`（成功，module boundaries: OK）
+  - `git diff --check`（成功，EXIT=0）
+- 风险：低；合并冲突风险低（仅修改 legacy/ 目录文件 + 测试文件 + 文档）
