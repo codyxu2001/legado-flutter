@@ -20,6 +20,7 @@
 /// 路径由调用方提供（通过 PathService.backupsDir()）。
 library;
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -39,17 +40,35 @@ import 'backup_storage.dart';
 ///
 /// 依赖 [AppDatabase] 和 [SettingsStore]。
 /// 不直接依赖 UI、文件选择器或 WebDAV。
+typedef BackupOperationHook = Future<void> Function(String phase);
+
 class BackupService {
-  BackupService({
+  factory BackupService({
     required AppDatabase database,
     required SettingsStore settings,
-  }) : _db = database,
-       // ignore: prefer_initializing_formals
-       _settings = settings;
+    BackupStorage? storage,
+    BackupOperationHook? operationHook,
+  }) {
+    return BackupService._(
+      db: database,
+      settings: settings,
+      storage: storage ?? BackupStorage(),
+      operationHook: operationHook,
+    );
+  }
+
+  BackupService._({
+    required this._db,
+    required this._settings,
+    required this._storage,
+    required this._operationHook,
+  });
 
   final AppDatabase _db;
   final SettingsStore _settings;
-  final _storage = BackupStorage();
+  final BackupStorage _storage;
+  final BackupOperationHook? _operationHook;
+  Future<void> _operationTail = Future<void>.value();
 
   /// drift JSON 序列化器，处理 [BookSourceType] 等自定义类型。
   ///
@@ -70,6 +89,26 @@ class BackupService {
   /// 设置备份文件名。
   static const String preferencesFileName = 'preferences.json';
 
+  static const Set<String> requiredDataFiles = <String>{
+    'database/book_sources.json',
+    'database/books.json',
+    'database/book_groups.json',
+    'database/book_group_members.json',
+    'database/book_chapters.json',
+    'database/book_chapter_contents.json',
+    'database/bookmarks.json',
+    'database/reading_progress.json',
+    'database/search_history.json',
+    'database/replace_rules.json',
+    'database/cookies.json',
+    'database/cache_entries.json',
+    'database/txt_toc_rules.json',
+    'database/search_books.json',
+    'database/read_records.json',
+    'database/app_metadata.json',
+    'settings/preferences.json',
+  };
+
   /// 支持的备份格式版本。
   static const int supportedFormatVersion = backupFormatVersion;
 
@@ -81,15 +120,22 @@ class BackupService {
   /// 备份生成使用临时文件，完成后原子替换。
   ///
   /// 如果生成失败，不破坏已有备份。
-  Future<BackupResult> backup(String targetPath) async {
+  Future<BackupResult> backup(String targetPath) =>
+      _runExclusive(() => _backup(targetPath));
+
+  Future<BackupResult> _backup(String targetPath) async {
     final startedAt = DateTime.now();
     try {
       final entries = <String, List<int>>{};
 
-      // 1. 导出数据库表
-      final dbFileCount = await _exportDatabaseTables(entries);
-      // 2. 导出设置
-      final settingsFileCount = _exportSettings(entries);
+      var dbFileCount = 0;
+      var settingsFileCount = 0;
+      // SQLite establishes one point-in-time snapshot at the first read.
+      // Settings are captured at the end of that same transaction.
+      await _db.transaction(() async {
+        dbFileCount = await _exportDatabaseTables(entries);
+        settingsFileCount = _exportSettings(entries);
+      });
 
       // 3. 生成 manifest
       final manifestFiles = <String, BackupFileEntry>{};
@@ -150,6 +196,7 @@ class BackupService {
       bookSources.map((e) => e.toJson(serializer: serializer)).toList(),
     );
     count++;
+    await _operationHook?.call('backupAfterBookSources');
 
     // books
     final books = await _db.bookDao.all();
@@ -271,6 +318,11 @@ class BackupService {
       if (key.scope != PreferKeyScope.normal) continue;
 
       final value = _readPreferenceValue(key);
+      if (_settings.contains(key) && value == null) {
+        throw BackupFailedException(
+          'Invalid stored preference type: ${key.value}',
+        );
+      }
       if (value != null) {
         preferences[key.value] = value;
       }
@@ -315,58 +367,82 @@ class BackupService {
   /// 4. 校验数据库 schemaVersion
   /// 5. 在事务中恢复数据库和设置
   /// 6. 任一步骤失败则全量回滚
-  Future<RestoreResult> restore(String backupPath) async {
+  Future<RestoreResult> restore(String backupPath) =>
+      _runExclusive(() => _restore(backupPath));
+
+  Future<RestoreResult> _restore(String backupPath) async {
     final startedAt = DateTime.now();
+    var settingsMutated = false;
+    Map<PreferKey, _PreferenceSnapshot>? settingsBefore;
     try {
-      // 1. 读取 ZIP
       final zipBytes = await _storage.readBackup(backupPath);
-
-      // 2. 解压
       final entries = BackupStorage.extractZip(zipBytes);
-
-      // 3. 解析 manifest
       final manifestBytes = entries[manifestFileName];
       if (manifestBytes == null) {
         throw const BackupManifestException('Manifest not found in backup');
       }
-      final manifest = BackupManifest.decode(utf8.decode(manifestBytes));
 
-      // 4. 校验 manifest
+      final BackupManifest manifest;
+      try {
+        manifest = BackupManifest.decode(utf8.decode(manifestBytes));
+      } catch (error) {
+        throw BackupManifestException('Manifest is invalid', cause: error);
+      }
       _validateManifest(manifest, entries);
 
-      // 5. 恢复数据库（事务内）
+      final warnings = <String>[];
+      final restoredSettings = _parseSettings(entries, warnings);
+      settingsBefore = _captureSettings();
       var dbRows = 0;
       var settingsCount = 0;
-      final warnings = <String>[];
 
-      await _db.transaction(() async {
-        dbRows = await _restoreDatabaseTables(entries, warnings);
-      });
+      try {
+        await _db.transaction(() async {
+          dbRows = await _restoreDatabaseTables(entries, warnings);
+          settingsMutated = true;
+          settingsCount = await _applySettings(restoredSettings);
+          await _settings.reload();
+          await _operationHook?.call('beforeDatabaseCommit');
+        });
+      } catch (error) {
+        if (settingsMutated) {
+          try {
+            await _restoreSettingsSnapshot(settingsBefore);
+            await _settings.reload();
+          } catch (rollbackError) {
+            throw RestoreRollbackException(
+              cause: error,
+              rollbackCause: rollbackError,
+            );
+          }
+        }
+        throw RestoreFailedException(
+          'Restore transaction failed',
+          cause: error,
+        );
+      }
 
-      // 6. 恢复设置（数据库事务外，但失败时不影响已恢复的数据库）
-      settingsCount = _restoreSettings(entries, warnings);
-
-      final duration = DateTime.now().difference(startedAt);
       return RestoreResult(
         success: true,
         databaseRowsRestored: dbRows,
         settingsRestored: settingsCount,
-        duration: duration,
+        duration: DateTime.now().difference(startedAt),
         warnings: warnings,
       );
-    } on BackupException catch (e) {
+    } on BackupException catch (error) {
       return RestoreResult(
         success: false,
         duration: DateTime.now().difference(startedAt),
-        error: e.toString(),
+        error: error.toString(),
       );
-    } catch (e, st) {
-      // ignore: avoid_print
-      print('DEBUG restore error: $e\n$st');
+    } catch (error) {
       return RestoreResult(
         success: false,
         duration: DateTime.now().difference(startedAt),
-        error: e.toString(),
+        error: RestoreFailedException(
+          'Restore validation failed',
+          cause: error,
+        ).toString(),
       );
     }
   }
@@ -376,15 +452,12 @@ class BackupService {
     BackupManifest manifest,
     Map<String, List<int>> entries,
   ) {
-    // 格式版本
-    if (manifest.formatVersion > supportedFormatVersion) {
+    if (manifest.formatVersion != supportedFormatVersion) {
       throw BackupVersionNotSupportedException(
         manifest.formatVersion,
         supportedFormatVersion,
       );
     }
-
-    // schemaVersion
     if (manifest.schemaVersion != DatabaseConstants.currentSchemaVersion) {
       throw BackupSchemaVersionMismatchException(
         manifest.schemaVersion,
@@ -392,23 +465,30 @@ class BackupService {
       );
     }
 
-    // 文件完整性
+    final manifestPaths = manifest.files.keys.toSet();
+    if (manifestPaths.length != requiredDataFiles.length ||
+        !manifestPaths.containsAll(requiredDataFiles)) {
+      throw const BackupManifestException(
+        'Manifest file set does not match format version 1',
+      );
+    }
+    final expectedArchivePaths = <String>{
+      manifestFileName,
+      ...requiredDataFiles,
+    };
+    if (entries.keys.length != expectedArchivePaths.length ||
+        !entries.keys.toSet().containsAll(expectedArchivePaths)) {
+      throw const BackupManifestException(
+        'Archive contains missing or undeclared files',
+      );
+    }
+
     for (final entry in manifest.files.entries) {
-      final path = entry.key;
-      final expected = entry.value;
-
-      final bytes = entries[path];
-      if (bytes == null) {
-        throw BackupFileMissingException(path);
-      }
-
-      if (bytes.length != expected.size) {
-        throw BackupFileCorruptedException(path);
-      }
-
-      final actualSha = BackupStorage.sha256OfBytes(bytes);
-      if (actualSha != expected.sha256) {
-        throw BackupFileCorruptedException(path);
+      final bytes = entries[entry.key];
+      if (bytes == null) throw BackupFileMissingException(entry.key);
+      if (bytes.length != entry.value.size ||
+          BackupStorage.sha256OfBytes(bytes) != entry.value.sha256) {
+        throw BackupFileCorruptedException(entry.key);
       }
     }
   }
@@ -421,6 +501,7 @@ class BackupService {
     List<String> warnings,
   ) async {
     var totalRows = 0;
+    await _clearDatabaseTables();
 
     // book_sources
     totalRows += await _restoreTable(
@@ -432,7 +513,7 @@ class BackupService {
           batch.insertAll(
             _db.bookSources,
             rows.map((e) => e.toCompanion(true)),
-            mode: InsertMode.insertOrReplace,
+            mode: InsertMode.insert,
           );
         });
       },
@@ -448,7 +529,7 @@ class BackupService {
           batch.insertAll(
             _db.books,
             rows.map((e) => e.toCompanion(true)),
-            mode: InsertMode.insertOrReplace,
+            mode: InsertMode.insert,
           );
         });
       },
@@ -464,7 +545,7 @@ class BackupService {
           batch.insertAll(
             _db.bookGroups,
             rows.map((e) => e.toCompanion(true)),
-            mode: InsertMode.insertOrReplace,
+            mode: InsertMode.insert,
           );
         });
       },
@@ -480,7 +561,7 @@ class BackupService {
           batch.insertAll(
             _db.bookGroupMembers,
             rows.map((e) => e.toCompanion(true)),
-            mode: InsertMode.insertOrReplace,
+            mode: InsertMode.insert,
           );
         });
       },
@@ -496,7 +577,7 @@ class BackupService {
           batch.insertAll(
             _db.bookChapters,
             rows.map((e) => e.toCompanion(true)),
-            mode: InsertMode.insertOrReplace,
+            mode: InsertMode.insert,
           );
         });
       },
@@ -512,7 +593,7 @@ class BackupService {
           batch.insertAll(
             _db.bookChapterContents,
             rows.map((e) => e.toCompanion(true)),
-            mode: InsertMode.insertOrReplace,
+            mode: InsertMode.insert,
           );
         });
       },
@@ -528,7 +609,7 @@ class BackupService {
           batch.insertAll(
             _db.bookmarks,
             rows.map((e) => e.toCompanion(true)),
-            mode: InsertMode.insertOrReplace,
+            mode: InsertMode.insert,
           );
         });
       },
@@ -544,7 +625,7 @@ class BackupService {
           batch.insertAll(
             _db.readingProgress,
             rows.map((e) => e.toCompanion(true)),
-            mode: InsertMode.insertOrReplace,
+            mode: InsertMode.insert,
           );
         });
       },
@@ -560,7 +641,7 @@ class BackupService {
           batch.insertAll(
             _db.searchHistory,
             rows.map((e) => e.toCompanion(true)),
-            mode: InsertMode.insertOrReplace,
+            mode: InsertMode.insert,
           );
         });
       },
@@ -576,7 +657,7 @@ class BackupService {
           batch.insertAll(
             _db.replaceRules,
             rows.map((e) => e.toCompanion(true)),
-            mode: InsertMode.insertOrReplace,
+            mode: InsertMode.insert,
           );
         });
       },
@@ -592,7 +673,7 @@ class BackupService {
           batch.insertAll(
             _db.cookies,
             rows.map((e) => e.toCompanion(true)),
-            mode: InsertMode.insertOrReplace,
+            mode: InsertMode.insert,
           );
         });
       },
@@ -608,7 +689,7 @@ class BackupService {
           batch.insertAll(
             _db.cacheEntries,
             rows.map((e) => e.toCompanion(true)),
-            mode: InsertMode.insertOrReplace,
+            mode: InsertMode.insert,
           );
         });
       },
@@ -624,7 +705,7 @@ class BackupService {
           batch.insertAll(
             _db.txtTocRules,
             rows.map((e) => e.toCompanion(true)),
-            mode: InsertMode.insertOrReplace,
+            mode: InsertMode.insert,
           );
         });
       },
@@ -640,7 +721,7 @@ class BackupService {
           batch.insertAll(
             _db.searchBooks,
             rows.map((e) => e.toCompanion(true)),
-            mode: InsertMode.insertOrReplace,
+            mode: InsertMode.insert,
           );
         });
       },
@@ -656,7 +737,7 @@ class BackupService {
           batch.insertAll(
             _db.readRecords,
             rows.map((e) => e.toCompanion(true)),
-            mode: InsertMode.insertOrReplace,
+            mode: InsertMode.insert,
           );
         });
       },
@@ -672,13 +753,35 @@ class BackupService {
           batch.insertAll(
             _db.appMetadata,
             rows.map((e) => e.toCompanion(true)),
-            mode: InsertMode.insertOrReplace,
+            mode: InsertMode.insert,
           );
         });
       },
     );
 
     return totalRows;
+  }
+
+  /// Deletes every backed-up table in reverse foreign-key order.
+  Future<void> _clearDatabaseTables() async {
+    await _db.batch((batch) {
+      batch.deleteAll(_db.bookGroupMembers);
+      batch.deleteAll(_db.bookChapterContents);
+      batch.deleteAll(_db.bookChapters);
+      batch.deleteAll(_db.bookmarks);
+      batch.deleteAll(_db.readingProgress);
+      batch.deleteAll(_db.searchBooks);
+      batch.deleteAll(_db.books);
+      batch.deleteAll(_db.bookGroups);
+      batch.deleteAll(_db.bookSources);
+      batch.deleteAll(_db.searchHistory);
+      batch.deleteAll(_db.replaceRules);
+      batch.deleteAll(_db.cookies);
+      batch.deleteAll(_db.cacheEntries);
+      batch.deleteAll(_db.txtTocRules);
+      batch.deleteAll(_db.readRecords);
+      batch.deleteAll(_db.appMetadata);
+    });
   }
 
   /// 恢复单个表。
@@ -708,56 +811,141 @@ class BackupService {
     return rows.length;
   }
 
-  /// 恢复设置。
-  ///
-  /// 仅恢复 [PreferKeyScope.normal] 的 key。
-  /// Secure storage（sensitive）**不恢复**。
-  int _restoreSettings(Map<String, List<int>> entries, List<String> warnings) {
+  /// Parses and type-checks normal settings before any mutation.
+  Map<PreferKey, Object> _parseSettings(
+    Map<String, List<int>> entries,
+    List<String> warnings,
+  ) {
     final bytes = entries['$settingsDir/$preferencesFileName'];
-    if (bytes == null) return 0;
-
-    final preferences = jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>;
-
-    var count = 0;
-    final knownKeys = <String>{};
-    for (final key in PreferKey.all) {
-      if (key.scope == PreferKeyScope.normal) {
-        knownKeys.add(key.value);
-      }
+    if (bytes == null) {
+      throw const BackupFileMissingException('settings/preferences.json');
+    }
+    final decoded = jsonDecode(utf8.decode(bytes));
+    if (decoded is! Map<String, dynamic>) {
+      throw const BackupManifestException('preferences.json must be an object');
     }
 
-    for (final entry in preferences.entries) {
-      final keyStr = entry.key;
-      final value = entry.value;
-
-      // 跳过未知 key（可能是旧版本或 out-of-scope key）
-      if (!knownKeys.contains(keyStr)) {
-        warnings.add('Skipping unknown/out-of-scope preference: $keyStr');
+    final keysByName = <String, PreferKey>{
+      for (final key in PreferKey.all) key.value: key,
+    };
+    final result = <PreferKey, Object>{};
+    for (final entry in decoded.entries) {
+      final key = keysByName[entry.key];
+      if (key == null) {
+        warnings.add('Skipping unknown preference key: ${entry.key}');
         continue;
       }
-
-      final preferKey = PreferKey.all.firstWhere((k) => k.value == keyStr);
-      _writePreferenceValue(preferKey, value);
-      count++;
+      if (key.scope != PreferKeyScope.normal) {
+        throw BackupManifestException(
+          'Non-normal preference is not allowed in backup: ${entry.key}',
+        );
+      }
+      final value = _validatePreferenceValue(key, entry.value);
+      result[key] = value;
     }
-
-    return count;
+    return result;
   }
 
-  /// 写入单个 PreferKey 的值（仅 normal scope）。
-  void _writePreferenceValue(PreferKey key, Object? value) {
-    switch (value) {
-      case final String v:
-        _settings.setString(key, v);
-      case final bool v:
-        _settings.setBool(key, v);
-      case final int v:
-        _settings.setInt(key, v);
-      case final double v:
-        _settings.setDouble(key, v);
+  Object _validatePreferenceValue(PreferKey key, Object? value) {
+    final Object validated;
+    switch (key.defaultValue) {
+      case String _ when value is String:
+        validated = value;
+      case bool _ when value is bool:
+        validated = value;
+      case int _ when value is int:
+        validated = value;
+      case double _ when value is num:
+        validated = value.toDouble();
       default:
-        // 类型不匹配，跳过
-        break;
+        throw BackupManifestException(
+          'Invalid preference type for ${key.value}',
+        );
+    }
+    if (key == PreferKey.customHosts &&
+        validated is String &&
+        validated.isNotEmpty) {
+      try {
+        jsonDecode(validated);
+      } catch (error) {
+        throw BackupManifestException(
+          'Invalid JSON preference: ${key.value}',
+          cause: error,
+        );
+      }
+    }
+    return validated;
+  }
+
+  Map<PreferKey, _PreferenceSnapshot> _captureSettings() {
+    final snapshot = <PreferKey, _PreferenceSnapshot>{};
+    for (final key in PreferKey.all) {
+      if (key.scope != PreferKeyScope.normal) continue;
+      final present = _settings.contains(key);
+      final value = present ? _readPreferenceValue(key) : null;
+      if (present && value == null) {
+        throw RestoreFailedException(
+          'Existing preference has invalid type: ${key.value}',
+        );
+      }
+      snapshot[key] = _PreferenceSnapshot(present: present, value: value);
+    }
+    return snapshot;
+  }
+
+  Future<int> _applySettings(Map<PreferKey, Object> values) async {
+    for (final key in PreferKey.all) {
+      if (key.scope == PreferKeyScope.normal && _settings.contains(key)) {
+        await _settings.remove(key);
+      }
+    }
+    for (final entry in values.entries) {
+      await _writePreferenceValue(entry.key, entry.value);
+    }
+    return values.length;
+  }
+
+  Future<void> _restoreSettingsSnapshot(
+    Map<PreferKey, _PreferenceSnapshot> snapshot,
+  ) async {
+    for (final key in PreferKey.all) {
+      if (key.scope == PreferKeyScope.normal && _settings.contains(key)) {
+        await _settings.remove(key);
+      }
+    }
+    for (final entry in snapshot.entries) {
+      if (entry.value.present) {
+        await _writePreferenceValue(entry.key, entry.value.value!);
+      }
+    }
+  }
+
+  Future<void> _writePreferenceValue(PreferKey key, Object value) async {
+    switch (value) {
+      case final String stringValue:
+        await _settings.setString(key, stringValue);
+      case final bool boolValue:
+        await _settings.setBool(key, boolValue);
+      case final int intValue:
+        await _settings.setInt(key, intValue);
+      case final double doubleValue:
+        await _settings.setDouble(key, doubleValue);
+      default:
+        throw BackupManifestException(
+          'Unsupported preference type: ${key.value}',
+        );
+    }
+  }
+
+  Future<T> _runExclusive<T>(Future<T> Function() operation) async {
+    final previous = _operationTail;
+    final completed = Completer<void>();
+    _operationTail = completed.future;
+    await previous;
+    try {
+      return await operation();
+    } finally {
+      completed.complete();
     }
   }
 
@@ -822,4 +1010,11 @@ class _BackupValueSerializer implements ValueSerializer {
     }
     return _delegate.toJson<T>(value);
   }
+}
+
+class _PreferenceSnapshot {
+  const _PreferenceSnapshot({required this.present, required this.value});
+
+  final bool present;
+  final Object? value;
 }

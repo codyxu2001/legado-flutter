@@ -874,3 +874,10 @@ D01 Cronet、D02 Firebase 桌面、D03 QS 磁贴、D04 S Pen、D05 电池白名�
 - 影响：`SimpleAnalyzeRuleSource.tag` 默认返回 `bookSourceName`（对齐 Android `BookSource.getTag() = bookSourceName`）。`getSource()` 快照包含 `bookSourceName` 字段。
 - 降级/替代方案：无（新增字段，向后兼容）。
 - 状态：已确认（E4-fix 实现）
+
+### [D118] C11 使用跨存储补偿事务
+- 差异点：SQLite/Drift 与各平台 SharedPreferences 不支持同一个物理事务。C11 在数据库事务内写 settings，并在提交失败时用恢复前快照补偿；补偿失败会返回显式 `RestoreRollbackException`。
+- 影响平台：五平台。
+- 影响：进程被操作系统强制终止在极短的跨存储窗口内无法由两个独立后端提供真正的分布式 ACID 保证；正常异常、插件失败和数据库提交失败均可回滚。
+- 降级/替代方案：恢复由 DI singleton 串行调用；UI/I13 应在恢复期间暂停后台业务并禁止强制退出。
+- 状态：已缓解并有故障注入测试；无静默半恢复。

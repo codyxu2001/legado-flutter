@@ -336,3 +336,10 @@ R2 Cronet（待确认书源依赖度，默认退化 dio）、R6 前台服务/保
 - 五平台：五平台
 - 缓解：E4-fix 对齐 Android `AnalyzeRule.getTag() = source?.getTag() ?: ruleName`，新增 `AnalyzeRuleContext.ruleName` 和 `JsExtensionContext.ruleName` 字段，新增 `AnalyzeRuleSource.bookSourceName` 字段。测试覆盖了所有 fallback 路径。
 - 状态：已修复（E4-fix 实现，差异记录在 D109，原风险已消除）
+
+### R46. C11 不可信归档与跨存储恢复（已关闭）
+- 描述：初始实现允许 ZIP entry 覆盖、路径碰撞和大归档解压，并且数据库提交后 settings 失败会留下半恢复。
+- 影响：用户全量数据可能半恢复，恶意归档可能耗尽内存或利用路径语义。
+- 五平台：五平台，Windows 文件替换行为单独处理。
+- 缓解：内存校验且不落地 entry；严格路径/清单/checksum/大小限制；数据库事务协调 settings 快照补偿；Windows rollback rename；故障测试覆盖。
+- 状态：已关闭（C11 review fix）。SHA-256 仅用于完整性，不宣称认证或防篡改。

@@ -67,3 +67,32 @@ class BackupFileCorruptedException extends BackupException {
   const BackupFileCorruptedException(String path, {Object? cause})
     : super('Backup file is corrupted (SHA256 mismatch): $path', cause: cause);
 }
+
+/// Untrusted ZIP archive violates structural or size constraints.
+class BackupArchiveException extends BackupException {
+  const BackupArchiveException(super.message, {super.cause});
+}
+
+/// Atomic backup replacement failed and may require rollback recovery.
+class BackupAtomicReplaceException extends BackupException {
+  const BackupAtomicReplaceException(
+    super.message, {
+    super.cause,
+    required this.rollbackCause,
+  });
+
+  final Object rollbackCause;
+}
+
+/// Settings compensation rollback failed after restore failure.
+class RestoreRollbackException extends RestoreFailedException {
+  const RestoreRollbackException({
+    required Object cause,
+    required this.rollbackCause,
+  }) : super('Restore failed and settings rollback failed', cause: cause);
+
+  final Object rollbackCause;
+
+  @override
+  String toString() => '${super.toString()} (rollbackCause: $rollbackCause)';
+}

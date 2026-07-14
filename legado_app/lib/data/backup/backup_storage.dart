@@ -1,38 +1,36 @@
-/// 备份存储抽象（C11）。
-///
-/// 提供跨平台的文件系统操作抽象，用于备份/恢复。
-/// 生产环境使用 [PathService] 提供的目录；
-/// 测试环境使用 [MemoryBackupStorage] 或临时目录注入。
-///
-/// 设计原则：
-/// - 备份生成使用临时文件，完成后原子替换。
-/// - 恢复时先解压到临时目录，校验通过后再写入。
-/// - 不直接修改用户数据目录中的现有文件（先备份再替换）。
+/// Secure ZIP and atomic file storage for C11 backups.
 library;
 
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:archive/archive.dart';
 import 'package:crypto/crypto.dart';
 
-/// 备份存储抽象。
-///
-/// 封装 ZIP 文件的创建和解压，以及文件校验和计算。
-/// 生产实现使用 [Directory] / [File]；
-/// 测试可通过传入临时目录实现隔离。
+import 'backup_exception.dart';
+
+typedef BackupRename = Future<File> Function(File source, String destination);
+
 class BackupStorage {
-  BackupStorage();
+  BackupStorage({bool? isWindows, BackupRename? rename})
+    : _isWindows = isWindows ?? Platform.isWindows,
+      _rename = rename ?? _defaultRename;
 
-  /// 计算 SHA256 校验和。
-  static String sha256OfBytes(List<int> bytes) {
-    return sha256.convert(bytes).toString();
-  }
+  static const int maxArchiveBytes = 256 * 1024 * 1024;
+  static const int maxEntryBytes = 128 * 1024 * 1024;
+  static const int maxTotalExtractedBytes = 512 * 1024 * 1024;
+  static const int maxEntries = 32;
 
-  /// 创建 ZIP 归档（内存）。
-  ///
-  /// [entries] 为文件路径 → 文件内容的映射。
-  /// 返回 ZIP 文件的字节流。
+  final bool _isWindows;
+  final BackupRename _rename;
+
+  static Future<File> _defaultRename(File source, String destination) =>
+      source.rename(destination);
+
+  static String sha256OfBytes(List<int> bytes) =>
+      sha256.convert(bytes).toString();
+
   static List<int> createZip(Map<String, List<int>> entries) {
     final archive = Archive();
     for (final entry in entries.entries) {
@@ -41,68 +39,136 @@ class BackupStorage {
     return ZipEncoder().encode(archive)!;
   }
 
-  /// 解压 ZIP 归档（内存）。
-  ///
-  /// [zipBytes] 为 ZIP 文件的字节流。
-  /// 返回文件路径 → 文件内容的映射。
+  /// Decodes an untrusted archive without writing entry names to disk.
   static Map<String, List<int>> extractZip(List<int> zipBytes) {
-    final archive = ZipDecoder().decodeBytes(zipBytes);
-    final result = <String, List<int>>{};
-    for (final file in archive) {
-      if (!file.isFile) continue;
-      final data = file.content as List<int>;
-      result[file.name] = data;
+    if (zipBytes.length > maxArchiveBytes) {
+      throw const BackupArchiveException(
+        'Archive exceeds compressed size limit',
+      );
     }
-    return result;
+    final Archive archive;
+    try {
+      archive = ZipDecoder().decodeBytes(zipBytes);
+    } catch (error) {
+      throw BackupArchiveException('Invalid ZIP archive', cause: error);
+    }
+    if (archive.length > maxEntries) {
+      throw const BackupArchiveException('Archive contains too many entries');
+    }
+
+    final result = <String, List<int>>{};
+    final caseFoldedNames = <String>{};
+    var totalSize = 0;
+    for (final file in archive) {
+      final name = file.name;
+      _validateEntryPath(name);
+      if (!file.isFile || file.isSymbolicLink) {
+        throw BackupArchiveException('Special ZIP entry is not allowed: $name');
+      }
+      if (!caseFoldedNames.add(name.toLowerCase())) {
+        throw BackupArchiveException('Duplicate ZIP entry: $name');
+      }
+      if (file.size < 0 || file.size > maxEntryBytes) {
+        throw BackupArchiveException('ZIP entry exceeds size limit: $name');
+      }
+      totalSize += file.size;
+      if (totalSize > maxTotalExtractedBytes) {
+        throw const BackupArchiveException(
+          'Archive exceeds extracted size limit',
+        );
+      }
+      final content = file.content;
+      if (content is! List<int> ||
+          content.length != file.size ||
+          content.length > maxEntryBytes) {
+        throw BackupArchiveException('ZIP entry size is invalid: $name');
+      }
+      result[name] = List<int>.unmodifiable(content);
+    }
+    return Map<String, List<int>>.unmodifiable(result);
   }
 
-  /// 将 ZIP 写入临时文件，然后原子替换目标路径。
-  ///
-  /// 如果目标文件已存在，先写入 `.tmp` 后缀，再 `rename` 替换。
-  /// 这样即使写入失败，旧备份也不会被破坏。
+  static void _validateEntryPath(String path) {
+    if (path.isEmpty ||
+        path.contains('\u0000') ||
+        path.startsWith('/') ||
+        path.startsWith('\\') ||
+        RegExp(r'^[A-Za-z]:').hasMatch(path) ||
+        path.contains('\\')) {
+      throw BackupArchiveException('Invalid ZIP entry path: $path');
+    }
+    final parts = path.split('/');
+    if (parts.any((part) => part.isEmpty || part == '.' || part == '..')) {
+      throw BackupArchiveException('Invalid ZIP entry path: $path');
+    }
+  }
+
+  /// Writes in the target directory and safely preserves an existing backup.
   Future<void> writeBackupAtomic({
     required String targetPath,
     required List<int> zipBytes,
   }) async {
-    final tempPath = '$targetPath.tmp';
-    final tempFile = File(tempPath);
+    final target = File(targetPath);
+    final suffix =
+        '${pid}_${DateTime.now().microsecondsSinceEpoch}_${Random.secure().nextInt(1 << 32)}';
+    final temporary = File('$targetPath.tmp.$suffix');
+    final rollback = File('$targetPath.rollback.$suffix');
+    var oldMoved = false;
     try {
-      await tempFile.writeAsBytes(zipBytes, flush: true);
-      // 原子替换：先删除目标（如果存在），再 rename
-      final targetFile = File(targetPath);
-      if (await targetFile.exists()) {
-        await targetFile.delete();
+      await temporary.writeAsBytes(zipBytes, flush: true);
+      if (!await target.exists()) {
+        await _rename(temporary, targetPath);
+        return;
       }
-      await tempFile.rename(targetPath);
-    } catch (e) {
-      // 清理临时文件
-      if (await tempFile.exists()) {
+      if (!_isWindows) {
+        await _rename(temporary, targetPath);
+        return;
+      }
+
+      await _rename(target, rollback.path);
+      oldMoved = true;
+      try {
+        await _rename(temporary, targetPath);
+      } catch (error) {
         try {
-          await tempFile.delete();
+          await _rename(rollback, targetPath);
+          oldMoved = false;
+        } catch (rollbackError) {
+          throw BackupAtomicReplaceException(
+            'Replacement failed and old backup rollback failed',
+            cause: error,
+            rollbackCause: rollbackError,
+          );
+        }
+        rethrow;
+      }
+      await rollback.delete();
+      oldMoved = false;
+    } finally {
+      for (final file in <File>[temporary, if (!oldMoved) rollback]) {
+        try {
+          if (await file.exists()) await file.delete();
         } catch (_) {
-          // 忽略清理失败
+          // Preserve the primary error. A rollback file is retained if needed.
         }
       }
-      rethrow;
     }
   }
 
-  /// 读取备份文件。
   Future<List<int>> readBackup(String path) async {
     final file = File(path);
     if (!await file.exists()) {
       throw FileSystemException('Backup file not found', path);
     }
+    if (await file.length() > maxArchiveBytes) {
+      throw const BackupArchiveException(
+        'Archive exceeds compressed size limit',
+      );
+    }
     return file.readAsBytes();
   }
 
-  /// 将 JSON 编码并转为 UTF-8 字节流。
-  static List<int> encodeJson(Object? data) {
-    return utf8.encode(jsonEncode(data));
-  }
+  static List<int> encodeJson(Object? data) => utf8.encode(jsonEncode(data));
 
-  /// 从 UTF-8 字节流解码 JSON。
-  static dynamic decodeJson(List<int> bytes) {
-    return jsonDecode(utf8.decode(bytes));
-  }
+  static dynamic decodeJson(List<int> bytes) => jsonDecode(utf8.decode(bytes));
 }
