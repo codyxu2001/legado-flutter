@@ -324,11 +324,11 @@ R2 Cronet（待确认书源依赖度，默认退化 dio）、R6 前台服务/保
 - 状态：已确认（C10 实现，低风险）。
 
 ### R41. getSource 返回 map 快照限制 JS 方法调用（E4）
-- 描述：Android `getSource()` 返回 BaseSource 对象，JS 可调用 `source.xxx()` 方法。E4 `getSource()` 返回 JSON map 快照，JS 只能读取字段，不能调用方法。如果书源规则中使用 `source.getHeaderMap()` / `source.evalJS()` / `source.put()` / `source.get()` 等方法调用，E4 无法支持。
-- 影响：使用 source 方法调用的书源规则在 E4 阶段不可用。这些方法在 E5-E7 后由其他 bridge 注入。
+- 描述：Android `getSource()` 返回 BaseSource 对象。Flutter 使用安全冻结快照和逐执行上下文 Proxy；常见 E4 调用 `source.getTag()` 已兼容，其他 source 方法不在本轮扩展。
+- 影响：安全字段和 `source.getTag()` 可用；E5-E7 方法在实现前明确失败。
 - 五平台：五平台
-- 缓解：E5-E7 实现时通过 JS bridge 注入 source 代理对象（host object）；E4 测试覆盖了 getSource 不暴露敏感字段。E4-fix 新增 bookSourceName 字段到快照，使 getSource 包含安全的书源名称。
-- 状态：已确认（E4 实现，E4-fix 更新新增 bookSourceName 字段，低风险，差异记录在 D108/D111）
+- 缓解：Proxy 仅白名单 `getTag`，捕获当前 host channel 并在执行后注销；未知方法明确抛错，测试覆盖敏感字段和跨上下文隔离。
+- 状态：P2 常见调用已关闭；E5-E7 API 仍按计划 pending（差异记录在 D108/D111）
 
 ### R42. getTag fallback 错误（E4-fix 已修复）
 - 描述：E4 原实现中 `getTag()` 的 fallback 顺序错误地使用 `source.bookSourceUrl` 替代 Android 的 `ruleName`，导致当 source 为 null 且 ruleName 非空时行为与 Android 不一致。

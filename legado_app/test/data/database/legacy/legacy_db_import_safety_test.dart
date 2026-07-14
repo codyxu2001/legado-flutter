@@ -378,6 +378,164 @@ void main() {
       expect(progress.data['chapter_url'], 'chapter-0');
     });
 
+    test('reading progress uses chapters when total count is zero', () async {
+      final fixture = buildLegacyFixture(
+        tableData: {
+          'books': [
+            _bookRow(lastReadTime: 1000, chapterIndex: 9, totalChapterNum: 0),
+          ],
+          'chapters': [_chapterRow(), _chapterRow(index: 2, url: 'chapter-2')],
+        },
+      );
+      addTearDown(fixture.dispose);
+
+      final report = await LegacyDbImporter(
+        targetDb,
+      ).import(LegacyDbImportOptions(sourcePath: fixture.path));
+
+      final progress = await _single(
+        targetDb,
+        'reading_progress',
+        'book_url',
+        'book-1',
+      );
+      expect(progress.data['chapter_index'], 2);
+      expect(progress.data['chapter_url'], 'chapter-2');
+      expect(
+        _progressWarnings(
+          report,
+        ).any((warning) => warning.contains('actual chapter index set')),
+        isTrue,
+      );
+    });
+
+    test(
+      'reading progress prefers actual count below metadata count',
+      () async {
+        final fixture = buildLegacyFixture(
+          tableData: {
+            'books': [
+              _bookRow(lastReadTime: 1000, chapterIndex: 4, totalChapterNum: 5),
+            ],
+            'chapters': [
+              _chapterRow(),
+              _chapterRow(index: 1, url: 'chapter-1'),
+            ],
+          },
+        );
+        addTearDown(fixture.dispose);
+
+        await LegacyDbImporter(
+          targetDb,
+        ).import(LegacyDbImportOptions(sourcePath: fixture.path));
+
+        final progress = await _single(
+          targetDb,
+          'reading_progress',
+          'book_url',
+          'book-1',
+        );
+        expect(progress.data['chapter_index'], 1);
+        expect(progress.data['chapter_url'], 'chapter-1');
+      },
+    );
+
+    test(
+      'reading progress can recover beyond stale low metadata count',
+      () async {
+        final fixture = buildLegacyFixture(
+          tableData: {
+            'books': [
+              _bookRow(lastReadTime: 1000, chapterIndex: 2, totalChapterNum: 1),
+            ],
+            'chapters': [
+              _chapterRow(),
+              _chapterRow(index: 1, url: 'chapter-1'),
+              _chapterRow(index: 2, url: 'chapter-2'),
+            ],
+          },
+        );
+        addTearDown(fixture.dispose);
+
+        await LegacyDbImporter(
+          targetDb,
+        ).import(LegacyDbImportOptions(sourcePath: fixture.path));
+
+        final progress = await _single(
+          targetDb,
+          'reading_progress',
+          'book_url',
+          'book-1',
+        );
+        expect(progress.data['chapter_index'], 2);
+        expect(progress.data['chapter_url'], 'chapter-2');
+      },
+    );
+
+    test('reading progress resolves gaps to a preceding chapter', () async {
+      final fixture = buildLegacyFixture(
+        tableData: {
+          'books': [
+            _bookRow(lastReadTime: 1000, chapterIndex: 1, totalChapterNum: 2),
+          ],
+          'chapters': [_chapterRow(), _chapterRow(index: 2, url: 'chapter-2')],
+        },
+      );
+      addTearDown(fixture.dispose);
+
+      final report = await LegacyDbImporter(
+        targetDb,
+      ).import(LegacyDbImportOptions(sourcePath: fixture.path));
+
+      final progress = await _single(
+        targetDb,
+        'reading_progress',
+        'book_url',
+        'book-1',
+      );
+      expect(progress.data['chapter_index'], 0);
+      expect(progress.data['chapter_url'], 'chapter-0');
+      expect(
+        _progressWarnings(report).any(
+          (warning) => warning.contains('corrected to recoverable index 0'),
+        ),
+        isTrue,
+      );
+    });
+
+    test(
+      'reading progress never fabricates URL for an empty chapter table',
+      () async {
+        final fixture = buildLegacyFixture(
+          tableData: {
+            'books': [
+              _bookRow(lastReadTime: 1000, chapterIndex: 9, totalChapterNum: 0),
+            ],
+          },
+        );
+        addTearDown(fixture.dispose);
+
+        final report = await LegacyDbImporter(
+          targetDb,
+        ).import(LegacyDbImportOptions(sourcePath: fixture.path));
+
+        final progress = await _single(
+          targetDb,
+          'reading_progress',
+          'book_url',
+          'book-1',
+        );
+        expect(progress.data['chapter_index'], 0);
+        expect(progress.data['chapter_url'], isNull);
+        expect(
+          _progressWarnings(report).any(
+            (warning) => warning.contains('without a fabricated chapter_url'),
+          ),
+          isTrue,
+        );
+      },
+    );
+
     test('imports core tables from the real Room v89 schema', () async {
       final fixture = buildRoomV89Fixture(
         tableData: {
@@ -559,6 +717,93 @@ void main() {
         'target-search',
       );
     });
+
+    test('cache and readRecord use conservative conflict handling', () async {
+      final fixture = buildLegacyFixture(
+        tableData: {
+          'caches': [
+            {'key': 'cache-1', 'value': 'legacy-cache', 'deadline': 9000},
+          ],
+          'readRecord': [
+            {
+              'deviceId': 'device-1',
+              'bookName': 'Legacy Book',
+              'readTime': 9000,
+              'lastRead': 9000,
+            },
+          ],
+        },
+      );
+      addTearDown(fixture.dispose);
+      final importer = LegacyDbImporter(targetDb);
+
+      await importer.import(LegacyDbImportOptions(sourcePath: fixture.path));
+      expect(
+        (await _single(
+          targetDb,
+          'cache_entries',
+          'key',
+          'cache-1',
+        )).data['value'],
+        'legacy-cache',
+      );
+      expect(
+        (await _single(
+          targetDb,
+          'readRecord',
+          'device_id',
+          'device-1',
+        )).data['read_time'],
+        9000,
+      );
+
+      await targetDb.customStatement(
+        "UPDATE cache_entries SET value = 'target-cache', deadline = 1 "
+        "WHERE key = 'cache-1'",
+      );
+      await targetDb.customStatement(
+        'UPDATE readRecord SET read_time = 1, last_read = 1 '
+        "WHERE device_id = 'device-1' AND book_name = 'Legacy Book'",
+      );
+
+      final conflictReport = await importer.import(
+        LegacyDbImportOptions(sourcePath: fixture.path),
+      );
+      await importer.import(LegacyDbImportOptions(sourcePath: fixture.path));
+
+      expect(await _count(targetDb, 'cache_entries'), 1);
+      expect(await _count(targetDb, 'readRecord'), 1);
+      expect(
+        (await _single(
+          targetDb,
+          'cache_entries',
+          'key',
+          'cache-1',
+        )).data['value'],
+        'target-cache',
+      );
+      expect(
+        (await _single(
+          targetDb,
+          'readRecord',
+          'device_id',
+          'device-1',
+        )).data['read_time'],
+        1,
+      );
+      for (final table in const ['caches', 'readRecord']) {
+        final result = conflictReport.tableResults.singleWhere(
+          (value) => value.legacyTable == table,
+        );
+        expect(result.rowsSkipped, 1);
+        expect(
+          result.fieldLosses.any(
+            (warning) => warning.contains('target conflict preserved'),
+          ),
+          isTrue,
+        );
+      }
+    });
   });
 }
 
@@ -568,6 +813,11 @@ Future<int> _count(AppDatabase db, String table) async {
       .getSingle();
   return row.data['c']! as int;
 }
+
+List<String> _progressWarnings(LegacyDbImportReport report) => report
+    .derivedResults
+    .singleWhere((result) => result.stepName == 'derive_reading_progress')
+    .warnings;
 
 Future<QueryRow> _single(
   AppDatabase db,

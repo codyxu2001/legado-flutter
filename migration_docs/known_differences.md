@@ -747,6 +747,13 @@ D01 Cronet、D02 Firebase 桌面、D03 QS 磁贴、D04 S Pen、D05 电池白名�
 - 降级/替代方案：无（安全要求）。
 - 状态：已确认（C9-fix 实现）。
 
+### [D96a] caches/readRecord 无可靠冲突新旧时间
+- 差异点：Android `Cache.deadline` 表示缓存过期时间，`ReadRecord.readTime` 表示累计阅读时长；两者都不是记录修改时间，DAO 也未提供可靠 updatedAt。
+- 影响平台：五平台（仅旧库导入）。
+- 影响：目标库已存在相同主键时无法安全判断 legacy 与目标哪个更新。
+- 降级/替代方案：默认保留目标已有记录，仅在目标为空时导入 legacy；每个冲突写入导入报告 warning，重复导入保持幂等。
+- 状态：已确认（P2 修复）。
+
 ## C9-fix2 差异：全表幂等性与导入计划一致性
 
 ### [D97] replace_rules 内容指纹幂等性（C9-fix2）
@@ -837,11 +844,11 @@ D01 Cronet、D02 Firebase 桌面、D03 QS 磁贴、D04 S Pen、D05 电池白名�
 - 状态：已确认（E4 复核）
 
 ### [D108] getSource 返回 map 快照而非可调用对象（E4）
-- 差异点：Android `JsExtensions.getSource()` 返回 `BaseSource?` 对象，JS 可调用 `source.xxx()` 方法（如 `source.getTag()` / `source.getHeaderMap()` / `source.evalJS()`）。Flutter flutter_js 不能把 Dart 对象暴露给 JS，E4 `getSource()` 返回 JSON-serializable map 快照（包含 bookSourceUrl / bookSourceName / tag / key 四个字段），JS 只能读取字段，不能调用方法。
+- 差异点：Android `JsExtensions.getSource()` 返回可变 `BaseSource` 对象。Flutter 保留 JSON-safe 冻结快照（bookSourceUrl / bookSourceName / tag / key），并在 QuickJS 中套安全 Proxy；本轮仅兼容 E4 已确认的 `source.getTag()`，其结果与 `java.getTag()` 一致。
 - 影响平台：五平台
-- 影响：JS 中 `source.getHeaderMap()` / `source.evalJS()` / `source.put()` / `source.get()` 等方法调用不可用。这些方法在 E5-E7 后由其他 bridge 注入（如 `java` 对象 / `cache` 对象）。
-- 降级/替代方案：E5-E7 实现时，通过 JS bridge 注入 `source` 对象的代理（host object），支持方法调用。
-- 状态：已确认（E4 实现，E4-fix 更新：新增 bookSourceName 字段）
+- 影响：`source.getTag()` 和安全字段读取已兼容；`source.getHeaderMap()` / `source.evalJS()` / `source.put()` / `source.get()` 等 E5-E7 方法仍明确抛出 not implemented，不返回假值。
+- 降级/替代方案：后续 E5-E7 只能在各自 batch 中显式扩展 Proxy 白名单；不得暴露 header、cookie、密码、登录脚本或真实 Dart 对象。
+- 状态：部分关闭（P2 已兼容 getTag；E5-E7 方法仍按范围 pending）
 
 ### [D109] getTag fallback 对齐 Android ruleName（E4-fix 已修复）
 - 差异点：Android `AnalyzeRule.getTag()` 返回 `source?.getTag() ?: ruleName`。其中 `source.getTag()` 返回 `bookSourceName`（BookSource.getTag()）或 `sourceName`（RssSource.getTag()）。

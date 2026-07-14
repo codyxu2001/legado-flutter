@@ -90,6 +90,60 @@ void main() {
       expect(engine.scripts, <String>[r'''"escaped \" }} quote"''']);
     });
 
+    test('regex literal containing closing delimiters stays intact', () async {
+      final engine = _RecordingScriptEngine();
+      await _rule(engine).getString(r'{{/}}/.test("}}")}}');
+      expect(engine.scripts, <String>[r'/}}/.test("}}")']);
+    });
+
+    test('regex literal handles escaped slash', () async {
+      final engine = _RecordingScriptEngine();
+      await _rule(engine).getString(r'{{/a\/b/.test("a/b")}}');
+      expect(engine.scripts, <String>[r'/a\/b/.test("a/b")']);
+    });
+
+    test('regex literal handles slash and brace in character class', () async {
+      final engine = _RecordingScriptEngine();
+      await _rule(engine).getString(r'{{/[}/]/.test("}")}}');
+      expect(engine.scripts, <String>[r'/[}/]/.test("}")']);
+    });
+
+    test('regex literal handles braces and flags', () async {
+      final engine = _RecordingScriptEngine();
+      await _rule(engine).getString(r'{{/\{\{.*?\}\}/g.test("{{x}}")}}');
+      expect(engine.scripts, <String>[r'/\{\{.*?\}\}/g.test("{{x}}")']);
+    });
+
+    test('regex literal consumes all supported flags', () async {
+      final engine = _RecordingScriptEngine();
+      await _rule(engine).getString(r'{{/value/gimsuy.source}}');
+      expect(engine.scripts, <String>[r'/value/gimsuy.source']);
+    });
+
+    test('comment markers inside regex do not start comments', () async {
+      final engine = _RecordingScriptEngine();
+      await _rule(engine).getString(r'{{/\/\/|\/\*/.source + "}}"}}');
+      expect(engine.scripts, <String>[r'/\/\/|\/\*/.source + "}}"']);
+    });
+
+    test('division expression is not treated as regex', () async {
+      final engine = _RecordingScriptEngine();
+      await _rule(engine).getString('{{a / b + 1}}');
+      expect(engine.scripts, <String>['a / b + 1']);
+    });
+
+    test('ordinary JavaScript can follow a regex literal', () async {
+      final engine = _RecordingScriptEngine();
+      await _rule(engine).getString('{{const r = /a/i; r.test("A")}}');
+      expect(engine.scripts, <String>['const r = /a/i; r.test("A")']);
+    });
+
+    test('multiple regex-bearing inline blocks remain separate', () async {
+      final engine = _RecordingScriptEngine();
+      await _rule(engine).getString('{{/first/.source}}-{{/second/g.source}}');
+      expect(engine.scripts, <String>['/second/g.source', '/first/.source']);
+    });
+
     test('multiple blocks execute in Android right-to-left order', () async {
       final engine = _RecordingScriptEngine();
       final result = await _rule(engine).getString('{{first}}{{second}}');

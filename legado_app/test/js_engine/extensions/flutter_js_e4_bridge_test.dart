@@ -35,6 +35,7 @@ void main() {
           'https://books.example/source',
         );
         expect(await rule.evalJS('source.bookSourceName'), 'Example Source');
+        expect(await rule.evalJS('source.getTag()'), 'Example Source');
         expect(await rule.evalJS('java.getTag()'), 'Example Source');
         expect(
           await rule.evalJS('java.getSource().bookSourceUrl'),
@@ -55,11 +56,27 @@ void main() {
           await rule.evalJS('Object.keys(source).sort().join(",")'),
           'bookSourceName,bookSourceUrl,key,tag',
         );
+        expect(
+          await rule.evalJS(
+            '["header", "cookie", "password", "loginUrl", "loginJs"]'
+            '.some((key) => Object.prototype.hasOwnProperty.call(source, key))'
+            ' ? "sensitive" : "safe"',
+          ),
+          'safe',
+        );
       },
     );
 
     test('unimplemented java methods fail explicitly', () async {
-      final rule = AnalyzeRule(AnalyzeRuleContext(scriptEngine: engine));
+      final rule = AnalyzeRule(
+        AnalyzeRuleContext(
+          source: const SimpleAnalyzeRuleSource(
+            bookSourceUrl: 'https://safe.example',
+            bookSourceName: 'Safe Source',
+          ),
+          scriptEngine: engine,
+        ),
+      );
 
       await expectLater(
         rule.evalJS('java.ajax("https://example.com")'),
@@ -75,6 +92,16 @@ void main() {
                 'message',
                 contains('java.ajax is not implemented'),
               ),
+        ),
+      );
+      await expectLater(
+        rule.evalJS('source.getHeaderMap()'),
+        throwsA(
+          isA<AnalyzeRuleException>().having(
+            (error) => error.message,
+            'message',
+            contains('source.getHeaderMap is not implemented'),
+          ),
         ),
       );
     });
@@ -101,11 +128,25 @@ void main() {
 
       expect(await first.evalJS('java.getTag()'), 'First');
       expect(
-        await first.evalJS('globalThis.previousJava = java; "saved"'),
+        await first.evalJS(
+          'globalThis.previousJava = java; '
+          'globalThis.previousSource = source; "saved"',
+        ),
         'saved',
       );
       await expectLater(
         second.evalJS('previousJava.getTag()'),
+        throwsA(
+          isA<AnalyzeRuleException>().having(
+            (error) => error.code,
+            'code',
+            AnalyzeRuleErrorCode.scriptError,
+          ),
+        ),
+      );
+      expect(await second.evalJS('source.getTag()'), 'Second');
+      await expectLater(
+        second.evalJS('previousSource.getTag()'),
         throwsA(
           isA<AnalyzeRuleException>().having(
             (error) => error.code,

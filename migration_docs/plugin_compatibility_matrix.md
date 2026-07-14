@@ -30,6 +30,23 @@
 | (自研 bridge) JS 引擎 | ✅ | ✅ | ✅ | ✅ | ✅ | 各平台原生 JS 运行时 fallback | A:QuickJS/JVM; i/m:JavaScriptCore; W:QuickJS; L:QuickJS。统一 MC+EC |
 | (备选) WebView JS | ✅ | ✅ | ✅ | ✅ | ✅ | 仅 WebView 场景 | 性能差，桥复杂 |
 
+### P2 四平台插件 smoke 准备（2026/07/14）
+
+可执行入口：`integration_test/platform_plugin_smoke_test.dart`。该入口真实执行：
+
+1. `flutter_js` production/auto runtime 创建及 `6 * 7 = 42`。
+2. `shared_preferences` 写入、读取、删除 round trip。
+3. `flutter_secure_storage` 写入、读取、删除 round trip。
+
+| 平台 | 注册/配置静态检查 | 实测状态 | 执行命令 | 额外验收点 |
+|---|---|---|---|---|
+| Android | 三类插件均在 GeneratedPluginRegistrant | pending | `flutter test integration_test/platform_plugin_smoke_test.dart -d <android-device-id>` | release ABI、EncryptedSharedPreferences、应用重启后读取 |
+| iOS | 三类插件均在 GeneratedPluginRegistrant | pending | `flutter test integration_test/platform_plugin_smoke_test.dart -d <ios-device-id>` | 真机签名、Keychain entitlement、冷启动读取 |
+| macOS | 三类插件均在 GeneratedPluginRegistrant.swift；Debug/Release 已按锁定插件要求配置 keychain-access-groups | pending | `flutter test integration_test/platform_plugin_smoke_test.dart -d macos` | sandbox/Keychain 实际授权、universal architecture |
+| Windows | flutter_js/SecureStorage 有原生注册；SharedPreferences 使用 federated Dart 实现 | pending | `flutter test integration_test/platform_plugin_smoke_test.dart -d windows` | x64/arm64 DLL 打包、DPAPI、安装包环境读取 |
+
+当前 Linux 的 QuickJS 测试结果不得替代以上四个平台。只有在对应目标平台执行入口并保存日志后，才能把该平台从 `pending` 改为 verified。
+
 > **JS 引擎决策（最大阻塞点）**：
 > - 首选 flutter_js 全平台；若桌面实测不支持，则自研 `script_engine` plugin：移动端 flutter_js、桌面各平台原生 JS（JavaScriptCore on macOS/iOS、QuickJS/V8 on Windows/Linux），经统一 Dart 接口 + MethodChannel 调用。
 > - 无论选型，`JsExtensions` 宿主 API 必须 Dart 侧重写并一比一注入 JS（请求/加解密/cookie/html/json/regex/源操作/文件/缓存/base64/编码）。

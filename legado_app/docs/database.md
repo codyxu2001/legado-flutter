@@ -285,7 +285,7 @@ C9 实现可测试的 LegacyDbImporter，从旧 Room v89 SQLite 数据库读取�
 - `lib/data/database/legacy/legacy_db_import_exception.dart`：异常类型
 
 ### 导入流程
-1. 检查文件存在 → 以只读模式打开（`PRAGMA query_only = 1` fallback）
+1. 检查文件和活动 sidecar → 以 `mode=ro`、`OpenMode.readOnly` 打开；`PRAGMA query_only = 1` 仅作附加保护
 2. 检查 `PRAGMA user_version = 89` → 不匹配则抛 `LegacyDbVersionMismatchException`
 3. 调用 `validateLegacySchema()` → diff errors 非空则拒绝导入
 4. 遍历 `legacyRoomSchema`，按 scope 分类处理
@@ -300,10 +300,10 @@ C9 实现可测试的 LegacyDbImporter，从旧 Room v89 SQLite 数据库读取�
 - 表名映射: chapters→book_chapters, search_keywords→search_history, caches→cache_entries
 
 ### 幂等性策略
-- cookies/books/book_sources/book_groups/search_keywords/readRecord/caches/txtTocRules/searchBooks: INSERT OR REPLACE
-- chapters/book_chapter_contents: ON CONFLICT DO UPDATE
-- bookmarks: pre-check `(book_url, chapter_index, position)` skip
-- replace_rules: INSERT OR IGNORE
+- 有可靠业务时间的表按逐字段时间保护更新
+- 无可靠修改时间的表保留目标已有行并记录冲突
+- bookmarks 使用 legacy `time` 映射的 `created_at` 作为稳定身份
+- replace_rules 使用不含 legacy id 的业务内容指纹保持幂等
 
 ### 安全性
 - 不修改源数据库（只读打开 + mtime 校验）
@@ -336,8 +336,8 @@ C9-fix 修复了 C9 初版的安全问题，移除了所有 `INSERT OR REPLACE` 
 | cookies | PK(url) | ON CONFLICT DO UPDATE (COALESCE) |
 | replace_rules | (无自然唯一键) | 内容指纹预检查 skip (C9-fix2) |
 | txtTocRules | PK(id) | ON CONFLICT DO UPDATE (COALESCE) |
-| readRecord | PK(device_id, book_name) | ON CONFLICT DO UPDATE (COALESCE) |
-| cache_entries | PK(key) | ON CONFLICT DO UPDATE (COALESCE) |
+| readRecord | PK(device_id, book_name) | DO NOTHING；readTime 是累计时长而非 updatedAt，保留目标并告警 |
+| cache_entries | PK(key) | DO NOTHING；deadline 是过期时间而非 updatedAt，保留目标并告警 |
 
 ### 显式导入计划
 C9-fix 新增 `legacy_import_plan.dart`，定义显式导入顺序：
@@ -384,6 +384,5 @@ C9-fix 新增 `legacy_import_plan.dart`，定义显式导入顺序：
 ### 派生步骤顺序
 1. derive_book_group_members (depends on: books, book_groups)
 2. derive_reading_progress (depends on: books, chapters)
-
 
 

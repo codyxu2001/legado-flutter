@@ -1135,13 +1135,73 @@ class LegacyDbImporter {
               '$rawChapterIndex; clamped to 0',
             );
           }
-          if (totalChapterNum > 0 && chapterIndex >= totalChapterNum) {
-            final clamped = totalChapterNum - 1;
+
+          final actualChapters = await _targetDb
+              .customSelect(
+                'SELECT chapter_index, chapter_url FROM book_chapters '
+                'WHERE book_url = ? ORDER BY chapter_index',
+                variables: <Variable<Object>>[Variable<String>(bookUrl)],
+              )
+              .get();
+          String? chapterUrl;
+          if (actualChapters.isNotEmpty) {
+            if (totalChapterNum <= 0 ||
+                totalChapterNum != actualChapters.length) {
+              warnings.add(
+                'Book "$bookUrl" totalChapterNum=$totalChapterNum differs '
+                'from ${actualChapters.length} imported chapters; using the '
+                'actual chapter index set as the safe boundary',
+              );
+            }
+
+            QueryRow? selectedChapter;
+            for (final chapter in actualChapters) {
+              final actualIndex = chapter.data['chapter_index'] as int;
+              if (actualIndex == chapterIndex) {
+                selectedChapter = chapter;
+                break;
+              }
+              if (actualIndex <= chapterIndex) {
+                selectedChapter = chapter;
+              }
+            }
+            selectedChapter ??= actualChapters.first;
+            final recoveredIndex = selectedChapter.data['chapter_index'] as int;
+            if (recoveredIndex != chapterIndex) {
+              warnings.add(
+                'Book "$bookUrl" chapter index $chapterIndex is not present '
+                'in book_chapters; corrected to recoverable index '
+                '$recoveredIndex (clamped to $recoveredIndex)',
+              );
+              chapterIndex = recoveredIndex;
+            }
+            chapterUrl = selectedChapter.data['chapter_url'] as String?;
+          } else {
+            final fallbackIndex = totalChapterNum <= 0
+                ? 0
+                : chapterIndex >= totalChapterNum
+                ? totalChapterNum - 1
+                : chapterIndex;
+            if (fallbackIndex != chapterIndex) {
+              warnings.add(
+                'Book "$bookUrl" has no imported chapters; clamped chapter '
+                'index $chapterIndex to metadata boundary $fallbackIndex',
+              );
+              chapterIndex = fallbackIndex;
+            }
             warnings.add(
-              'Book "$bookUrl" has chapter index $chapterIndex >= '
-              'total $totalChapterNum; clamped to $clamped',
+              'Book "$bookUrl" has no imported chapters; progress kept '
+              'without a fabricated chapter_url',
             );
-            chapterIndex = clamped;
+          }
+
+          if (totalChapterNum > 0 &&
+              actualChapters.isEmpty &&
+              rawChapterIndex >= totalChapterNum) {
+            warnings.add(
+              'Book "$bookUrl" chapter index $rawChapterIndex exceeds '
+              'totalChapterNum=$totalChapterNum',
+            );
           }
 
           final position = rawPosition < 0 ? 0 : rawPosition;
@@ -1152,19 +1212,6 @@ class LegacyDbImporter {
             );
           }
 
-          final chapter = await _targetDb
-              .customSelect(
-                'SELECT chapter_url FROM book_chapters '
-                'WHERE book_url = ? AND chapter_index = ? LIMIT 1',
-                variables: <Variable<Object>>[
-                  Variable<String>(bookUrl),
-                  Variable<int>(chapterIndex),
-                ],
-              )
-              .get();
-          final chapterUrl = chapter.isEmpty
-              ? null
-              : chapter.first.data['chapter_url'] as String?;
           if (chapterUrl == null || chapterUrl.isEmpty) {
             warnings.add(
               'Book "$bookUrl" chapter index $chapterIndex has no matching '
@@ -1617,25 +1664,19 @@ class LegacyDbImporter {
 
     if (legacyTable.name == 'caches') {
       return const _UpsertStrategy(
-        kind: _UpsertKind.insertOnConflictUpdate,
-        conflictColumns: <String>['key'],
-        updateColumns: <String>['value', 'deadline'],
-        updateWhere:
-            'COALESCE(excluded.deadline, 0) > '
-            'COALESCE(cache_entries.deadline, 0)',
-        note: 'update only when legacy cache deadline is newer',
+        kind: _UpsertKind.insertOnConflictDoNothing,
+        note:
+            'cache deadline is expiry, not modification time; preserve target '
+            'and report conflicts',
       );
     }
 
     if (legacyTable.name == 'readRecord') {
       return const _UpsertStrategy(
-        kind: _UpsertKind.insertOnConflictUpdate,
-        conflictColumns: <String>['device_id', 'book_name'],
-        updateColumns: <String>['read_time', 'last_read'],
-        updateWhere:
-            'COALESCE(excluded.read_time, 0) > '
-            'COALESCE(read_records.read_time, 0)',
-        note: 'update only when legacy read_time is newer',
+        kind: _UpsertKind.insertOnConflictDoNothing,
+        note:
+            'readTime is accumulated duration, not modification time; '
+            'preserve target and report conflicts',
       );
     }
 

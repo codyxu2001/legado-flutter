@@ -95,6 +95,11 @@ class FlutterJsScriptEngine implements ScriptEngine {
           _bindToContext(entry.key, entry.value);
         }
       }
+      if (hostBridge != null &&
+          bindings?['source'] is Map &&
+          hostBridge.methodNames.contains('getTag')) {
+        _installSafeSourceWrapper();
+      }
 
       final JsEvalResult result;
       if (timeout != null) {
@@ -218,6 +223,44 @@ class FlutterJsScriptEngine implements ScriptEngine {
       );
     }
     return channelName;
+  }
+
+  void _installSafeSourceWrapper() {
+    const bootstrap = r'''
+(() => {
+  const snapshot = globalThis.source;
+  if (!snapshot || typeof snapshot !== 'object') return;
+  const capturedGetTag = globalThis.java.getTag;
+  const safeSnapshot = Object.freeze({ ...snapshot });
+  const methods = Object.freeze({
+    getTag: (...args) => capturedGetTag(...args),
+  });
+  globalThis.source = new Proxy(safeSnapshot, {
+    get(target, property, receiver) {
+      if (Reflect.has(target, property)) {
+        return Reflect.get(target, property, receiver);
+      }
+      if (Object.prototype.hasOwnProperty.call(methods, property)) {
+        return methods[property];
+      }
+      if (typeof property !== 'string' ||
+          property === 'then' || property === 'toJSON') {
+        return undefined;
+      }
+      return () => {
+        throw new Error(`source.${property} is not implemented`);
+      };
+    },
+  });
+})();
+''';
+    final result = _runtime.evaluate(bootstrap);
+    if (result.isError) {
+      throw ScriptEngineException(
+        'Failed to install safe source wrapper: ${result.stringResult}',
+        code: ScriptErrorCode.runtime,
+      );
+    }
   }
 
   void _removeHostBridge(String channelName) {
