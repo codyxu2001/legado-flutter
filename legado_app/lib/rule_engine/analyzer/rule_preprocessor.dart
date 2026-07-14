@@ -123,6 +123,7 @@ int _scanInlineJsEnd(String input, int start) {
   final brackets = <_BracketFrame>[];
   var quote = 0;
   var comment = 0;
+  var expectsOperand = true;
   var i = start + 2;
   while (i < input.length) {
     final current = input.codeUnitAt(i);
@@ -146,7 +147,10 @@ int _scanInlineJsEnd(String input, int start) {
       if (current == 0x5c) {
         i += 2;
       } else {
-        if (current == quote) quote = 0;
+        if (current == quote) {
+          quote = 0;
+          expectsOperand = false;
+        }
         i++;
       }
       continue;
@@ -156,10 +160,12 @@ int _scanInlineJsEnd(String input, int start) {
         i += 2;
       } else if (current == 0x60) {
         quote = 0;
+        expectsOperand = false;
         i++;
       } else if (current == 0x24 && next == 0x7b) {
         brackets.add(const _BracketFrame(0x7d, resumeTemplate: true));
         quote = 0;
+        expectsOperand = true;
         i += 2;
       } else {
         i++;
@@ -177,6 +183,11 @@ int _scanInlineJsEnd(String input, int start) {
       i += 2;
       continue;
     }
+    if (current == 0x2f && expectsOperand) {
+      i = _scanRegexLiteralEnd(input, i);
+      expectsOperand = false;
+      continue;
+    }
     if (current == 0x27 || current == 0x22 || current == 0x60) {
       quote = current;
       i++;
@@ -187,13 +198,49 @@ int _scanInlineJsEnd(String input, int start) {
     }
     if (current == 0x28) {
       brackets.add(const _BracketFrame(0x29));
+      expectsOperand = true;
     } else if (current == 0x5b) {
       brackets.add(const _BracketFrame(0x5d));
+      expectsOperand = true;
     } else if (current == 0x7b) {
       brackets.add(const _BracketFrame(0x7d));
+      expectsOperand = true;
     } else if (brackets.isNotEmpty && current == brackets.last.closing) {
       final frame = brackets.removeLast();
-      if (frame.resumeTemplate) quote = 0x60;
+      if (frame.resumeTemplate) {
+        quote = 0x60;
+      } else {
+        expectsOperand = false;
+      }
+    } else if (_isJsWhitespace(current)) {
+      // Whitespace does not change whether slash starts a regex or division.
+    } else if (_isJsIdentifierStart(current)) {
+      final identifierStart = i;
+      i++;
+      while (i < input.length && _isJsIdentifierPart(input.codeUnitAt(i))) {
+        i++;
+      }
+      final identifier = input.substring(identifierStart, i);
+      expectsOperand = _regexCanFollowKeyword(identifier);
+      continue;
+    } else if (_isJsDigit(current)) {
+      i++;
+      while (i < input.length) {
+        final unit = input.codeUnitAt(i);
+        if (!_isJsIdentifierPart(unit) && unit != 0x2e) break;
+        i++;
+      }
+      expectsOperand = false;
+      continue;
+    } else if (current == 0x2b && next == 0x2b ||
+        current == 0x2d && next == 0x2d) {
+      expectsOperand = false;
+      i += 2;
+      continue;
+    } else if (_jsOperatorOrSeparator(current)) {
+      expectsOperand = true;
+    } else {
+      expectsOperand = false;
     }
     i++;
   }
@@ -204,6 +251,91 @@ int _scanInlineJsEnd(String input, int start) {
     rule: input.substring(start),
   );
 }
+
+int _scanRegexLiteralEnd(String input, int start) {
+  var escaped = false;
+  var inCharacterClass = false;
+  var i = start + 1;
+  while (i < input.length) {
+    final current = input.codeUnitAt(i);
+    if (escaped) {
+      escaped = false;
+    } else if (current == 0x5c) {
+      escaped = true;
+    } else if (current == 0x5b) {
+      inCharacterClass = true;
+    } else if (current == 0x5d && inCharacterClass) {
+      inCharacterClass = false;
+    } else if (current == 0x2f && !inCharacterClass) {
+      i++;
+      while (i < input.length && _isJsRegexFlag(input.codeUnitAt(i))) {
+        i++;
+      }
+      return i;
+    } else if (current == 0x0a || current == 0x0d) {
+      break;
+    }
+    i++;
+  }
+  throw AnalyzeRuleException(
+    '未闭合的 JavaScript 正则字面量',
+    code: AnalyzeRuleErrorCode.invalidRule,
+    stage: AnalyzeRuleStage.preprocess,
+    rule: input.substring(start),
+  );
+}
+
+bool _regexCanFollowKeyword(String identifier) => const <String>{
+  'await',
+  'case',
+  'delete',
+  'else',
+  'in',
+  'instanceof',
+  'new',
+  'return',
+  'throw',
+  'typeof',
+  'void',
+  'yield',
+}.contains(identifier);
+
+bool _isJsWhitespace(int unit) =>
+    unit == 0x20 || unit == 0x09 || unit == 0x0a || unit == 0x0d;
+
+bool _isJsDigit(int unit) => unit >= 0x30 && unit <= 0x39;
+
+bool _isJsIdentifierStart(int unit) =>
+    unit == 0x24 ||
+    unit == 0x5f ||
+    unit >= 0x41 && unit <= 0x5a ||
+    unit >= 0x61 && unit <= 0x7a;
+
+bool _isJsIdentifierPart(int unit) =>
+    _isJsIdentifierStart(unit) || _isJsDigit(unit);
+
+bool _isJsRegexFlag(int unit) =>
+    const <int>{0x64, 0x67, 0x69, 0x6d, 0x73, 0x75, 0x76, 0x79}.contains(unit);
+
+bool _jsOperatorOrSeparator(int unit) => const <int>{
+  0x21,
+  0x25,
+  0x26,
+  0x2a,
+  0x2b,
+  0x2c,
+  0x2d,
+  0x2f,
+  0x3a,
+  0x3b,
+  0x3c,
+  0x3d,
+  0x3e,
+  0x3f,
+  0x5e,
+  0x7c,
+  0x7e,
+}.contains(unit);
 
 int _scanBalancedJsonObject(String input, int start) {
   var depth = 0;
