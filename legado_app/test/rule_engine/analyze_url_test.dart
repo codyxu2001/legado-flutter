@@ -328,31 +328,31 @@ void main() {
     });
   });
 
-  group('AnalyzeUrl - JS stub', () {
-    test('@js: 块不执行（保留原字符串）', () {
-      // D6 stub: JS 不执行，URL 保留
-      final result = AnalyzeUrl(
-        'http://example.com/@js:java.get("http://other.com")',
-      ).parse();
-      // JS 不执行，URL 原样（但会被当作 URL 处理）
-      expect(result.url, contains('example.com'));
+  group('AnalyzeUrl - JavaScript requires evaluator', () {
+    test('@js: does not silently use the old stub', () {
+      expect(
+        () => AnalyzeUrl(
+          'http://example.com/@js:java.get("http://other.com")',
+        ).parse(),
+        throwsStateError,
+      );
     });
 
-    test('<js></js> 块不执行', () {
-      final result = AnalyzeUrl(
-        'http://example.com/search<js>java.baseUrl</js>',
-      ).parse();
-      // JS 不执行，保留原字符串
-      expect(result.url, contains('example.com'));
+    test('<js></js> does not silently use the old stub', () {
+      expect(
+        () => AnalyzeUrl(
+          'http://example.com/search<js>java.baseUrl</js>',
+        ).parse(),
+        throwsStateError,
+      );
     });
 
-    test('{{js}} 块不执行', () {
-      final result = AnalyzeUrl(
-        'http://example.com/{{java.key}}',
-        key: 'test',
-      ).parse();
-      // JS 不执行，{{...}} 保留
-      expect(result.url, contains('{{'));
+    test('{{js}} does not silently use the old stub', () {
+      expect(
+        () =>
+            AnalyzeUrl('http://example.com/{{java.key}}', key: 'test').parse(),
+        throwsStateError,
+      );
     });
   });
 

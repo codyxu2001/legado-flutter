@@ -15,7 +15,9 @@ class RetryInterceptor extends Interceptor {
   @override
   void onError(DioException err, ErrorInterceptorHandler handler) {
     final retries = err.requestOptions.extra['retryCount'] as int? ?? 0;
-    if (retries < maxRetries && _isRetryable(err)) {
+    final requestLimit =
+        err.requestOptions.extra['maxRetries'] as int? ?? maxRetries;
+    if (retries < requestLimit && _isRetryable(err)) {
       err.requestOptions.extra['retryCount'] = retries + 1;
       dio
           .fetch<dynamic>(err.requestOptions)

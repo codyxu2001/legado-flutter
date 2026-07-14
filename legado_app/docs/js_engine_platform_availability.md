@@ -162,10 +162,9 @@ E4 实现了 4 个 core methods，不依赖 flutter_js runtime，纯 Dart 实现
 - D4：proxy/TLS/platform network（done）
 - D6：AnalyzeUrl（done）
 - E5 正确前置依赖已具备：D1/D2/D3/D4/D6 + E4 core/error protocol
-- 真实网络集成测试尚未完成可作为风险，但基础 batch 已完成
+- 真实 QuickJS + 本地 HTTP 集成测试已覆盖 E5 主链路
 
-### E5-E7 仍未实现
-- E5：ajax/get/post/head/connect/ajaxAll/ajaxTestAll/getCookie（前置依赖已具备，可启动）
+### E6-E7 仍未实现
 - E6：文件/编码/加解密 40+ 方法
 - E7：日志/调试/WebView 13+ 方法
 
@@ -182,8 +181,8 @@ E5 实现了 8 个网络与 Cookie 方法，全部异步，通过 `ScriptHostBri
 | 方法 | Android 签名 | E5 行为 |
 |---|---|---|
 | ajax | `fun ajax(url: Any): String?` + `callTimeout` 重载 | AnalyzeUrl + dio，返回 body String |
-| ajaxAll | `fun ajaxAll(urlList: Array<String>): Array<StrResponse>` + `skipRateLimit` 重载 | Future.wait 并发，返回 List<Map> |
-| ajaxTestAll | `fun ajaxTestAll(urlList: Array<String>, timeout: Int): Array<StrResponse>` + `skipRateLimit` 重载 | Future.wait + per-request timeout |
+| ajaxAll | `fun ajaxAll(urlList: Array<String>): Array<StrResponse>` + `skipRateLimit` 重载 | 有界 worker + ConcurrentRateLimiter，返回有序 List<Map> |
+| ajaxTestAll | `fun ajaxTestAll(urlList: Array<String>, timeout: Int): Array<StrResponse>` + `skipRateLimit` 重载 | 有界 worker + timeout/callTime 错误码 |
 | connect | `fun connect(urlStr: String): StrResponse` + header/callTimeout 重载 | AnalyzeUrl + dio，返回完整 StrResponse Map |
 | get | `fun get(urlStr, headers): Connection.Response` + timeout 重载 | dio GET，followRedirects=false |
 | head | `fun head(urlStr, headers): Connection.Response` + timeout 重载 | dio HEAD |
@@ -195,7 +194,7 @@ E5 实现了 8 个网络与 Cookie 方法，全部异步，通过 `ScriptHostBri
 - D2：interceptors（NetworkLogInterceptor / ExceptionInterceptor / RetryInterceptor / HeaderInterceptor / DecompressInterceptor / CookieInterceptor）
 - D3：`CookieStore.getCookie(tag)` / `CookieStore.getKey(tag, key)`
 - D4：`ProxyConfig` + `TlsConfig.defaultConfig`（信任所有证书）
-- D6：`AnalyzeUrl.parse()` 解析 URL 规则
+- D6：`AnalyzeUrl.parseAsync()` + 真实 QuickJS evaluator 解析 URL 规则
 
 ### QuickJS bridge
 - `ScriptHostBridge` 接口新增 `asyncMethodNames` 和 `invokeForJsAsync`
@@ -224,13 +223,13 @@ E5 实现了 8 个网络与 Cookie 方法，全部异步，通过 `ScriptHostBri
 - D114：get/head/post 使用 dio，非 Jsoup.connect
 - D115：dio ResponseType.plain 自动解析 JSON 问题
 - D116：getCookie 无 CookieStore 时抛 cookieError
-- D117：ajaxAll/ajaxTestAll 无并发限制
+- D117：ajaxAll/ajaxTestAll 已改为有界 worker
 
 ### 风险记录
 - R43：dio 自动 JSON 解析行为差异
-- R44：ajaxAll 无并发限制
-- R45：Promise bridge 静默失败
+- R44：已关闭（有界 worker + ConcurrentRateLimiter）
+- R45：已关闭（dispose/timeout/channel cleanup 明确 reject）
 
-### E5-E7 仍未实现
+### E6-E7 仍未实现
 - E6：文件/编码/加解密 40+ 方法
 - E7：日志/调试/WebView 13+ 方法

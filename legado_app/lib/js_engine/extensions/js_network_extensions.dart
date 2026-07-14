@@ -44,12 +44,9 @@ import 'dart:convert';
 import 'package:dio/dio.dart';
 
 import '../../network/cookie/cookie_store.dart';
-import '../../network/dio_client.dart';
-import '../../network/interceptors/interceptors.dart';
 import '../../network/network_constants.dart';
-import '../../network/proxy_config.dart';
-import '../../network/tls_config.dart';
 import '../../rule_engine/analyze_url.dart';
+import '../../rule_engine/concurrent_rate_limiter.dart';
 import '../script_engine.dart';
 import 'js_extension_context.dart';
 import 'js_extension_error.dart';
@@ -75,18 +72,25 @@ import 'js_extension_error.dart';
 /// - 不使用全局单例保存当前规则上下文
 class JsNetworkExtensions implements ScriptHostBridge {
   JsNetworkExtensions({
-    required this._context,
-    this._cookieStore,
-    this._proxyConfig,
-    this._logger,
-    this._maxRetries = 0,
-  });
+    required JsExtensionContext context,
+    Dio? networkClient,
+    this.cookieStore,
+    this.evaluateJs,
+    int maxConcurrency = 32,
+  }) : _context = context,
+       _dio = networkClient,
+       _maxConcurrency = maxConcurrency < 1 ? 1 : maxConcurrency,
+       _rateLimiter = ConcurrentRateLimiter(
+         key: context.source?.key ?? context.source?.bookSourceUrl,
+         concurrentRate: context.source?.concurrentRate,
+       );
 
   final JsExtensionContext _context;
-  final CookieStore? _cookieStore;
-  final ProxyConfig? _proxyConfig;
-  final NetworkLogger? _logger;
-  final int _maxRetries;
+  final Dio? _dio;
+  final CookieStore? cookieStore;
+  final AnalyzeUrlJsEvaluator? evaluateJs;
+  final int _maxConcurrency;
+  final ConcurrentRateLimiter _rateLimiter;
 
   /// 请求超时默认值（对齐 Android Jsoup 默认 30000ms）。
   static const int _defaultTimeoutMs = 30000;
@@ -176,10 +180,11 @@ class JsNetworkExtensions implements ScriptHostBridge {
     try {
       final result = await _executeAnalyzeUrl(urlStr, callTimeoutMs);
       return result['body'] as String?;
-    } catch (e) {
-      if (e is JsExtensionError) rethrow;
-      // 对齐 Android getOrElse { it.stackTraceStr }
-      return e.toString();
+    } on JsExtensionError catch (error) {
+      if (error.kind == JsExtensionErrorKind.runtimeUnavailable) rethrow;
+      return error.toString();
+    } catch (error) {
+      return _sanitizedFailure(error);
     }
   }
 
@@ -207,21 +212,17 @@ class JsNetworkExtensions implements ScriptHostBridge {
     List<String> urlList, [
     bool skipRateLimit = false,
   ]) async {
-    // E5 简化：并发度由 Future.wait 控制（对齐 Android threadCount）
-    final results = await Future.wait(
-      urlList.map(
-        (url) => _executeAnalyzeUrl(url, null).catchError((Object e) {
-          return <String, Object?>{
-            'url': url,
-            'body': e.toString(),
-            'code': 0,
-            'message': 'error',
-            'headers': <String, List<String>>{},
-          };
-        }),
-      ),
-    );
-    return results.toList();
+    return _mapConcurrentOrdered(urlList, (url) async {
+      try {
+        return await _executeAnalyzeUrl(
+          url,
+          null,
+          skipRateLimit: skipRateLimit,
+        );
+      } catch (error) {
+        return _errorStrResponse(url, error);
+      }
+    });
   }
 
   Future<Object?> _invokeAjaxAll(List<Object?> args) async {
@@ -249,20 +250,17 @@ class JsNetworkExtensions implements ScriptHostBridge {
     int timeoutMs, [
     bool skipRateLimit = false,
   ]) async {
-    final results = await Future.wait(
-      urlList.map(
-        (url) => _executeAnalyzeUrl(url, timeoutMs).catchError((Object e) {
-          return <String, Object?>{
-            'url': url,
-            'body': e.toString(),
-            'code': 0,
-            'message': 'error',
-            'headers': <String, List<String>>{},
-          };
-        }),
-      ),
-    );
-    return results.toList();
+    return _mapConcurrentOrdered(urlList, (url) async {
+      try {
+        return await _executeAnalyzeUrl(
+          url,
+          timeoutMs,
+          skipRateLimit: skipRateLimit,
+        );
+      } catch (error) {
+        return _errorStrResponse(url, error);
+      }
+    });
   }
 
   Future<Object?> _invokeAjaxTestAll(List<Object?> args) async {
@@ -300,17 +298,16 @@ class JsNetworkExtensions implements ScriptHostBridge {
     int? callTimeoutMs,
   ]) async {
     try {
-      return await _executeAnalyzeUrl(urlStr, callTimeoutMs, headerJson);
-    } catch (e) {
-      if (e is JsExtensionError) rethrow;
-      // 对齐 Android getOrElse { StrResponse(url, it.stackTraceStr) }
-      return <String, Object?>{
-        'url': urlStr,
-        'body': e.toString(),
-        'code': 0,
-        'message': 'error',
-        'headers': <String, List<String>>{},
-      };
+      return await _executeAnalyzeUrl(
+        urlStr,
+        callTimeoutMs,
+        headerJson: headerJson,
+      );
+    } on JsExtensionError catch (error) {
+      if (error.kind == JsExtensionErrorKind.runtimeUnavailable) rethrow;
+      return _errorStrResponse(urlStr, error);
+    } catch (error) {
+      return _errorStrResponse(urlStr, error);
     }
   }
 
@@ -441,7 +438,8 @@ class JsNetworkExtensions implements ScriptHostBridge {
   /// - key 为 null：返回 tag 对应 URL 的全部 cookie
   /// - key 非空：返回指定 cookie 值
   Future<String> getCookie(String tag, [String? key]) async {
-    if (_cookieStore == null) {
+    final store = cookieStore;
+    if (store == null) {
       throw const JsExtensionError(
         JsExtensionErrorKind.cookieError,
         'CookieStore not available',
@@ -450,9 +448,9 @@ class JsNetworkExtensions implements ScriptHostBridge {
     }
     try {
       if (key != null) {
-        return _cookieStore.getKey(tag, key);
+        return store.getKey(tag, key);
       }
-      return _cookieStore.getCookie(tag);
+      return store.getCookie(tag);
     } catch (e) {
       throw JsExtensionError(
         JsExtensionErrorKind.cookieError,
@@ -484,48 +482,85 @@ class JsNetworkExtensions implements ScriptHostBridge {
   /// 返回 StrResponse-like Map。
   Future<Map<String, Object?>> _executeAnalyzeUrl(
     String urlStr,
-    int? callTimeoutMs, [
+    int? callTimeoutMs, {
     String? headerJson,
-  ]) async {
-    final headerMapF = _parseHeaderJson(headerJson);
-
+    bool skipRateLimit = false,
+  }) async {
+    final sourceHeaders = _context.source?.headerMap;
+    final explicitHeaders = _parseHeaderJson(headerJson);
     final analyzeUrl = AnalyzeUrl(
       urlStr,
-      baseUrl: _context.source?.bookSourceUrl ?? '',
-      headerMapF: headerMapF,
+      baseUrl: _context.baseUrl ?? _context.source?.bookSourceUrl ?? '',
+      headerMapF: explicitHeaders ?? sourceHeaders,
     );
-    final result = analyzeUrl.parse();
-
-    final dio = _createDioForContext(
-      callTimeoutMs: callTimeoutMs,
-      enableCookieJar: _context.enabledCookieJar,
+    final result = await analyzeUrl.parseAsync(
+      evaluateJs: _evaluateAnalyzeUrlJs,
     );
 
-    try {
-      final response = await dio.fetch<void>(
-        RequestOptions(
-          path: result.url,
-          method: result.method.name.toUpperCase(),
-          headers: result.headerMap,
-          data: result.body ?? result.encodedForm,
-          responseType: ResponseType.plain,
-          followRedirects: false,
-          validateStatus: (_) => true,
-          receiveTimeout: callTimeoutMs != null
-              ? Duration(milliseconds: callTimeoutMs)
-              : kDefaultReceiveTimeout,
-          sendTimeout: callTimeoutMs != null
-              ? Duration(milliseconds: callTimeoutMs)
-              : kDefaultSendTimeout,
-        ),
-      );
-
-      return _responseToStrResponseMap(response);
-    } on DioException catch (e) {
-      throw _classifyDioException(e, 'ajax/connect');
-    } finally {
-      dio.close();
+    Future<Map<String, Object?>> request() async {
+      final stopwatch = Stopwatch()..start();
+      final dio = _requireDio('ajax/connect');
+      final timeout = callTimeoutMs == null
+          ? null
+          : Duration(milliseconds: callTimeoutMs);
+      final headers = <String, Object?>{...result.headerMap};
+      final data = result.encodedForm ?? result.body;
+      if (result.encodedForm != null && !_hasContentType(headers)) {
+        headers['Content-Type'] = 'application/x-www-form-urlencoded';
+      } else if (result.body != null &&
+          result.bodyIsJson &&
+          !_hasContentType(headers)) {
+        headers['Content-Type'] = 'application/json; charset=utf-8';
+      }
+      try {
+        final request = dio.fetch<List<int>>(
+          RequestOptions(
+            path: result.url,
+            method: result.method.name.toUpperCase(),
+            headers: headers,
+            data: data,
+            responseType: ResponseType.bytes,
+            followRedirects: true,
+            validateStatus: (_) => true,
+            connectTimeout: timeout ?? kDefaultConnectTimeout,
+            receiveTimeout: timeout ?? kDefaultReceiveTimeout,
+            sendTimeout: timeout ?? kDefaultSendTimeout,
+            extra: <String, Object?>{
+              'legadoCookieInject': true,
+              'legadoCookiePersist': _context.enabledCookieJar,
+              'maxRetries': result.retry,
+            },
+          ),
+        );
+        final response = timeout == null
+            ? await request
+            : await request.timeout(timeout);
+        var body = result.type == null
+            ? _decodeResponse(response, result.charset)
+            : _hexEncode(response.data);
+        if (result.type == null &&
+            result.bodyJs != null &&
+            result.bodyJs!.trim().isNotEmpty) {
+          body = _jsValue(await _evaluateAnalyzeUrlJs(result.bodyJs!, body));
+        }
+        return _responseToStrResponseMap(
+          response,
+          body,
+          callTime: stopwatch.elapsedMilliseconds,
+        );
+      } on TimeoutException catch (error) {
+        throw JsExtensionError(
+          JsExtensionErrorKind.timeout,
+          'ajax/connect failed (call timeout)',
+          methodName: 'ajax/connect',
+          cause: error,
+        );
+      } on DioException catch (error) {
+        throw _classifyDioException(error, 'ajax/connect');
+      }
     }
+
+    return skipRateLimit ? request() : _rateLimiter.withLimit(request);
   }
 
   // ---- 内部：直接请求执行（get/post/head） ----
@@ -549,48 +584,46 @@ class JsNetworkExtensions implements ScriptHostBridge {
       requestHeaders['CookieJar'] = '1';
     }
 
-    final dio = _createDioForContext(
-      callTimeoutMs: timeoutMs,
-      enableCookieJar: _context.enabledCookieJar,
-    );
+    final dio = _requireDio(method.toLowerCase());
 
     try {
-      final response = await dio.fetch<void>(
-        RequestOptions(
-          path: urlStr,
-          method: method,
-          headers: requestHeaders,
-          data: body,
-          responseType: ResponseType.plain,
-          followRedirects: false,
-          validateStatus: (_) => true,
-          receiveTimeout: Duration(milliseconds: timeoutMs),
-          sendTimeout: Duration(milliseconds: timeoutMs),
+      final response = await _rateLimiter.withLimit(
+        () => dio.fetch<List<int>>(
+          RequestOptions(
+            path: urlStr,
+            method: method,
+            headers: requestHeaders,
+            data: body,
+            responseType: ResponseType.bytes,
+            followRedirects: false,
+            validateStatus: (status) => status == null || status < 400,
+            connectTimeout: Duration(milliseconds: timeoutMs),
+            receiveTimeout: Duration(milliseconds: timeoutMs),
+            sendTimeout: Duration(milliseconds: timeoutMs),
+            extra: <String, Object?>{
+              'legadoCookieInject': _context.enabledCookieJar,
+              'legadoCookiePersist': _context.enabledCookieJar,
+            },
+          ),
         ),
       );
 
-      return _responseToConnectionResponseMap(response);
-    } on DioException catch (e) {
-      throw _classifyDioException(e, method.toLowerCase());
-    } finally {
-      dio.close();
+      return _responseToConnectionResponseMap(
+        response,
+        method == 'HEAD' ? '' : _decodeResponse(response, null),
+      );
+    } on DioException catch (error) {
+      throw _classifyDioException(error, method.toLowerCase());
     }
   }
 
-  // ---- 内部：Dio 创建 ----
-
-  /// 为当前上下文创建 Dio 实例。
-  ///
-  /// - 信任所有证书（对齐 SSLHelper.unsafeSSLSocketFactory）
-  /// - 代理配置（对齐 HttpHelper.getProxyClient）
-  /// - CookieStore（当 enableCookieJar 为 true 时）
-  Dio _createDioForContext({int? callTimeoutMs, bool enableCookieJar = false}) {
-    return createDio(
-      maxRetries: _maxRetries,
-      logger: _logger,
-      proxyConfig: _proxyConfig,
-      tlsConfig: TlsConfig.defaultConfig,
-      cookieStore: enableCookieJar ? _cookieStore : null,
+  Dio _requireDio(String method) {
+    final dio = _dio;
+    if (dio != null) return dio;
+    throw JsExtensionError(
+      JsExtensionErrorKind.missingContext,
+      '$method failed (network client unavailable)',
+      methodName: method,
     );
   }
 
@@ -599,13 +632,20 @@ class JsNetworkExtensions implements ScriptHostBridge {
   /// 将 dio Response 转为 StrResponse-like Map。
   ///
   /// 字段：url / body / code / message / headers
-  Map<String, Object?> _responseToStrResponseMap(Response<dynamic> response) {
+  Map<String, Object?> _responseToStrResponseMap(
+    Response<dynamic> response,
+    String body, {
+    required int callTime,
+  }) {
     return <String, Object?>{
-      'url': response.requestOptions.uri.toString(),
-      'body': _extractResponseBody(response),
+      'url': response.realUri.toString(),
+      'body': body,
       'code': response.statusCode ?? 0,
       'message': response.statusMessage ?? '',
       'headers': _headersToMap(response.headers),
+      'callTime': callTime,
+      'isSuccessful':
+          (response.statusCode ?? 0) >= 200 && (response.statusCode ?? 0) < 300,
     };
   }
 
@@ -615,27 +655,50 @@ class JsNetworkExtensions implements ScriptHostBridge {
   /// 对齐 Android Jsoup `Connection.Response`。
   Map<String, Object?> _responseToConnectionResponseMap(
     Response<dynamic> response,
+    String body,
   ) {
     return <String, Object?>{
-      'body': _extractResponseBody(response),
+      'body': body,
       'headers': _headersToMap(response.headers),
       'statusCode': response.statusCode ?? 0,
       'statusMessage': response.statusMessage ?? '',
-      'url': response.requestOptions.uri.toString(),
+      'url': response.realUri.toString(),
     };
   }
 
-  /// 从 dio Response 提取 body 字符串。
+  /// From dio Response extract body string.
   ///
   /// 即使设置了 `ResponseType.plain`，部分 dio 配置可能在
   /// Content-Type: application/json 时自动解析为 Map/List。
   /// 此处统一转回 String 以对齐 Android `body()` 行为。
-  String _extractResponseBody(Response<dynamic> response) {
+  String _decodeResponse(Response<dynamic> response, String? configured) {
     final data = response.data;
     if (data == null) return '';
     if (data is String) return data;
-    if (data is Map || data is List) return jsonEncode(data);
-    return data.toString();
+    final bytes = data is List<int> ? data : utf8.encode(data.toString());
+    final charset = (configured ?? _responseCharset(response.headers))
+        ?.toLowerCase()
+        .replaceAll('_', '-');
+    if (charset == 'iso-8859-1' ||
+        charset == 'latin1' ||
+        charset == 'latin-1') {
+      return latin1.decode(bytes);
+    }
+    return utf8.decode(bytes, allowMalformed: true);
+  }
+
+  String _hexEncode(Object? data) {
+    final bytes = data is List<int> ? data : const <int>[];
+    return bytes.map((byte) => byte.toRadixString(16).padLeft(2, '0')).join();
+  }
+
+  String? _responseCharset(Headers headers) {
+    final contentType = headers.value('content-type');
+    if (contentType == null) return null;
+    return RegExp(
+      r'charset\s*=\s*"?([^;\s"]+)',
+      caseSensitive: false,
+    ).firstMatch(contentType)?.group(1);
   }
 
   /// dio Headers 转为 JS-serializable Map。
@@ -646,6 +709,80 @@ class JsNetworkExtensions implements ScriptHostBridge {
     });
     return map;
   }
+
+  Future<Object?> _evaluateAnalyzeUrlJs(String script, Object? result) {
+    final evaluate = evaluateJs;
+    if (evaluate == null) {
+      throw const JsExtensionError(
+        JsExtensionErrorKind.runtimeUnavailable,
+        'AnalyzeUrl JavaScript runtime unavailable',
+        methodName: 'AnalyzeUrl',
+      );
+    }
+    return evaluate(script, result);
+  }
+
+  Future<List<Map<String, Object?>>> _mapConcurrentOrdered(
+    List<String> values,
+    Future<Map<String, Object?>> Function(String value) action,
+  ) async {
+    if (values.isEmpty) return <Map<String, Object?>>[];
+    final results = List<Map<String, Object?>?>.filled(values.length, null);
+    var next = 0;
+    Future<void> worker() async {
+      while (true) {
+        final index = next++;
+        if (index >= values.length) return;
+        results[index] = await action(values[index]);
+      }
+    }
+
+    final workers = values.length < _maxConcurrency
+        ? values.length
+        : _maxConcurrency;
+    await Future.wait(List<Future<void>>.generate(workers, (_) => worker()));
+    return results.cast<Map<String, Object?>>();
+  }
+
+  Map<String, Object?> _errorStrResponse(String url, Object error) => {
+    'url': url,
+    'body': _sanitizedFailure(error),
+    'code': 200,
+    'message': 'OK',
+    'headers': <String, List<String>>{},
+    'callTime': _errorCallTime(error),
+    'isSuccessful': false,
+  };
+
+  int _errorCallTime(Object error) {
+    final cause = error is JsExtensionError ? error.cause : error;
+    if (cause is TimeoutException) return -1;
+    if (error is JsExtensionError &&
+        error.kind == JsExtensionErrorKind.timeout) {
+      return -2;
+    }
+    final description = cause.toString().toLowerCase();
+    if (description.contains('failed host lookup') ||
+        description.contains('unknown host')) {
+      return -3;
+    }
+    if (description.contains('connection refused')) return -4;
+    if (description.contains('connection reset')) return -5;
+    if (description.contains('certificate') ||
+        description.contains('handshake')) {
+      return -6;
+    }
+    return -7;
+  }
+
+  String _sanitizedFailure(Object error) => error is JsExtensionError
+      ? error.toString()
+      : 'network request failed (${error.runtimeType})';
+
+  String _jsValue(Object? value) => value?.toString() ?? '';
+
+  bool _hasContentType(Map<String, Object?> headers) =>
+      headers.keys.any((key) => key.toLowerCase() == 'content-type');
 
   // ---- 内部：参数校验与转换 ----
 

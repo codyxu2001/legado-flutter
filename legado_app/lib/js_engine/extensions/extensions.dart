@@ -8,6 +8,7 @@
 /// 不导出 platform impl（/impl/、generated 文件）。
 library;
 
+export 'composite_script_host_bridge.dart';
 export 'js_core_extensions.dart';
 export 'js_extension_catalog.dart';
 export 'js_extension_context.dart';

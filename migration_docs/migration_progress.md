@@ -56,7 +56,7 @@
 | D3 | cookie 持久化 | P0 | done | C4,D1 | E5,H5 | migration_progress,known_diff | 完成 2026-07-10；CookieStore + CookieInterceptor + domain_utils |
 | D4 | proxy/TLS/cleartext/ATS | P0 | done | D1 | F | migration_progress,known_diff | D17,D18 |
 | D5 | crypto/encode | P0 | done | A3 | E6 | migration_progress | 完成 2026-07-10；CryptoService（AES/DES/RSA/Base64/MD5/SHA/HMAC）+ JsEncodeUtils 委托 CryptoService；hutool 对齐 |
-| D6 | AnalyzeUrl | P0 | done | D1,D5 | F1 | migration_progress | 完成 2026-07-10；AnalyzeUrl + UrlOption + ConcurrentRateLimiter + url_utils；JS stub |
+| D6 | AnalyzeUrl | P0 | done | D1,D5 | F1 | migration_progress | 完成 2026-07-10；AnalyzeUrl + UrlOption + ConcurrentRateLimiter + url_utils；E5 review 已接入 parseAsync + 真实 QuickJS evaluator |
 | D7 | parser 抽象 | P0 | done | A4 | D8-D11 | migration_progress | 完成 2026-07-10；Parser 抽象 + 前缀分发；parserFor stub 待 D8-D11 |
 | D8 | JSoup parser | P0 | done | D7 | F1 | migration_progress,known_diff | D20 |
 | D9 | XPath parser | P1 | done | D7 | F1 | migration_progress,known_diff | 完成 2026-07-10；xpath_selector_html_parser + 规则分割(&&/||/%%)；D20 方言差异 |
@@ -70,7 +70,7 @@
 | E2 | flutter_js 五平台实测 | P0 | done-partial | E1 | E3-E9 | migration_progress,known_diff,risk,plugin | 完成 2026-07-10；flutter_js 0.8.7 接入 + FlutterJsScriptEngine + capability 探测 + factory；仅 Linux runtime 真实验证通过（LIBQUICKJSC_TEST_PATH 指向预编译 .so，QuickJsRuntime2 + eval 1+1=2 + JSON/function/error 全通过，825 passed 2 skipped）；Android/iOS/macOS/Windows 待对应环境验证 |
 | E3 | JsExtensions 102 方法范围重判 | P0 | done | E1 | E4-E7 | migration_progress,known_diff,api_contract | 完成 2026-07-10；94 唯一方法 catalog（67 JsExtensions + 27 JsEncodeUtils）；openVideoPlayer outOfScope；t2s/s2t inScope（非听书 TTS）；E4(4)/E5(8)/E6(40+)/E7(13+)/later(8)/excluded(1) |
 | E4 | JsExtensions 接口分类 | P0 | done | E3 | E5-E7 | migration_progress | 4 core methods 实现；@JavascriptInterface 复核完成；getSource 返回 map 快照 |
-| E5 | JsExtensions 实现1(网络/cookie) | P0 | pending | E4,D1,D3 | E8,F2 | migration_progress,known_diff | |
+| E5 | JsExtensions 实现1(网络/cookie) | P0 | done | E4,D1,D3 | E8,F2 | migration_progress,known_diff | 完成 2026-07-14；review 修复真实 bridge、AnalyzeUrl JS、有界并发、Promise 生命周期、响应/日志脱敏 |
 | E6 | JsExtensions 实现2(文件/编码/加解密) | P0 | pending | E4,B2,D5 | E8 | migration_progress | |
 | E7 | JsExtensions 实现3(解析/日志/调试/WebView登录) | P0 | pending | E4 | E8,F8,H3 | migration_progress,known_diff | D09 |
 | E8 | JS 异步/异常/日志/超时/取消/Int64 | P0 | pending | E5-E7 | E9,F | migration_progress,known_diff | D34,D35 |
@@ -1359,7 +1359,7 @@
 - 原项目影响：未修改/删除原 Android 项目任何文件（仅只读参考 AnalyzeUrl.kt / CustomUrl.kt / NetworkUtils.kt / ConcurrentRateLimiter.kt / RequestMethod.kt）
 - 新增依赖：无
 - 回滚方式：删除 4 个新源文件（request_method/url_utils/concurrent_rate_limiter/analyze_url）+ 3 个测试文件；还原 rule_engine.dart barrel；还原 migration_docs 3 个文档
-- 风险：低（纯解析 + stub，无网络副作用）；JS stub 需 F1 接入 ScriptEngine 后才能完整工作
+- 风险：原 D6 批次仅完成同步纯解析；E5 review 已通过 `parseAsync` + 真实 QuickJS evaluator 补齐网络链路的 JS 执行
 
 ## D8 执行记录（done）
 - 完成时间：2026-07-10
@@ -2211,8 +2211,8 @@
 | 方法 | Android 签名 | @JavascriptInterface | E5 实现 |
 |---|---|---|---|
 | ajax | `fun ajax(url: Any): String?` / `fun ajax(url: Any, callTimeout: Long?): String?` | 无（Rhino 暴露所有 public） | 异步，通过 AnalyzeUrl + dio |
-| ajaxAll | `fun ajaxAll(urlList: Array<String>): Array<StrResponse>` / `fun ajaxAll(urlList: Array<String>, skipRateLimit: Boolean): Array<StrResponse>` | 无 | Future.wait 并发 |
-| ajaxTestAll | `fun ajaxTestAll(urlList: Array<String>, timeout: Int): Array<StrResponse>` / `fun ajaxTestAll(urlList: Array<String>, timeout: Int, skipRateLimit: Boolean): Array<StrResponse>` | 无 | Future.wait + per-request timeout |
+| ajaxAll | `fun ajaxAll(urlList: Array<String>): Array<StrResponse>` / `fun ajaxAll(urlList: Array<String>, skipRateLimit: Boolean): Array<StrResponse>` | 无 | 有界 worker + ConcurrentRateLimiter，保持输入顺序 |
+| ajaxTestAll | `fun ajaxTestAll(urlList: Array<String>, timeout: Int): Array<StrResponse>` / `fun ajaxTestAll(urlList: Array<String>, timeout: Int, skipRateLimit: Boolean): Array<StrResponse>` | 无 | 有界 worker + per-request timeout/callTime 错误码 |
 | connect | `fun connect(urlStr: String): StrResponse` / `fun connect(urlStr: String, header: String?): StrResponse` / `fun connect(urlStr: String, header: String?, callTimeout: Long?): StrResponse` | 无 | AnalyzeUrl + dio，返回完整 StrResponse |
 | get | `fun get(urlStr: String, headers: Map<String, String>): Connection.Response` / `fun get(urlStr: String, headers: Map<String, String>, timeout: Int?): Connection.Response` | 无 | dio GET，对齐 Jsoup.connect |
 | head | `fun head(urlStr: String, headers: Map<String, String>): Connection.Response` / `fun head(urlStr: String, headers: Map<String, String>, timeout: Int?): Connection.Response` | 无 | dio HEAD |
@@ -2225,7 +2225,7 @@
 - D2 interceptors：NetworkLogInterceptor / ExceptionInterceptor / RetryInterceptor / HeaderInterceptor / DecompressInterceptor / CookieInterceptor
 - D3 CookieStore：`CookieStore.getCookie(tag)` / `CookieStore.getKey(tag, key)`
 - D4 proxy/TLS：`ProxyConfig` + `TlsConfig.defaultConfig`（信任所有证书）
-- D6 AnalyzeUrl：`AnalyzeUrl.parse()` 解析 URL 规则
+- D6 AnalyzeUrl：`AnalyzeUrl.parseAsync()` 通过真实 QuickJS 解析含 JS 的 URL 规则
 
 ### Cookie 行为
 

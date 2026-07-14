@@ -204,7 +204,7 @@
 7. **Web 服务 / ExternalApi**——书源编辑/调试/导入导出。
 8. **书源编辑器 / 代码编辑器**——sora→re_editor + textmate。
 9. **网络兼容性**——cookie/proxy/TLS/cleartext/ATS + AnalyzeUrl + crypto 对齐。
-   - D6 记录：AnalyzeUrl 抽象 + 基础解析模型已就绪（method/header/body/charset/retry/webView 等）；JS 执行为 stub（待 F1 接入 ScriptEngine）；getSubDomain 简化（待 D3 补充 PublicSuffixDatabase）；非 UTF-8 charset 暂回退 UTF-8（待 F 阶段实测）。ConcurrentRateLimiter 已就绪。
+   - D6 记录：AnalyzeUrl 抽象 + 基础解析模型已就绪（method/header/body/charset/retry/webView 等）；E5 review 已接入真实 QuickJS evaluator；getSubDomain 简化（待 D3 补充 PublicSuffixDatabase）；非 UTF-8 charset 暂回退 UTF-8（待 F 阶段实测）。ConcurrentRateLimiter 已就绪。
 
 ## 仍有效风险（保留）
 R2 Cronet（待确认书源依赖度，默认退化 dio）、R6 前台服务/保活（仅下载/缓存/Web）、R7 文件路径、R8 ContentProvider、R9 Firebase 桌面、R10 本地书格式(txt/epub/pdf/mobi/azw3)、R11 阅读排版(=reader_engine)、R12-R20 中网络/解析/加解密/编辑器/二维码/AVIF封面/简繁/字符集/平台增强/悬浮(移除)/自更新/R21-R25。
@@ -328,7 +328,7 @@ R2 Cronet（待确认书源依赖度，默认退化 dio）、R6 前台服务/保
 - 影响：安全字段和 `source.getTag()` 可用；E5-E7 方法在实现前明确失败。
 - 五平台：五平台
 - 缓解：Proxy 仅白名单 `getTag`，捕获当前 host channel 并在执行后注销；未知方法明确抛错，测试覆盖敏感字段和跨上下文隔离。
-- 状态：P2 常见调用已关闭；E5-E7 API 仍按计划 pending（差异记录在 D108/D111）
+- 状态：P2 常见调用已关闭；E6-E7 API 仍按计划 pending（差异记录在 D108/D111）
 
 ### R42. getTag fallback 错误（E4-fix 已修复）
 - 描述：E4 原实现中 `getTag()` 的 fallback 顺序错误地使用 `source.bookSourceUrl` 替代 Android 的 `ruleName`，导致当 source 为 null 且 ruleName 非空时行为与 Android 不一致。
@@ -344,16 +344,16 @@ R2 Cronet（待确认书源依赖度，默认退化 dio）、R6 前台服务/保
 - 缓解：`_extractResponseBody` 统一处理 String/Map/List 三种类型，测试覆盖 JSON 响应场景。
 - 状态：已缓解（E5 实现，差异记录在 D115）
 
-### R44. ajaxAll/ajaxTestAll 无并发限制（E5）
-- 描述：Android `ajaxAll` 使用 `ConcurrentRateLimiter` 限制并发度。E5 使用 `Future.wait` 并发所有请求，无并发限制。大量 URL 并发可能触发目标站点限流或本地资源耗尽。
+### R44. ajaxAll/ajaxTestAll 无界并发（已关闭）
+- 描述：原 E5 使用无界 `Future.wait`，大量 URL 可能触发站点限流或本地资源耗尽。
 - 影响：书源调用 `ajaxAll` 传入大量 URL 时可能触发目标站点限流（429）或本地端口耗尽。
 - 五平台：五平台
-- 缓解：后续可接入 D2 ConcurrentRateLimiter；当前 MVP 阶段书源通常并发量有限。
-- 状态：待后续 batch 接入限流（E5 实现，差异记录在 D117）
+- 缓解：改为保持输入顺序的有界 worker（默认 32），并复用 `ConcurrentRateLimiter`；`skipRateLimit` 仅绕过书源频率限制。
+- 状态：已关闭（E5 review fix，差异记录在 D117）
 
 ### R45. ScriptHostBridge async bridge Promise resolve/reject 静默失败（E5）
 - 描述：`FlutterJsScriptEngine` 的 Promise 桥接通过 `globalThis.__legadoPending[id]` 存储 pending Promise。若 JS runtime 在异步操作完成前被释放（`dispose`），resolve/reject 调用会被 try-catch 静默吞掉，不会抛出异常。
 - 影响：JS 侧 await Promise 可能永久挂起（unhandled rejection 不触发）。
 - 五平台：五平台
-- 缓解：调用方应在 runtime 释放前等待所有 pending Promise 完成；测试覆盖了正常 resolve/reject 路径。
-- 状态：待真实场景验证（E5 实现，后续 H5 WebView 集成时需确认）
+- 缓解：runtime 按 channel 跟踪 pending request；正常结束、超时和 dispose 都先明确 reject，再注销 channel，并等待活动 evaluation 完成后释放 runtime。
+- 状态：已关闭（真实 QuickJS 覆盖执行中 dispose、超时后 dispose、多个 pending Promise）

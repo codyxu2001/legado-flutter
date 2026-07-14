@@ -20,6 +20,13 @@ class CookieInterceptor extends Interceptor {
     RequestInterceptorHandler handler,
   ) async {
     try {
+      final inject = options.extra['legadoCookieInject'] as bool? ?? true;
+      if (!inject) {
+        options.headers.remove('CookieJar');
+        handler.next(options);
+        return;
+      }
+      options.headers.remove('CookieJar');
       final url = options.uri.toString();
       final stored = await cookieStore.getCookie(url);
       final existing =
@@ -41,7 +48,9 @@ class CookieInterceptor extends Interceptor {
     ResponseInterceptorHandler handler,
   ) async {
     try {
-      await _saveCookiesFromResponse(response);
+      final persist =
+          response.requestOptions.extra['legadoCookiePersist'] as bool? ?? true;
+      if (persist) await _saveCookiesFromResponse(response);
     } catch (_) {
       // 忽略 cookie 保存失败
     }

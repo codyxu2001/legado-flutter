@@ -58,6 +58,7 @@ class JsExtensionContext {
       baseUrl: context.baseUrl,
       variables: context.variables.snapshot(),
       ruleName: context.ruleName,
+      enabledCookieJar: context.source?.enabledCookieJar ?? false,
     );
   }
 

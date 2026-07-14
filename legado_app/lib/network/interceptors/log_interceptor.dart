@@ -36,11 +36,11 @@ class NetworkLogInterceptor extends Interceptor {
   void onRequest(RequestOptions options, RequestInterceptorHandler handler) {
     options.extra['_logStartMs'] = DateTime.now().millisecondsSinceEpoch;
     if (enabled) {
-      final uri = options.uri;
+      final uri = _safeUri(options.uri);
       final method = options.method;
       logger('--> $method $uri');
       if (logBody && options.data != null) {
-        logger('--> body: ${options.data}');
+        logger('--> body: ${_safeBody(options.data)}');
       }
     }
     handler.next(options);
@@ -53,13 +53,13 @@ class NetworkLogInterceptor extends Interceptor {
   ) {
     if (enabled) {
       final options = response.requestOptions;
-      final uri = options.uri;
+      final uri = _safeUri(options.uri);
       final method = options.method;
       final statusCode = response.statusCode ?? 0;
       final elapsed = _elapsedMs(options);
       logger('<-- $statusCode $method $uri (${elapsed}ms)');
       if (logBody && response.data != null) {
-        logger('<-- body: ${response.data}');
+        logger('<-- body: ${_safeBody(response.data)}');
       }
     }
     handler.next(response);
@@ -69,11 +69,10 @@ class NetworkLogInterceptor extends Interceptor {
   void onError(DioException err, ErrorInterceptorHandler handler) {
     if (enabled) {
       final options = err.requestOptions;
-      final uri = options.uri;
+      final uri = _safeUri(options.uri);
       final method = options.method;
       final elapsed = _elapsedMs(options);
-      final msg = err.message ?? err.error?.toString() ?? err.type.name;
-      logger('<-- ERROR $method $uri (${elapsed}ms): $msg');
+      logger('<-- ERROR $method $uri (${elapsed}ms): ${err.type.name}');
     }
     handler.next(err);
   }
@@ -85,5 +84,43 @@ class NetworkLogInterceptor extends Interceptor {
     }
     final now = DateTime.now().millisecondsSinceEpoch;
     return now - start;
+  }
+
+  Uri _safeUri(Uri uri) {
+    final safeQuery = <String, dynamic>{};
+    uri.queryParametersAll.forEach((key, values) {
+      safeQuery[key] = _isSensitiveName(key) ? const ['<redacted>'] : values;
+    });
+    return uri.replace(
+      userInfo: uri.userInfo.isEmpty ? null : '<redacted>',
+      queryParameters: safeQuery.isEmpty ? null : safeQuery,
+    );
+  }
+
+  Object _safeBody(Object? body) {
+    if (body == null) return '<empty>';
+    if (body is Map) {
+      return body.map(
+        (key, value) => MapEntry(
+          key,
+          _isSensitiveName(key.toString()) ? '<redacted>' : value,
+        ),
+      );
+    }
+    if (body is List<int>) return '<${body.length} bytes>';
+    return '<redacted ${body.toString().length} chars>';
+  }
+
+  bool _isSensitiveName(String name) {
+    final normalized = name.toLowerCase().replaceAll(RegExp(r'[-_]'), '');
+    return normalized.contains('authorization') ||
+        normalized.contains('cookie') ||
+        normalized.contains('password') ||
+        normalized.contains('passwd') ||
+        normalized == 'pwd' ||
+        normalized.contains('token') ||
+        normalized.contains('secret') ||
+        normalized.contains('apikey') ||
+        normalized.contains('credential');
   }
 }

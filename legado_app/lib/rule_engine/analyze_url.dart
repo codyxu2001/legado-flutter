@@ -22,8 +22,12 @@
 
 import 'dart:convert';
 
+import 'analyzer/rule_preprocessor.dart';
 import 'request_method.dart';
 import 'url_utils.dart';
+
+typedef AnalyzeUrlJsEvaluator =
+    Future<Object?> Function(String script, Object? result);
 
 /// URL 规则中分隔 URL 与选项 JSON 的正则。
 ///
@@ -315,8 +319,8 @@ class AnalyzeUrlResult {
 /// ```
 ///
 /// 解析流程（对齐 Kotlin `initUrl`）：
-/// 1. `analyzeJs` — 执行 `<js></js>` / `@js:` 块（D6 stub：不执行 JS）
-/// 2. `replaceKeyPageJs` — 替换 `{{js}}` 块和 `<page>` 占位（D6：page 替换实现，JS stub）
+/// 1. `analyzeJs` — 异步路径执行 `<js></js>` / `@js:` 块
+/// 2. `replaceKeyPageJs` — 异步路径执行 `{{js}}`，并替换 `<page>` 占位
 /// 3. `analyzeUrl` — 分割 URL 与选项 JSON，提取 method/header/body 等
 /// 4. `analyzeFields` / `analyzeQuery` — 编码 form/query 参数
 class AnalyzeUrl {
@@ -348,7 +352,12 @@ class AnalyzeUrl {
   /// 返回 [AnalyzeUrlResult] 包含所有请求参数。
   /// 不执行真实网络请求、不执行 JS。
   AnalyzeUrlResult parse() {
-    // 1. 执行 @js / <js></js>（D6 stub：仅识别不执行）
+    if (_containsExecutableJs(mUrl)) {
+      throw StateError(
+        'AnalyzeUrl contains JavaScript; use parseAsync with a real evaluator',
+      );
+    }
+    // Execute non-JavaScript URL processing synchronously.
     var ruleUrl = _analyzeJs(mUrl);
 
     // 2. 替换 {{js}} 块和 <page> 占位
@@ -358,31 +367,62 @@ class AnalyzeUrl {
     return _analyzeUrl(ruleUrl);
   }
 
-  /// 执行 `<js></js>` / `@js:` 块。
-  ///
-  /// D6 stub：不执行 JS，保留原字符串。
-  /// 真实 JS 执行由 F1 AnalyzeRule + ScriptEngine（E8/E9）处理。
-  String _analyzeJs(String ruleUrl) {
-    // D6: 识别 JS 块但不执行
-    // 记录是否存在 JS 块，供后续 batch 处理
-    if (_jsPattern.hasMatch(ruleUrl)) {
-      // stub: 保留原字符串
-      // TODO(F1): 接入 ScriptEngine 执行 JS 块
+  Future<AnalyzeUrlResult> parseAsync({
+    required AnalyzeUrlJsEvaluator evaluateJs,
+  }) async {
+    var ruleUrl = await _analyzeJsAsync(mUrl, evaluateJs);
+    ruleUrl = await replaceInlineJsBlocks(ruleUrl, (expression) async {
+      return _jsValueToString(await evaluateJs(expression, null));
+    });
+    final initial = _analyzeUrl(ruleUrl);
+    final optionJs = _urlOption(ruleUrl)?.js;
+    if (optionJs == null || optionJs.trim().isEmpty) return initial;
+    final evaluated = await evaluateJs(optionJs, initial.url);
+    return _analyzeUrl(ruleUrl, evaluatedUrl: _jsValueToString(evaluated));
+  }
+
+  bool _containsExecutableJs(String value) =>
+      _jsPattern.hasMatch(value) ||
+      value.contains('{{') ||
+      _urlOption(value)?.js != null;
+
+  Future<String> _analyzeJsAsync(
+    String ruleUrl,
+    AnalyzeUrlJsEvaluator evaluateJs,
+  ) async {
+    final matches = _jsPattern.allMatches(ruleUrl).toList();
+    if (matches.isEmpty) return ruleUrl;
+    Object? result = ruleUrl;
+    var start = 0;
+    for (final match in matches) {
+      if (match.start > start) {
+        final prefix = ruleUrl.substring(start, match.start).trim();
+        if (prefix.isNotEmpty) {
+          result = prefix.replaceAll('@result', _jsValueToString(result));
+        }
+      }
+      result = await evaluateJs(match.group(2) ?? match.group(1) ?? '', result);
+      start = match.end;
     }
+    if (start < ruleUrl.length) {
+      final suffix = ruleUrl.substring(start).trim();
+      if (suffix.isNotEmpty) {
+        result = suffix.replaceAll('@result', _jsValueToString(result));
+      }
+    }
+    return _jsValueToString(result);
+  }
+
+  /// 同步路径已预先拒绝 JS，因此这里只处理无 JS 的规则。
+  String _analyzeJs(String ruleUrl) {
     return ruleUrl;
   }
 
   /// 替换 `{{js}}` 块和 `<page>` 占位。
   ///
-  /// D6：page 替换实现，`{{js}}` 块仅识别不执行。
+  /// 同步路径已预先拒绝 `{{js}}`，这里只替换 page 占位。
   String _replaceKeyPageJs(String ruleUrl) {
     var result = ruleUrl;
-
-    // {{js}} 块：D6 stub，不执行
-    // 真实执行由 F1 AnalyzeRule 处理
-    if (result.contains('{{') && result.contains('}}')) {
-      // TODO(F1): 接入 ScriptEngine 执行 {{js}} 块
-    }
 
     // <page,page,...> 替换
     if (page != null) {
@@ -400,7 +440,7 @@ class AnalyzeUrl {
   }
 
   /// 解析 URL 与选项 JSON。
-  AnalyzeUrlResult _analyzeUrl(String ruleUrl) {
+  AnalyzeUrlResult _analyzeUrl(String ruleUrl, {String? evaluatedUrl}) {
     // 分割 URL 与选项 JSON
     final urlMatcher = _paramPattern.firstMatch(ruleUrl);
     final urlNoOption = urlMatcher == null
@@ -409,6 +449,9 @@ class AnalyzeUrl {
 
     // 构造绝对 URL
     var url = getAbsoluteURL(baseUrl, urlNoOption);
+    if (evaluatedUrl != null && evaluatedUrl.isNotEmpty) {
+      url = getAbsoluteURL(baseUrl, evaluatedUrl);
+    }
     var effectiveBaseUrl = baseUrl;
     final newBase = getBaseUrl(url);
     if (newBase != null) {
@@ -449,7 +492,10 @@ class AnalyzeUrl {
           headerMap.addAll(urlOption.headers!);
         }
 
-        body = urlOption.body?.toString();
+        final optionBody = urlOption.body;
+        body = optionBody is Map || optionBody is List
+            ? jsonEncode(optionBody)
+            : optionBody?.toString();
         type = urlOption.type;
         charset = urlOption.charset;
         retry = urlOption.retry ?? 0;
@@ -459,9 +505,6 @@ class AnalyzeUrl {
         dnsIp = urlOption.dnsIp;
         serverID = urlOption.serverID;
         webViewDelayTime = urlOption.webViewDelayTime ?? 0;
-
-        // option.js: D6 stub，不执行
-        // TODO(F1): 接入 ScriptEngine 执行 js 字段
       }
     }
 
@@ -533,6 +576,12 @@ class AnalyzeUrl {
     return null;
   }
 
+  UrlOption? _urlOption(String ruleUrl) {
+    final match = _paramPattern.firstMatch(ruleUrl);
+    if (match == null || match.end >= ruleUrl.length) return null;
+    return _parseUrlOption(ruleUrl.substring(match.end));
+  }
+
   /// 编码 query 字符串。
   String? _encodeQuery(String query, String? charset) {
     if (charset == null || charset.isEmpty) {
@@ -542,4 +591,12 @@ class AnalyzeUrl {
     }
     return encodeQuery(query, charset);
   }
+}
+
+String _jsValueToString(Object? value) {
+  if (value == null) return '';
+  if (value is double && value.isFinite && value == value.roundToDouble()) {
+    return value.toInt().toString();
+  }
+  return value.toString();
 }

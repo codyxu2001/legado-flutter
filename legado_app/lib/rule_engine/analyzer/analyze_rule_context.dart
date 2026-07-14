@@ -14,7 +14,10 @@
 // - coroutineContext（Dart 异步模型不同）
 // - preUpdateJs / isFromBookInfo（需 BookSource + WebBook，F2+ 范围）
 
+import 'package:dio/dio.dart';
+
 import '../../js_engine/script_engine.dart';
+import '../../network/cookie/cookie_store.dart';
 import '../parser/parser_factory.dart';
 import 'analyze_rule_diagnostics.dart';
 import 'analyze_rule_source.dart';
@@ -47,6 +50,9 @@ class AnalyzeRuleContext {
     ParserFactory? parserFactory,
     AnalyzeRuleDiagnosticSink? diagnostics,
     this._ruleName,
+    this.networkClient,
+    this.cookieStore,
+    this.networkConcurrency = 32,
   }) : _source = source,
        _variables = RuleVariableStore(
          initial: initialVariables,
@@ -64,6 +70,10 @@ class AnalyzeRuleContext {
   final ScriptEngine _scriptEngine;
   final ParserFactory _parserFactory;
   final AnalyzeRuleDiagnosticSink _diagnostics;
+
+  final Dio? networkClient;
+  final CookieStore? cookieStore;
+  final int networkConcurrency;
 
   /// 书源对象（可能为 null，如本地书籍解析）。
   ///

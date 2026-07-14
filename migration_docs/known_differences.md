@@ -514,12 +514,12 @@
 - 降级/替代方案：F 阶段书源实测后，按需引入 `gbk_codec`/`big5_codec` Dart 包补充多 charset 支持。
 - 状态：D6 实现定；待 F 阶段实测验证。
 
-### [D62] AnalyzeUrl JS 执行为 stub（不执行）
-- 差异点：原 Android AnalyzeUrl 通过 Rhino 执行 `<js></js>`/`@js:`/`{{js}}`/`UrlOption.js`/`UrlOption.bodyJs` 等 JS 块；Flutter 侧 D6 仅识别这些块但不执行，保留原字符串。
+### [D62] AnalyzeUrl JS 需要显式异步 evaluator
+- 差异点：原 Android AnalyzeUrl 通过 Rhino 执行 `<js></js>`/`@js:`/`{{js}}`/`UrlOption.js`/`UrlOption.bodyJs` 等 JS 块；Flutter 同步 `parse()` 遇到 JS 明确失败；E5 网络链路使用 `parseAsync()` 和真实 QuickJS evaluator 执行全部阶段。
 - 影响平台：五平台
-- 影响：含 JS 的书源 URL 规则无法正确解析（URL 保留 JS 原文），导致请求失败。这是预期行为——D6 不依赖 JS 引擎。
-- 降级/替代方案：F1 AnalyzeRule 接入 ScriptEngine（E8/E9）后，回填 JS 执行逻辑到 AnalyzeUrl。
-- 状态：D6 stub 定；F1 接入 ScriptEngine 后完整实现。
+- 影响：脱离 E5/F1 直接调用同步 `parse()` 的代码必须选择 `parseAsync()` 并注入 evaluator；不会静默保留 JS 原文。
+- 降级/替代方案：无静默降级。
+- 状态：E5 已关闭 stub 风险；同步 API 保留明确失败语义。
 
 ### [D63] ConcurrentRateLimiter 全局记录表非持久化
 - 差异点：原 Android `ConcurrentRateLimiter.concurrentRecordMap` 为 JVM 静态 ConcurrentHashMap（进程级）；Flutter 侧 D6 `ConcurrentRateLimiter.records` 为静态 Map（isolate 级），同一 isolate 内共享。
@@ -848,7 +848,7 @@ D01 Cronet、D02 Firebase 桌面、D03 QS 磁贴、D04 S Pen、D05 电池白名�
 - 影响平台：五平台
 - 影响：`source.getTag()` 和安全字段读取已兼容；`source.getHeaderMap()` / `source.evalJS()` / `source.put()` / `source.get()` 等 E5-E7 方法仍明确抛出 not implemented，不返回假值。
 - 降级/替代方案：后续 E5-E7 只能在各自 batch 中显式扩展 Proxy 白名单；不得暴露 header、cookie、密码、登录脚本或真实 Dart 对象。
-- 状态：部分关闭（P2 已兼容 getTag；E5-E7 方法仍按范围 pending）
+- 状态：部分关闭（P2 已兼容 getTag；E6-E7 方法仍按范围 pending）
 
 ### [D109] getTag fallback 对齐 Android ruleName（E4-fix 已修复）
 - 差异点：Android `AnalyzeRule.getTag()` 返回 `source?.getTag() ?: ruleName`。其中 `source.getTag()` 返回 `bookSourceName`（BookSource.getTag()）或 `sourceName`（RssSource.getTag()）。
@@ -883,11 +883,11 @@ D01 Cronet、D02 Firebase 桌面、D03 QS 磁贴、D04 S Pen、D05 电池白名�
 - 状态：已确认（E5 实现）
 
 ### [D113] ajax/connect 使用 AnalyzeUrl + dio，非 OkHttp AnalyzeUrl.getStrResponse（E5）
-- 差异点：Android `ajax`/`connect` 通过 `AnalyzeUrl.getStrResponseAwait`（OkHttp）执行。E5 使用 D6 `AnalyzeUrl.parse()` 解析 URL 规则 + D1 `dio.fetch()` 执行。行为对齐但不完全相同：OkHttp 与 dio 在连接池、重试、拦截器链上存在差异。
+- 差异点：Android `ajax`/`connect` 通过 `AnalyzeUrl.getStrResponseAwait`（OkHttp）执行。E5 使用 D6 `AnalyzeUrl.parseAsync()` + 真实 QuickJS evaluator 解析 URL 规则，再由共享 D1 `dio.fetch()` 执行。行为对齐但不完全相同：OkHttp 与 dio 在连接池、重试、拦截器链上存在差异。
 - 影响平台：五平台
-- 影响：书源中复杂 URL 规则（charset/proxy/body/type 等）依赖 AnalyzeUrl 解析，D6 stub 不执行 JS 块，可能导致部分书源规则无法正确解析。
-- 降级/替代方案：F1 接入 ScriptEngine 后补全 JS 执行。
-- 状态：已确认（E5 实现，依赖 D6 stub 限制）
+- 影响：JS URL、option.js 和 bodyJs 已真实执行；代理和任意非 UTF-8 编码仍受各自差异项约束。
+- 降级/替代方案：无 JS stub 降级。
+- 状态：JS 执行差异已关闭；保留 dio/OkHttp 底层差异。
 
 ### [D114] get/head/post 使用 dio，非 Jsoup.connect（E5）
 - 差异点：Android `get`/`head`/`post` 使用 `Jsoup.connect(url).execute()`。E5 使用 dio 直接请求。Jsoup 与 dio 在 header 处理、cookie 管理、重定向行为上存在差异。两者均设 `followRedirects=false`。
@@ -910,9 +910,9 @@ D01 Cronet、D02 Firebase 桌面、D03 QS 磁贴、D04 S Pen、D05 电池白名�
 - 降级/替代方案：调用方确保注入 CookieStore。
 - 状态：已确认（E5 实现）
 
-### [D117] ajaxAll/ajaxTestAll 并发使用 Future.wait，不限制并发度（E5）
-- 差异点：Android `ajaxAll` 使用 `ConcurrentRateLimiter` 限制并发度。E5 使用 `Future.wait` 并发所有请求，无并发限制。
+### [D117] ajaxAll/ajaxTestAll 使用有界 worker（E5）
+- 差异点：Android `mapAsync(AppConfig.threadCount)` 使用有界 worker；E5 使用保持输入顺序的有界 worker（默认 32）并复用 `ConcurrentRateLimiter`，`skipRateLimit` 仅跳过频率限制。
 - 影响平台：五平台
-- 影响：大量 URL 并发可能触发目标站点限流或本地资源耗尽。
-- 降级/替代方案：后续可接入 D2 ConcurrentRateLimiter。
-- 状态：已确认（E5 实现，风险见 R44）
+- 影响：无已知无界并发风险。
+- 降级/替代方案：无。
+- 状态：已关闭（E5 review fix，风险 R44 已关闭）

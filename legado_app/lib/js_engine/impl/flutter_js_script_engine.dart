@@ -30,8 +30,11 @@ class FlutterJsScriptEngine implements ScriptEngine {
   int _compileCounter = 0;
   int _hostBridgeCounter = 0;
   int _asyncRequestId = 0;
-  final Map<int, Future<void>> _pendingAsyncRequests = {};
+  final Map<int, String> _pendingAsyncRequests = {};
+  final Set<Future<ScriptResult>> _activeEvaluations = {};
   Future<void> _evalTail = Future<void>.value();
+  bool _disposing = false;
+  bool _disposed = false;
 
   void _setupConsoleLog() {
     // flutter_js 已内置 console.log/warn/error → onMessage('ConsoleLog')。
@@ -59,7 +62,17 @@ class FlutterJsScriptEngine implements ScriptEngine {
     ScriptHostBridge? hostBridge,
     Duration? timeout,
   }) {
-    return _serializeEval(
+    if (_disposed || _disposing) {
+      return Future<ScriptResult>.value(
+        const ScriptResult.failure(
+          ScriptEngineException(
+            'ScriptEngine runtime is disposed',
+            code: ScriptErrorCode.runtimeUnavailable,
+          ),
+        ),
+      );
+    }
+    final operation = _serializeEval(
       () => _evalInternal(
         script,
         bindings: bindings,
@@ -67,6 +80,12 @@ class FlutterJsScriptEngine implements ScriptEngine {
         timeout: timeout,
       ),
     );
+    _activeEvaluations.add(operation);
+    operation.then<void>(
+      (_) => _activeEvaluations.remove(operation),
+      onError: (_) => _activeEvaluations.remove(operation),
+    );
+    return operation;
   }
 
   Future<T> _serializeEval<T>(Future<T> Function() action) async {
@@ -103,24 +122,24 @@ class FlutterJsScriptEngine implements ScriptEngine {
         _installSafeSourceWrapper();
       }
 
-      final JsEvalResult result;
-      if (timeout != null) {
-        result = await _runtime
-            .evaluateAsync(script)
-            .timeout(
+      Future<JsEvalResult> evaluateToCompletion() async {
+        final result = await _runtime.evaluateAsync(script);
+        // QuickJsRuntime2 converts a JavaScript Promise to a Dart Future and
+        // does not set JsEvalResult.isPromise. handlePromise supports both
+        // representations, so detect the raw Future as well.
+        return result.isPromise || result.rawResult is Future
+            ? _runtime.handlePromise(result)
+            : result;
+      }
+
+      final result = timeout == null
+          ? await evaluateToCompletion()
+          : await evaluateToCompletion().timeout(
               timeout,
               onTimeout: () {
                 throw TimeoutException('JS eval timeout', timeout);
               },
             );
-      } else {
-        result = await _runtime.evaluateAsync(script);
-      }
-
-      if (result.isPromise) {
-        final promiseResult = await _runtime.handlePromise(result);
-        return _toScriptResult(promiseResult);
-      }
       return _toScriptResult(result);
     } on TimeoutException catch (error) {
       return ScriptResult.failure(
@@ -142,6 +161,10 @@ class FlutterJsScriptEngine implements ScriptEngine {
       );
     } finally {
       if (hostChannel != null) {
+        _rejectChannelRequests(
+          hostChannel,
+          'Host bridge evaluation completed before request resolution',
+        );
         _removeHostBridge(hostChannel);
       }
     }
@@ -172,11 +195,12 @@ class FlutterJsScriptEngine implements ScriptEngine {
       // Async methods: return a pending marker and resolve later.
       if (asyncSet.contains(method)) {
         final requestId = _asyncRequestId++;
-        _pendingAsyncRequests[requestId] = bridge
+        _pendingAsyncRequests[requestId] = channelName;
+        bridge
             .invokeForJsAsync(method, rawArgs.cast<Object?>())
             .then((value) => _resolveAsyncRequest(requestId, value, null))
             .catchError((Object error) {
-              _resolveAsyncRequest(requestId, null, error.toString());
+              _resolveAsyncRequest(requestId, null, _safeHostError(error));
             });
         return <String, Object?>{'async': true, 'id': requestId};
       }
@@ -315,25 +339,57 @@ class FlutterJsScriptEngine implements ScriptEngine {
   /// Called when [invokeForJsAsync] completes. Evaluates JS to
   /// resolve/reject the Promise stored in `globalThis.__legadoPending[id]`.
   void _resolveAsyncRequest(int id, Object? value, String? error) {
-    _pendingAsyncRequests.remove(id);
+    if (_pendingAsyncRequests.remove(id) == null || _disposed) return;
     try {
+      final guard =
+          'globalThis.__legadoPending && globalThis.__legadoPending[$id]';
       if (error != null) {
         final safeError = jsonEncode(error);
         _runtime.evaluate(
-          'globalThis.__legadoPending[$id]'
+          'if ($guard) { globalThis.__legadoPending[$id]'
           '.reject(new Error($safeError));'
-          'delete globalThis.__legadoPending[$id];',
+          'delete globalThis.__legadoPending[$id]; }',
         );
       } else {
         final jsonValue = jsonEncode(value);
         _runtime.evaluate(
-          'globalThis.__legadoPending[$id].resolve($jsonValue);'
-          'delete globalThis.__legadoPending[$id];',
+          'if ($guard) { globalThis.__legadoPending[$id].resolve($jsonValue);'
+          'delete globalThis.__legadoPending[$id]; }',
         );
       }
     } catch (_) {
-      // Runtime may be disposed or promise already GC'd
+      // dispose() rejects pending promises before closing the runtime.
     }
+  }
+
+  void _rejectChannelRequests(String channel, String reason) {
+    final ids = _pendingAsyncRequests.entries
+        .where((entry) => entry.value == channel)
+        .map((entry) => entry.key)
+        .toList();
+    for (final id in ids) {
+      _rejectPendingRequest(id, reason);
+    }
+  }
+
+  void _rejectPendingRequest(int id, String reason) {
+    if (_pendingAsyncRequests.remove(id) == null || _disposed) return;
+    try {
+      final safeReason = jsonEncode(reason);
+      _runtime.evaluate(
+        '(() => { const pending = globalThis.__legadoPending && '
+        'globalThis.__legadoPending[$id];'
+        'if (pending) { pending.reject(new Error($safeReason));'
+        'delete globalThis.__legadoPending[$id]; } })();',
+      );
+    } catch (_) {
+      // Platform teardown may make the runtime unavailable.
+    }
+  }
+
+  String _safeHostError(Object error) {
+    if (error is ScriptEngineException) return error.message;
+    return error.toString();
   }
 
   ScriptResult _toScriptResult(JsEvalResult result) {
@@ -432,6 +488,28 @@ class FlutterJsScriptEngine implements ScriptEngine {
 
   @override
   Future<void> dispose() async {
+    if (_disposed || _disposing) return;
+    _disposing = true;
+    for (final id in _pendingAsyncRequests.keys.toList()) {
+      _rejectPendingRequest(
+        id,
+        'runtimeUnavailable: ScriptEngine disposed during async host call',
+      );
+    }
+    _runtime.executePendingJob();
+    final active = _activeEvaluations.toList();
+    if (active.isNotEmpty) {
+      await Future.wait(
+        active.map((evaluation) async {
+          try {
+            await evaluation;
+          } catch (_) {
+            // The caller receives the original evaluation error.
+          }
+        }),
+      );
+    }
+    _disposed = true;
     _runtime.dispose();
   }
 

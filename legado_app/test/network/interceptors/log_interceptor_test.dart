@@ -66,6 +66,31 @@ void main() {
       expect(logs.first, contains('example.com'));
     });
 
+    test('redacts sensitive URL and error details', () {
+      final logs = <String>[];
+      final interceptor = NetworkLogInterceptor(logger: logs.add);
+      final options = RequestOptions(
+        path: 'https://user:pass@example.com/path?password=secret&q=visible',
+        method: 'GET',
+      );
+      final handler = _ErrorHandler();
+
+      interceptor.onError(
+        DioException(
+          requestOptions: options,
+          type: DioExceptionType.connectionError,
+          message: 'Authorization=Bearer-secret Cookie=session-secret',
+        ),
+        handler,
+      );
+
+      expect(logs.single, contains('q=visible'));
+      expect(logs.single, isNot(contains('user:pass')));
+      expect(logs.single, isNot(contains('password=secret')));
+      expect(logs.single, isNot(contains('Bearer-secret')));
+      expect(logs.single, isNot(contains('session-secret')));
+    });
+
     test('does not log when disabled', () {
       final logs = <String>[];
       final interceptor = NetworkLogInterceptor(
@@ -89,13 +114,14 @@ void main() {
       final options = RequestOptions(
         path: 'https://example.com',
         method: 'POST',
-        data: 'hello',
+        data: 'password=secret',
       );
       final handler = _RequestHandler();
 
       interceptor.onRequest(options, handler);
 
       expect(logs.any((l) => l.contains('body')), isTrue);
+      expect(logs.join(), isNot(contains('password=secret')));
     });
   });
 }

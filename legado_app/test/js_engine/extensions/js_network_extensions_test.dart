@@ -18,6 +18,7 @@ import 'package:legado_app/data/database/app_database.dart';
 import 'package:legado_app/data/database/database_connection.dart';
 import 'package:legado_app/js_engine/extensions/extensions.dart';
 import 'package:legado_app/network/cookie/cookie_store.dart';
+import 'package:legado_app/network/dio_client.dart';
 import 'package:legado_app/rule_engine/rule_engine.dart';
 
 /// 本地 HTTP 测试服务器。
@@ -153,9 +154,17 @@ class TestHttpServer {
 
 void main() {
   late TestHttpServer testServer;
+  final databases = <AppDatabase>[];
 
   setUpAll(() async {
     testServer = await TestHttpServer.start();
+  });
+
+  tearDown(() async {
+    for (final database in databases) {
+      await database.close();
+    }
+    databases.clear();
   });
 
   tearDownAll(() async {
@@ -164,6 +173,7 @@ void main() {
 
   CookieStore createStore() {
     final db = AppDatabase(openInMemoryDatabaseConnection());
+    databases.add(db);
     return CookieStore(db.cookieDao);
   }
 
@@ -171,6 +181,7 @@ void main() {
     late JsNetworkExtensions extensions;
 
     setUp(() {
+      final store = createStore();
       extensions = JsNetworkExtensions(
         context: JsExtensionContext(
           source: const SimpleAnalyzeRuleSource(
@@ -179,7 +190,8 @@ void main() {
           ),
           enabledCookieJar: true,
         ),
-        cookieStore: createStore(),
+        networkClient: createDio(cookieStore: store),
+        cookieStore: store,
       );
     });
 
@@ -236,10 +248,17 @@ void main() {
       );
     });
 
-    test('non-2xx status code is returned without throwing', () async {
-      final result = await extensions.get('${testServer.base}/status/404', {});
-
-      expect(result['statusCode'], 404);
+    test('direct get throws httpError for 4xx like Jsoup', () async {
+      await expectLater(
+        extensions.get('${testServer.base}/status/404', {}),
+        throwsA(
+          isA<JsExtensionError>().having(
+            (error) => error.kind,
+            'kind',
+            JsExtensionErrorKind.httpError,
+          ),
+        ),
+      );
     });
 
     test('timeout throws JsExtensionError with timeout kind', () async {
@@ -293,6 +312,7 @@ void main() {
           ),
           enabledCookieJar: true,
         ),
+        networkClient: createDio(cookieStore: cookieStore),
         cookieStore: cookieStore,
       );
     });
@@ -371,6 +391,7 @@ void main() {
             bookSourceName: 'Test Source',
           ),
         ),
+        networkClient: createDio(),
       );
     });
 
@@ -405,6 +426,32 @@ void main() {
       }
     });
 
+    test('skipRateLimit bypasses source rate only', () async {
+      ConcurrentRateLimiter.reset();
+      final store = createStore();
+      final rateLimited = JsNetworkExtensions(
+        context: JsExtensionContext(
+          source: const SimpleAnalyzeRuleSource(
+            bookSourceUrl: 'https://rate.example',
+            key: 'e5-rate-test',
+            concurrentRate: '2/1000',
+          ),
+        ),
+        networkClient: createDio(cookieStore: store),
+        cookieStore: store,
+        maxConcurrency: 1,
+      );
+      final urls = ['${testServer.base}/get?n=1', '${testServer.base}/get?n=2'];
+
+      final skipped = await rateLimited.ajaxAll(urls, true);
+      expect(skipped, hasLength(2));
+      expect(ConcurrentRateLimiter.records, isEmpty);
+
+      final limited = await rateLimited.ajaxAll(urls);
+      expect(limited, hasLength(2));
+      expect(ConcurrentRateLimiter.records['e5-rate-test']?.frequency, 2);
+    });
+
     test('ajaxTestAll returns list of responses with timeout', () async {
       final results = await extensions.ajaxTestAll([
         '${testServer.base}/get?n=1',
@@ -423,7 +470,7 @@ void main() {
 
       expect(results.length, 3);
       expect(results[0]['code'], 200);
-      expect(results[1]['code'], 0); // Failed
+      expect(results[1]['code'], 200); // Android error StrResponse
       expect(results[2]['code'], 200);
     });
 
@@ -462,6 +509,7 @@ void main() {
           ),
           enabledCookieJar: true,
         ),
+        networkClient: createDio(cookieStore: cookieStore1),
         cookieStore: cookieStore1,
       );
 
@@ -473,6 +521,7 @@ void main() {
           ),
           enabledCookieJar: true,
         ),
+        networkClient: createDio(cookieStore: cookieStore2),
         cookieStore: cookieStore2,
       );
 
@@ -497,6 +546,7 @@ void main() {
               bookSourceName: 'Test Source',
             ),
           ),
+          networkClient: createDio(),
         );
 
         JsExtensionError? capturedError;
@@ -561,6 +611,7 @@ void main() {
     late JsNetworkExtensions extensions;
 
     setUp(() {
+      final store = createStore();
       extensions = JsNetworkExtensions(
         context: JsExtensionContext(
           source: const SimpleAnalyzeRuleSource(
@@ -569,7 +620,8 @@ void main() {
           ),
           enabledCookieJar: true,
         ),
-        cookieStore: createStore(),
+        networkClient: createDio(cookieStore: store),
+        cookieStore: store,
       );
     });
 

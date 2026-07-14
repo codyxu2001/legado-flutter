@@ -78,21 +78,9 @@ void main() {
         ),
       );
 
-      await expectLater(
-        rule.evalJS('java.ajax("https://example.com")'),
-        throwsA(
-          isA<AnalyzeRuleException>()
-              .having(
-                (error) => error.code,
-                'code',
-                AnalyzeRuleErrorCode.scriptError,
-              )
-              .having(
-                (error) => error.message,
-                'message',
-                contains('java.ajax is not implemented'),
-              ),
-        ),
+      expect(
+        await rule.evalJS('java.ajax("https://example.com")'),
+        contains('network client unavailable'),
       );
       await expectLater(
         rule.evalJS('source.getHeaderMap()'),
