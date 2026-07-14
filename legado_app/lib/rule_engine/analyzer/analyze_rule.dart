@@ -36,6 +36,7 @@
 //   读写变量。E4 的 getSource/getTag 作为 JsExtensions 方法实现时，
 //   委托到 context。
 
+import 'dart:async';
 import 'dart:convert';
 
 import '../../js_engine/extensions/js_core_extensions.dart';
@@ -45,7 +46,6 @@ import '../parser/parser_mode.dart';
 import '../parser/rule_prefix.dart';
 import '../url_utils.dart';
 import 'analyze_rule_context.dart';
-import 'analyze_rule_diagnostics.dart';
 import 'analyze_rule_exception.dart';
 import 'rule_preprocessor.dart';
 
@@ -63,30 +63,38 @@ class AnalyzeRule {
 
   final AnalyzeRuleContext _context;
 
-  /// 当前内容（setContent 设置）。
-  Object? _content;
+  Object? _configuredContent;
+  String? _configuredBaseUrl;
+  bool _configuredIsJsonContent = false;
+  bool _configuredIsRegex = false;
 
-  /// 当前 baseUrl（setBaseUrl / setContent 设置）。
-  String? _baseUrl;
+  static final Object _invocationZoneKey = Object();
+  Future<void> _operationTail = Future<void>.value();
 
-  /// 当前内容是否为 JSON（setContent 时检测）。
-  bool _isJsonContent = false;
+  _AnalyzeRuleInvocation? get _invocation =>
+      Zone.current[_invocationZoneKey] as _AnalyzeRuleInvocation?;
 
-  /// 是否强制 regex 模式（splitAnalyzeSourceRule allInOne=true 且规则以 : 开头时）。
-  bool _isRegex = false;
+  Object? get _content => _invocation?.content ?? _configuredContent;
+  set _content(Object? value) => _configuredContent = value;
 
-  /// 当前 JS/规则递归深度（对齐 Android `evalJSCallCount`）。
-  ///
-  /// 每次进入 `_evalJsAsync` / `_evalInnerRuleAsync` / `_applyPutMap` 递增，
-  /// 超过 [kMaxEvalDepth] 抛 AnalyzeRuleException。
-  /// 每次 getString/getStringList/getElement/getElements/evalJS 公开入口重置为 0。
-  int _evalDepth = 0;
+  String? get _baseUrl => _invocation?.baseUrl ?? _configuredBaseUrl;
+  set _baseUrl(String? value) => _configuredBaseUrl = value;
 
-  /// 正在求值的 @put key 集合（自引用保护）。
-  ///
-  /// _applyPutMap 求值 value 时将 key 加入此集合；求值完成移除。
-  /// 若 value 中 `@get:{key}` 引用自身，get(key) 返回空字符串（未保存）。
-  final Set<String> _putEvaluating = <String>{};
+  bool get _isJsonContent =>
+      _invocation?.isJsonContent ?? _configuredIsJsonContent;
+  set _isJsonContent(bool value) => _configuredIsJsonContent = value;
+
+  bool get _isRegex => _invocation?.isRegex ?? _configuredIsRegex;
+  set _isRegex(bool value) => _configuredIsRegex = value;
+
+  int get _evalDepth => _invocation?.evalDepth ?? 0;
+  set _evalDepth(int value) {
+    final invocation = _invocation;
+    if (invocation != null) invocation.evalDepth = value;
+  }
+
+  Set<String> get _putEvaluating =>
+      _invocation?.putEvaluating ?? const <String>{};
 
   /// 获取当前上下文（E4 协议：E4 通过 context 读取 source/tag）。
   AnalyzeRuleContext get context => _context;
@@ -146,6 +154,16 @@ class AnalyzeRule {
     bool isUrl = false,
     bool unescape = true,
   }) async {
+    if (_invocation == null) {
+      return _runSerialized(
+        () => getString(
+          ruleStr,
+          mContent: mContent,
+          isUrl: isUrl,
+          unescape: unescape,
+        ),
+      );
+    }
     if (ruleStr == null || ruleStr.isEmpty) return '';
 
     final segments = splitTopLevelRule(ruleStr);
@@ -177,7 +195,7 @@ class AnalyzeRule {
         await sourceRule.makeUpRule(
           result,
           evalJs: (jsExpr) => _evalJsAsyncForInline(jsExpr, result),
-          getVariable: (key) => _context.variables.get(key),
+          getVariable: get,
           evalInnerRule: (innerRule) => _evalInnerRuleAsync(innerRule, result),
         );
 
@@ -221,6 +239,11 @@ class AnalyzeRule {
     Object? mContent,
     bool isUrl = false,
   }) async {
+    if (_invocation == null) {
+      return _runSerialized(
+        () => getStringList(ruleStr, mContent: mContent, isUrl: isUrl),
+      );
+    }
     if (ruleStr == null || ruleStr.isEmpty) return const <String>[];
 
     final segments = splitTopLevelRule(ruleStr);
@@ -249,7 +272,7 @@ class AnalyzeRule {
         await sourceRule.makeUpRule(
           result,
           evalJs: (jsExpr) => _evalJsAsyncForInline(jsExpr, result),
-          getVariable: (key) => _context.variables.get(key),
+          getVariable: get,
           evalInnerRule: (innerRule) => _evalInnerRuleAsync(innerRule, result),
         );
 
@@ -296,6 +319,9 @@ class AnalyzeRule {
   ///
   /// 对齐 Android `getElement(ruleStr)`。
   Future<Object?> getElement(String? ruleStr) async {
+    if (_invocation == null) {
+      return _runSerialized(() => getElement(ruleStr));
+    }
     if (ruleStr == null || ruleStr.isEmpty) return null;
 
     final segments = splitTopLevelRule(ruleStr);
@@ -324,7 +350,7 @@ class AnalyzeRule {
         await sourceRule.makeUpRule(
           result,
           evalJs: (jsExpr) => _evalJsAsyncForInline(jsExpr, result),
-          getVariable: (key) => _context.variables.get(key),
+          getVariable: get,
           evalInnerRule: (innerRule) => _evalInnerRuleAsync(innerRule, result),
         );
 
@@ -344,6 +370,9 @@ class AnalyzeRule {
   ///
   /// 对齐 Android `getElements(ruleStr)`。
   Future<List<Object>> getElements(String? ruleStr) async {
+    if (_invocation == null) {
+      return _runSerialized(() => getElements(ruleStr));
+    }
     if (ruleStr == null || ruleStr.isEmpty) return const <Object>[];
 
     final segments = splitTopLevelRule(ruleStr);
@@ -372,7 +401,7 @@ class AnalyzeRule {
         await sourceRule.makeUpRule(
           result,
           evalJs: (jsExpr) => _evalJsAsyncForInline(jsExpr, result),
-          getVariable: (key) => _context.variables.get(key),
+          getVariable: get,
           evalInnerRule: (innerRule) => _evalInnerRuleAsync(innerRule, result),
         );
 
@@ -392,12 +421,25 @@ class AnalyzeRule {
   ///
   /// F1 仅写入 context.variables 局部存储，不写入 chapter/book/source。
   String put(String key, String value) {
-    return _context.variables.put(key, value);
+    final invocation = _invocation;
+    if (invocation == null) return _context.variables.put(key, value);
+    invocation.modifiedVariables.add(key);
+    invocation.variables[key] = value;
+    return value;
   }
 
   /// 读取变量（对齐 Android `get(key)`）。
   String get(String key) {
-    return _context.variables.get(key);
+    final invocation = _invocation;
+    if (invocation == null) return _context.variables.get(key);
+    if (invocation.putEvaluating.contains(key)) {
+      throw AnalyzeRuleException(
+        '@put 变量存在循环依赖: $key',
+        code: AnalyzeRuleErrorCode.invalidRule,
+        stage: AnalyzeRuleStage.variableSubstitution,
+      );
+    }
+    return _context.variables.getWithLocal(key, invocation.variables);
   }
 
   /// 执行 JS（对齐 Android `evalJS(jsStr, result)`）。
@@ -414,6 +456,9 @@ class AnalyzeRule {
   /// F1 不注入：java/cookie/cache/book/chapter/title/nextChapterUrl/rssArticle
   /// （这些需 E4-E7 JsExtensions 实现，F1 不实现）。
   Future<Object?> evalJS(String jsStr, {Object? result}) async {
+    if (_invocation == null) {
+      return _runSerialized(() => evalJS(jsStr, result: result));
+    }
     final isTopLevel = _evalDepth == 0;
     try {
       return await _evalJsAsync(jsStr, result ?? _content);
@@ -422,73 +467,129 @@ class AnalyzeRule {
     }
   }
 
+  Future<T> _runSerialized<T>(Future<T> Function() operation) {
+    final invocation = _AnalyzeRuleInvocation(
+      content: _configuredContent,
+      baseUrl: _configuredBaseUrl,
+      isJsonContent: _configuredIsJsonContent,
+      isRegex: _configuredIsRegex,
+      variables: _context.variables.localSnapshot,
+    );
+    final previous = _operationTail;
+    final completed = Completer<void>();
+    _operationTail = completed.future;
+
+    return () async {
+      await previous;
+      try {
+        return await runZoned(
+          operation,
+          zoneValues: <Object, Object>{_invocationZoneKey: invocation},
+        );
+      } finally {
+        _context.variables.commitLocalUpdates(
+          invocation.variables,
+          invocation.modifiedVariables,
+        );
+        completed.complete();
+      }
+    }();
+  }
+
   // ============== 内部实现 ==============
 
   /// @put:{...} 保存变量（对齐 Android `putRule`）。
   ///
   /// 对每个 (key, value)：通过 `getString(value)` 求值后保存到 local variables。
   /// - value 可以是规则字符串（@css:... / $.title / {{...}} JS 等）
-  /// - 自引用保护：key 加入 `_putEvaluating` 集合，value 中 `@get:{key}` 返回空
+  /// - 循环保护：依赖图和 `_putEvaluating` 同时阻止直接或间接自引用
   /// - 递归深度保护：通过 `_evalDepth` 限制
   /// - 不写入全局单例，不修改 source.variableMap
   Future<void> _applyPutMap(AnalyzeSourceRule sourceRule) async {
-    for (final entry in sourceRule.putMap.entries) {
-      final key = entry.key;
-      final rawValue = entry.value;
-
-      // 自引用保护：若 key 正在求值，跳过并记录诊断
-      if (_putEvaluating.contains(key)) {
-        _context.diagnostics.log(
-          AnalyzeRuleDiagnostic(
-            stage: AnalyzeRuleStage.variableSubstitution,
-            level: AnalyzeRuleDiagnosticLevel.warning,
-            message: '@put 自引用检测：key=$key 已在求值中，跳过',
-            rule: rawValue,
-          ),
-        );
-        continue;
-      }
-
-      // 深度保护
-      if (_evalDepth >= kMaxEvalDepth) {
-        throw AnalyzeRuleException(
-          '@put 求值递归深度超限（>$kMaxEvalDepth）',
-          code: AnalyzeRuleErrorCode.invalidRule,
-          stage: AnalyzeRuleStage.variableSubstitution,
-          rule: rawValue,
-        );
-      }
-
-      _putEvaluating.add(key);
-      _evalDepth++;
-      try {
-        // 对齐 Android: put(key, getString(value))
-        // getString 使用 this._content（原始内容），不是中间 result
-        final evaluatedValue = await getString(rawValue);
-        _context.variables.put(key, evaluatedValue);
-      } catch (e, st) {
-        // 求值失败：归一化为 AnalyzeRuleException，不静默写入原始表达式
-        if (e is AnalyzeRuleException) {
+    if (sourceRule.putMap.isEmpty) return;
+    _validatePutDependencies(sourceRule.putMap);
+    final variablesBefore = Map<String, String>.from(_invocation!.variables);
+    try {
+      for (final entry in sourceRule.putMap.entries) {
+        final key = entry.key;
+        final rawValue = entry.value;
+        if (_evalDepth >= kMaxEvalDepth) {
           throw AnalyzeRuleException(
-            '@put:{$key:...} value 求值失败: ${e.message}',
-            code: e.code,
+            '@put 求值递归深度超限（>$kMaxEvalDepth）',
+            code: AnalyzeRuleErrorCode.invalidRule,
             stage: AnalyzeRuleStage.variableSubstitution,
-            cause: e.cause ?? e,
-            stackTrace: st,
+            rule: rawValue,
           );
         }
+
+        _putEvaluating.add(key);
+        _evalDepth++;
+        try {
+          final evaluatedValue = await getString(rawValue);
+          put(key, evaluatedValue);
+        } catch (error, stackTrace) {
+          if (error is AnalyzeRuleException) {
+            throw AnalyzeRuleException(
+              '@put:{$key:...} value 求值失败: ${error.message}',
+              code: error.code,
+              stage: AnalyzeRuleStage.variableSubstitution,
+              cause: error.cause ?? error,
+              stackTrace: stackTrace,
+            );
+          }
+          throw AnalyzeRuleException(
+            '@put:{$key:...} value 求值失败: $error',
+            code: AnalyzeRuleErrorCode.invalidRule,
+            stage: AnalyzeRuleStage.variableSubstitution,
+            rule: rawValue,
+            cause: error,
+            stackTrace: stackTrace,
+          );
+        } finally {
+          _evalDepth--;
+          _putEvaluating.remove(key);
+        }
+      }
+    } catch (_) {
+      _invocation!.variables
+        ..clear()
+        ..addAll(variablesBefore);
+      rethrow;
+    }
+  }
+
+  void _validatePutDependencies(Map<String, String> putMap) {
+    final dependencies = <String, Set<String>>{};
+    final getPattern = RegExp(r'@get:\{([^}]+)\}', caseSensitive: false);
+    for (final entry in putMap.entries) {
+      dependencies[entry.key] = getPattern
+          .allMatches(entry.value)
+          .map((match) => match.group(1)!)
+          .where(putMap.containsKey)
+          .toSet();
+    }
+
+    final visited = <String>{};
+    final visiting = <String>{};
+    void visit(String key) {
+      if (visiting.contains(key)) {
         throw AnalyzeRuleException(
-          '@put:{$key:...} value 求值失败: ${e.toString()}',
+          '@put 变量存在循环依赖: $key',
           code: AnalyzeRuleErrorCode.invalidRule,
           stage: AnalyzeRuleStage.variableSubstitution,
-          rule: rawValue,
-          cause: e,
-          stackTrace: st,
+          rule: putMap[key],
         );
-      } finally {
-        _evalDepth--;
-        _putEvaluating.remove(key);
       }
+      if (!visited.add(key)) return;
+      visiting.add(key);
+      for (final dependency in dependencies[key] ?? const <String>{}) {
+        visit(dependency);
+      }
+      visiting.remove(key);
+    }
+
+    for (final key in putMap.keys) {
+      visit(key);
     }
   }
 
@@ -809,7 +910,9 @@ class AnalyzeRule {
       'page': _context.page,
       'result': result,
       'src': _content,
-      'variables': _context.variables.snapshot(),
+      'variables': _context.variables.snapshotWithLocal(
+        _invocation?.variables ?? _context.variables.localSnapshot,
+      ),
     };
 
     try {
@@ -909,4 +1012,23 @@ class AnalyzeRule {
         .replaceAll('&#39;', "'")
         .replaceAll('&nbsp;', ' ');
   }
+}
+
+class _AnalyzeRuleInvocation {
+  _AnalyzeRuleInvocation({
+    required this.content,
+    required this.baseUrl,
+    required this.isJsonContent,
+    required this.isRegex,
+    required Map<String, String> variables,
+  }) : variables = Map<String, String>.from(variables);
+
+  final Object? content;
+  final String? baseUrl;
+  final bool isJsonContent;
+  final bool isRegex;
+  int evalDepth = 0;
+  final Set<String> putEvaluating = <String>{};
+  final Map<String, String> variables;
+  final Set<String> modifiedVariables = <String>{};
 }

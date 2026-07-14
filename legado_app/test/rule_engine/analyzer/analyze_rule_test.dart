@@ -949,10 +949,16 @@ void main() {
       final engine = _FakeScriptEngine();
       final context = AnalyzeRuleContext(scriptEngine: engine);
       final rule = AnalyzeRule(context)..setContent('<div>x</div>');
-      // @put value 引用自身 key → @get:{selfKey} 返回空（key 尚未保存）
-      // 不应无限递归
-      await rule.getString('@put:{"selfKey":"@get:{selfKey}"}@css:div@text');
-      // selfKey 应为空字符串（@get:{selfKey} 在求值时返回空，因为 selfKey 尚未保存）
+      await expectLater(
+        rule.getString('@put:{"selfKey":"@get:{selfKey}"}@css:div@text'),
+        throwsA(
+          isA<AnalyzeRuleException>().having(
+            (error) => error.code,
+            'code',
+            AnalyzeRuleErrorCode.invalidRule,
+          ),
+        ),
+      );
       expect(rule.get('selfKey'), '');
     });
 
