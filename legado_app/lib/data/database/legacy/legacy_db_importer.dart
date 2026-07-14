@@ -65,7 +65,10 @@ class LegacyDbImporter {
     var sourceTransactionOpen = false;
     try {
       sourceDb = _openReadOnly(options.sourcePath);
-      _assertSafeSourceJournalMode(sourceDb);
+      // A persisted WAL journal mode is safe after a complete checkpoint and
+      // clean close. Active sidecars, not the historical mode flag, determine
+      // whether the source snapshot can be proven self-contained.
+      _assertNoSourceSidecars(options.sourcePath);
       sourceDb.execute('BEGIN');
       sourceTransactionOpen = true;
 
@@ -241,7 +244,15 @@ class LegacyDbImporter {
   Database _openReadOnly(String path) {
     Database? db;
     try {
-      db = sqlite3.open(path, mode: OpenMode.readOnly);
+      final uri = Uri.file(path)
+          .replace(
+            queryParameters: const <String, String>{
+              'mode': 'ro',
+              'immutable': '1',
+            },
+          )
+          .toString();
+      db = sqlite3.open(uri, mode: OpenMode.readOnly, uri: true);
       db.execute('PRAGMA query_only = 1');
       return db;
     } catch (error) {
@@ -263,16 +274,6 @@ class LegacyDbImporter {
           'database before importing.',
         );
       }
-    }
-  }
-
-  void _assertSafeSourceJournalMode(Database sourceDb) {
-    final mode = sourceDb.select('PRAGMA journal_mode').first.values.first;
-    if (mode.toString().toLowerCase() == 'wal') {
-      throw const LegacyDbImportException(
-        'Unsafe legacy database snapshot: database is configured for WAL. '
-        'Checkpoint and close the Android database before importing.',
-      );
     }
   }
 
@@ -478,7 +479,9 @@ class LegacyDbImporter {
   /// 3. If no matching book is found, the row is skipped and a field loss
   ///    is recorded.
   /// 4. Maps `time` -> `created_at` and `updated_at`.
-  /// 5. Uses legacy `time` plus the complete bookmark payload for idempotency.
+  /// 5. Uses legacy time as the stable migration identity. If the same
+  ///    identity has different payload, preserves the target row and reports
+  ///    the conflict.
   Future<LegacyTableImportResult> _importBookmarks({
     required Database sourceDb,
     required LegacyRoomTable legacyTable,
@@ -488,8 +491,8 @@ class LegacyDbImporter {
     const specialConversionNote =
         'time PK -> autoIncrement id; '
         'bookName+bookAuthor -> bookUrl FK lookup; '
-        'time -> created_at/updated_at stable identity; '
-        'exact payload pre-check preserves distinct bookmarks';
+        'time PK -> created_at stable identity; '
+        'same-time payload conflicts preserve the target row';
 
     // Check if source table exists.
     final tableExists = _tableExists(sourceDb, legacyTable.name);
@@ -608,39 +611,31 @@ class LegacyDbImporter {
             }
             final updatedAt = createdAt;
 
-            final exactExisting = await _targetDb
+            final sameIdentity = await _targetDb
                 .customSelect(
-                  'SELECT count(*) as c FROM bookmarks '
-                  'WHERE created_at = ? AND book_url = ? '
-                  'AND chapter_index = ? AND position = ? '
-                  'AND chapter_title = ? AND content_preview = ? AND note = ?',
-                  variables: <Variable<Object>>[
-                    Variable<int>(createdAt),
-                    Variable<String>(bookUrl),
-                    Variable<int>(chapterIndex),
-                    Variable<int>(chapterPos),
-                    Variable<String>(chapterName),
-                    Variable<String>(bookText),
-                    Variable<String>(content),
-                  ],
-                )
-                .getSingle();
-            if ((exactExisting.data['c'] as int) > 0) {
-              rowsSkipped++;
-              continue;
-            }
-
-            final sameLegacyTime = await _targetDb
-                .customSelect(
-                  'SELECT count(*) as c FROM bookmarks WHERE created_at = ?',
+                  'SELECT book_url, chapter_index, position, chapter_title, '
+                  'content_preview, note FROM bookmarks '
+                  'WHERE created_at = ? ORDER BY id LIMIT 1',
                   variables: <Variable<Object>>[Variable<int>(createdAt)],
                 )
-                .getSingle();
-            if ((sameLegacyTime.data['c'] as int) > 0) {
-              fieldLosses.add(
-                'bookmarks: legacy time $createdAt already exists with '
-                'different content; preserved both rows',
-              );
+                .get();
+            if (sameIdentity.isNotEmpty) {
+              final existing = sameIdentity.first.data;
+              final samePayload =
+                  existing['book_url'] == bookUrl &&
+                  existing['chapter_index'] == chapterIndex &&
+                  existing['position'] == chapterPos &&
+                  existing['chapter_title'] == chapterName &&
+                  existing['content_preview'] == bookText &&
+                  existing['note'] == content;
+              if (!samePayload) {
+                fieldLosses.add(
+                  'bookmarks: legacy time $createdAt conflicts with an '
+                  'existing bookmark payload; preserved target row',
+                );
+              }
+              rowsSkipped++;
+              continue;
             }
 
             await _targetDb.customStatement(
@@ -1469,7 +1464,7 @@ class LegacyDbImporter {
       return const _UpsertStrategy(
         kind: _UpsertKind.insertWithPreCheck,
         checkColumns: <String>['created_at'],
-        note: 'legacy time plus exact bookmark payload pre-check',
+        note: 'legacy time identity; preserve target on payload conflict',
       );
     }
 

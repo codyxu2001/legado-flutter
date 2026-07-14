@@ -16,7 +16,7 @@ void main() {
   tearDown(() async => targetDb.close());
 
   group('LegacyDbImporter data safety', () {
-    test('rejects WAL sidecars without changing source files', () async {
+    test('rejects active WAL sidecars without changing source files', () async {
       final fixture = buildLegacyFixture(
         tableData: {
           'cookies': [
@@ -65,6 +65,49 @@ void main() {
       }
       expect(await _count(targetDb, 'cookies'), 0);
       expect(File('${fixture.path}-journal').existsSync(), isFalse);
+    });
+
+    test('imports checkpointed WAL database without sidecars', () async {
+      final fixture = buildLegacyFixture(
+        tableData: {
+          'cookies': [
+            {'url': 'https://checkpointed.example', 'cookie': 'safe=true'},
+          ],
+        },
+      );
+      final sourcePath = fixture.path;
+      addTearDown(() {
+        final directory = File(sourcePath).parent;
+        if (directory.existsSync()) directory.deleteSync(recursive: true);
+      });
+
+      final mode = fixture.db
+          .select('PRAGMA journal_mode = WAL')
+          .first
+          .values
+          .first;
+      expect(mode.toString().toLowerCase(), 'wal');
+      fixture.db.execute('PRAGMA wal_checkpoint(TRUNCATE)');
+      fixture.db.close();
+
+      for (final suffix in const ['-wal', '-shm', '-journal']) {
+        expect(File(sourcePath + suffix).existsSync(), isFalse);
+      }
+      final source = File(sourcePath);
+      final beforeLength = source.lengthSync();
+      final beforeModified = source.lastModifiedSync();
+
+      final report = await LegacyDbImporter(
+        targetDb,
+      ).import(LegacyDbImportOptions(sourcePath: sourcePath));
+
+      expect(report.success, isTrue);
+      expect(await _count(targetDb, 'cookies'), 1);
+      expect(source.lengthSync(), beforeLength);
+      expect(source.lastModifiedSync(), beforeModified);
+      for (final suffix in const ['-wal', '-shm', '-journal']) {
+        expect(File(sourcePath + suffix).existsSync(), isFalse);
+      }
     });
 
     test('read-only open failure does not create source sidecars', () async {
@@ -190,6 +233,48 @@ void main() {
       expect(rows[1].data['note'], 'note-b');
     });
 
+    test('same bookmark time with changed payload preserves target', () async {
+      final fixture = buildLegacyFixture(
+        tableData: {
+          'books': [_bookRow()],
+          'bookmarks': [
+            _bookmarkRow(time: 3000, note: 'original', preview: 'before'),
+          ],
+        },
+      );
+      addTearDown(fixture.dispose);
+      final importer = LegacyDbImporter(targetDb);
+      await importer.import(LegacyDbImportOptions(sourcePath: fixture.path));
+
+      fixture.db.execute(
+        'UPDATE bookmarks SET content = ?, bookText = ? WHERE time = ?',
+        ['changed', 'after', 3000],
+      );
+      final report = await importer.import(
+        LegacyDbImportOptions(sourcePath: fixture.path),
+      );
+
+      final rows = await targetDb
+          .customSelect(
+            'SELECT content_preview, note FROM bookmarks WHERE created_at = 3000',
+          )
+          .get();
+      expect(rows, hasLength(1));
+      expect(rows.single.data['content_preview'], 'before');
+      expect(rows.single.data['note'], 'original');
+      final result = report.tableResults.singleWhere(
+        (value) => value.legacyTable == 'bookmarks',
+      );
+      expect(result.rowsSkipped, 1);
+      expect(
+        result.fieldLosses.any(
+          (warning) =>
+              warning.contains('conflicts with an existing bookmark payload'),
+        ),
+        isTrue,
+      );
+    });
+
     test('replace_rules ignores legacy id and remains idempotent', () async {
       await targetDb.customStatement(
         'INSERT INTO replace_rules '
@@ -291,6 +376,53 @@ void main() {
       expect(progress.data['chapter_index'], 0);
       expect(progress.data['position'], 0);
       expect(progress.data['chapter_url'], 'chapter-0');
+    });
+
+    test('imports core tables from the real Room v89 schema', () async {
+      final fixture = buildRoomV89Fixture(
+        tableData: {
+          'book_sources': [_realSourceRow()],
+          'books': [_bookRow()],
+          'chapters': [_chapterRow()],
+          'bookmarks': [_bookmarkRow(time: 4000, note: 'room bookmark')],
+          'cookies': [
+            {'url': 'https://room.example', 'cookie': 'room=true'},
+          ],
+          'replace_rules': [_realReplaceRuleRow()],
+        },
+      );
+      addTearDown(fixture.dispose);
+
+      final bookmarkColumns = fixture.db.select(
+        'PRAGMA table_info("bookmarks")',
+      );
+      final timeColumn = bookmarkColumns.singleWhere(
+        (row) => row['name'] == 'time',
+      );
+      expect(timeColumn['type'], 'INTEGER');
+      expect(timeColumn['notnull'], 1);
+      expect(timeColumn['pk'], 1);
+      final chapterIndexes = fixture.db.select('PRAGMA index_list("chapters")');
+      expect(
+        chapterIndexes.any(
+          (row) =>
+              row['name'] == 'index_chapters_bookUrl_index' &&
+              row['unique'] == 1,
+        ),
+        isTrue,
+      );
+
+      final report = await LegacyDbImporter(
+        targetDb,
+      ).import(LegacyDbImportOptions(sourcePath: fixture.path));
+
+      expect(report.success, isTrue);
+      expect(await _count(targetDb, 'book_sources'), 1);
+      expect(await _count(targetDb, 'books'), 1);
+      expect(await _count(targetDb, 'book_chapters'), 1);
+      expect(await _count(targetDb, 'bookmarks'), 1);
+      expect(await _count(targetDb, 'cookies'), 1);
+      expect(await _count(targetDb, 'replace_rules'), 1);
     });
 
     test('books merge guards reading fields independently', () async {
@@ -554,6 +686,27 @@ Map<String, Object?> _replaceRuleRow({required int id}) {
     'scopeContent': 1,
     'excludeScope': null,
     'enabled': 1,
+    'isRegex': 1,
+    'timeoutMillisecond': 3000,
+    'sortOrder': 0,
+  };
+}
+
+Map<String, Object?> _realSourceRow() {
+  return {..._sourceRow(), 'respondTime': 180000, 'weight': 0};
+}
+
+Map<String, Object?> _realReplaceRuleRow() {
+  return {
+    'name': 'room-rule',
+    'group': null,
+    'pattern': 'room-pattern',
+    'replacement': 'room-replacement',
+    'scope': null,
+    'scopeTitle': 0,
+    'scopeContent': 1,
+    'excludeScope': null,
+    'isEnabled': 1,
     'isRegex': 1,
     'timeoutMillisecond': 3000,
     'sortOrder': 0,
