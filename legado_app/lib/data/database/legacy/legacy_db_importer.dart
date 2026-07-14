@@ -12,8 +12,8 @@
 /// - Uses the C7 [legacyRoomSchema] mapping to translate columns.
 /// - Writes to the target [AppDatabase] within a single transaction.
 /// - **Non-destructive**: never uses INSERT OR REPLACE / DELETE / DROP.
-///   Uses ON CONFLICT(...) DO UPDATE with COALESCE to preserve target values,
-///   or ON CONFLICT DO NOTHING to skip existing rows.
+///   Uses per-table conflict keys, update whitelists, timestamp guards, or
+///   ON CONFLICT DO NOTHING when a safe merge cannot be proven.
 /// - Fatal errors trigger a full transaction rollback.
 /// - Non-fatal field losses are recorded in the report.
 /// - Out-of-scope and deferred tables are skipped.
@@ -52,26 +52,28 @@ class LegacyDbImporter {
   /// mismatch, schema validation failure).
   Future<LegacyDbImportReport> import(LegacyDbImportOptions options) async {
     final startedAt = DateTime.now();
-
-    // 1. Validate source file exists.
     final sourceFile = File(options.sourcePath);
     if (!sourceFile.existsSync()) {
-      throw LegacyDbImportException(
-        'Source file does not exist: ${options.sourcePath}',
-      );
+      throw LegacyDbFileNotFoundException(options.sourcePath);
     }
 
-    // 2. Record source file modification time for integrity check.
-    final sourceMtimeBefore = sourceFile.lastModifiedSync();
+    _assertNoSourceSidecars(options.sourcePath);
+    final sourceModifiedAt = sourceFile.lastModifiedSync();
+    final sourceLength = sourceFile.lengthSync();
 
-    // 3. Open source database in read-only mode.
-    final sourceDb = _openReadOnly(options.sourcePath);
-
-    int legacyVersion;
+    Database? sourceDb;
+    var sourceTransactionOpen = false;
     try {
-      // 4. Check user_version.
+      sourceDb = _openReadOnly(options.sourcePath);
+      // A persisted WAL journal mode is safe after a complete checkpoint and
+      // clean close. Active sidecars, not the historical mode flag, determine
+      // whether the source snapshot can be proven self-contained.
+      _assertNoSourceSidecars(options.sourcePath);
+      sourceDb.execute('BEGIN');
+      sourceTransactionOpen = true;
+
       final versionResult = sourceDb.select('PRAGMA user_version').first;
-      legacyVersion = versionResult['user_version'] as int;
+      final legacyVersion = versionResult['user_version'] as int;
       if (legacyVersion != legacyRoomSchemaVersion) {
         throw LegacyDbVersionMismatchException(
           actual: legacyVersion,
@@ -79,146 +81,118 @@ class LegacyDbImporter {
         );
       }
 
-      // 5. Validate schema mapping (C8).
       final schemaDiff = validateLegacySchema();
       if (schemaDiff.hasErrors) {
         throw LegacySchemaValidationException(schemaDiff.errors);
       }
-
-      // 5b. Validate explicit import plan (C9-fix).
       final planErrors = validateImportPlan();
       if (planErrors.isNotEmpty) {
         throw LegacySchemaValidationException(planErrors);
       }
-
-      // 5c. Validate derived steps (C9-fix3).
       final derivedErrors = validateDerivedSteps();
       if (derivedErrors.isNotEmpty) {
         throw LegacySchemaValidationException(derivedErrors);
       }
 
-      // 6. Build per-table import results using explicit import plan order.
       final tableResults = <LegacyTableImportResult>[];
+      final derivedResults = <LegacyDerivedImportResult>[];
       final importedTables = <String>[];
       final skippedTables = <String>[];
       final fieldLossWarnings = <String>[];
       final specialConversions = <String>[];
-      final errors = <String>[];
 
-      // Track skipped out-of-scope / deferred tables (not in the plan).
       final plannedNames = legacyImportPlan.map((e) => e.legacyTable).toSet();
       for (final legacyTable in legacyRoomSchema) {
         if (legacyTable.scope == LegacyTableScope.outOfScope ||
             legacyTable.scope == LegacyTableScope.deferred ||
-            legacyTable.scope == LegacyTableScope.ignored) {
+            legacyTable.scope == LegacyTableScope.ignored ||
+            !legacyTable.hasFlutterCounterpart) {
           skippedTables.add(legacyTable.name);
           continue;
         }
-        // In-scope but without a Flutter counterpart.
-        if (!legacyTable.hasFlutterCounterpart) {
-          skippedTables.add(legacyTable.name);
-          continue;
-        }
-        // In-scope with Flutter counterpart but NOT in the plan: this is
-        // an error that must not be silently ignored (C9-fix requirement).
         if (!plannedNames.contains(legacyTable.name)) {
-          errors.add(
+          throw LegacySchemaValidationException(<String>[
             'In-scope table "${legacyTable.name}" has a Flutter counterpart '
-            'but is missing from legacyImportPlan',
-          );
+                'but is missing from legacyImportPlan',
+          ]);
         }
       }
 
-      // Import tables in explicit plan order (C9-fix).
-      final orderedTables = orderedInScopeTables();
-      for (final legacyTable in orderedTables) {
-        // Bookmarks requires a special conversion: legacy has bookName +
-        // bookAuthor (no bookUrl), Flutter has bookUrl FK. We resolve the
-        // bookUrl by looking up (bookName, bookAuthor) in the already-imported
-        // books table.
-        //
-        // replace_rules requires a special idempotency handler: it has an
-        // autoIncrement id with no natural unique constraint, so ON CONFLICT
-        // DO NOTHING cannot detect duplicate business content. We pre-check
-        // by a content fingerprint of all legacy-mapped business columns.
-        final LegacyTableImportResult result;
-        if (legacyTable.name == 'bookmarks') {
-          result = await _importBookmarks(
-            sourceDb: sourceDb,
-            legacyTable: legacyTable,
-            options: options,
-          );
-        } else if (legacyTable.name == 'replace_rules') {
-          result = await _importReplaceRules(
-            sourceDb: sourceDb,
-            legacyTable: legacyTable,
-            options: options,
-          );
-        } else {
-          result = await _importTable(
-            sourceDb: sourceDb,
-            legacyTable: legacyTable,
-            options: options,
-          );
-        }
-
-        tableResults.add(result);
-        if (result.rowsImported > 0) {
-          importedTables.add(legacyTable.name);
-        }
-        if (result.rowsRead > 0 &&
-            result.rowsImported == 0 &&
-            result.error == null) {
-          importedTables.add(legacyTable.name);
-        }
-        fieldLossWarnings.addAll(result.fieldLosses);
-        if (result.specialConversion != null) {
-          specialConversions.add(result.specialConversion!);
-        }
-        if (result.error != null) {
-          errors.add('${legacyTable.name}: ${result.error}');
-          if (options.stopOnError) break;
-        }
-      }
-
-      // 7. Run derived import steps (C9-fix3).
-      // These populate Flutter-native tables that have no direct legacy
-      // counterpart, by transforming data from already-imported legacy
-      // tables. They run AFTER all legacy tables are imported.
-      final derivedResults = <LegacyDerivedImportResult>[];
-      if (!options.dryRun && errors.isEmpty) {
-        for (final step in orderedDerivedSteps()) {
-          LegacyDerivedImportResult result;
-          if (step.name == 'derive_book_group_members') {
-            result = await _deriveBookGroupMembers(options: options);
-          } else if (step.name == 'derive_reading_progress') {
-            result = await _deriveReadingProgress(options: options);
+      Future<void> executeImport() async {
+        for (final legacyTable in orderedInScopeTables()) {
+          final LegacyTableImportResult result;
+          if (legacyTable.name == 'bookmarks') {
+            result = await _importBookmarks(
+              sourceDb: sourceDb!,
+              legacyTable: legacyTable,
+              options: options,
+            );
+          } else if (legacyTable.name == 'replace_rules') {
+            result = await _importReplaceRules(
+              sourceDb: sourceDb!,
+              legacyTable: legacyTable,
+              options: options,
+            );
           } else {
-            continue;
+            result = await _importTable(
+              sourceDb: sourceDb!,
+              legacyTable: legacyTable,
+              options: options,
+            );
           }
-          derivedResults.add(result);
-          fieldLossWarnings.addAll(result.warnings);
-          if (result.error != null) {
-            errors.add('${step.name}: ${result.error}');
-            if (options.stopOnError) break;
+
+          tableResults.add(result);
+          if (result.rowsRead > 0) importedTables.add(legacyTable.name);
+          fieldLossWarnings.addAll(result.fieldLosses);
+          if (result.specialConversion != null) {
+            specialConversions.add(result.specialConversion!);
+          }
+          if (result.error != null || result.rowsFailed > 0) {
+            final detail = result.error ?? '${result.rowsFailed} row(s) failed';
+            throw LegacyImportTransactionException(
+              '${legacyTable.name} import failed: $detail',
+            );
           }
         }
-      }
 
-      // 8. Verify source file was not modified.
-      final sourceMtimeAfter = sourceFile.lastModifiedSync();
-      if (sourceMtimeAfter != sourceMtimeBefore) {
-        errors.add(
-          'WARNING: Source file modification time changed during import '
-          '($sourceMtimeBefore -> $sourceMtimeAfter)',
+        if (!options.dryRun) {
+          for (final step in orderedDerivedSteps()) {
+            final LegacyDerivedImportResult result;
+            if (step.name == 'derive_book_group_members') {
+              result = await _deriveBookGroupMembers(options: options);
+            } else if (step.name == 'derive_reading_progress') {
+              result = await _deriveReadingProgress(options: options);
+            } else {
+              continue;
+            }
+            derivedResults.add(result);
+            fieldLossWarnings.addAll(result.warnings);
+            if (result.error != null || result.rowsFailed > 0) {
+              final detail =
+                  result.error ?? '${result.rowsFailed} row(s) failed';
+              throw LegacyImportTransactionException(
+                '${step.name} failed: $detail',
+              );
+            }
+          }
+        }
+
+        _verifySourceUnchanged(
+          sourceFile,
+          expectedModifiedAt: sourceModifiedAt,
+          expectedLength: sourceLength,
         );
       }
 
-      sourceDb.close();
+      if (options.dryRun) {
+        await executeImport();
+      } else {
+        await _targetDb.transaction(executeImport);
+      }
 
+      sourceDb.execute('COMMIT');
+      sourceTransactionOpen = false;
       final completedAt = DateTime.now();
-      final success = errors.isEmpty;
-
       return LegacyDbImportReport(
         legacyVersion: legacyVersion,
         targetSchemaVersion: _targetDb.schemaVersion,
@@ -230,34 +204,98 @@ class LegacyDbImporter {
         skippedTables: skippedTables,
         tableResults: tableResults,
         derivedResults: derivedResults,
-        totalRowsRead: tableResults.fold(0, (s, r) => s + r.rowsRead),
-        totalRowsImported: tableResults.fold(0, (s, r) => s + r.rowsImported),
-        totalRowsSkipped: tableResults.fold(0, (s, r) => s + r.rowsSkipped),
-        totalRowsFailed: tableResults.fold(0, (s, r) => s + r.rowsFailed),
+        totalRowsRead: tableResults.fold(0, (sum, row) => sum + row.rowsRead),
+        totalRowsImported: tableResults.fold(
+          0,
+          (sum, row) => sum + row.rowsImported,
+        ),
+        totalRowsSkipped: tableResults.fold(
+          0,
+          (sum, row) => sum + row.rowsSkipped,
+        ),
+        totalRowsFailed: tableResults.fold(
+          0,
+          (sum, row) => sum + row.rowsFailed,
+        ),
         fieldLossWarnings: fieldLossWarnings,
         specialConversions: specialConversions,
-        errors: errors,
-        success: success,
+        errors: const <String>[],
+        success: true,
       );
-    } catch (e) {
-      sourceDb.close();
+    } on LegacyDbImportException {
       rethrow;
+    } catch (error) {
+      throw LegacyImportTransactionException(
+        'Legacy database import failed; target transaction was rolled back',
+        cause: error,
+      );
+    } finally {
+      if (sourceTransactionOpen) {
+        try {
+          sourceDb?.execute('ROLLBACK');
+        } catch (_) {
+          // Closing the read-only connection below still releases the snapshot.
+        }
+      }
+      sourceDb?.close();
     }
   }
 
-  /// Opens a SQLite database file in read-only mode.
   Database _openReadOnly(String path) {
-    // Use URI format to enforce read-only mode.
-    final uriPath = 'file:$path?mode=ro';
+    Database? db;
     try {
-      return sqlite3.open(uriPath, mode: OpenMode.readOnly);
-    } catch (e) {
-      // Fallback: open normally and set query_only pragma.
-      final db = sqlite3.open(path);
+      final uri = Uri.file(path)
+          .replace(
+            queryParameters: const <String, String>{
+              'mode': 'ro',
+              'immutable': '1',
+            },
+          )
+          .toString();
+      db = sqlite3.open(uri, mode: OpenMode.readOnly, uri: true);
       db.execute('PRAGMA query_only = 1');
       return db;
+    } catch (error) {
+      db?.close();
+      throw LegacyDbImportException(
+        'Unable to open legacy database in read-only mode',
+        cause: error,
+      );
     }
   }
+
+  void _assertNoSourceSidecars(String path) {
+    for (final suffix in const <String>['-wal', '-shm', '-journal']) {
+      final sidecar = File('$path$suffix');
+      if (sidecar.existsSync()) {
+        throw LegacyDbImportException(
+          'Unsafe legacy database snapshot: ${sidecar.path} exists '
+          '(${sidecar.lengthSync()} bytes). Checkpoint and close the Android '
+          'database before importing.',
+        );
+      }
+    }
+  }
+
+  void _verifySourceUnchanged(
+    File sourceFile, {
+    required DateTime expectedModifiedAt,
+    required int expectedLength,
+  }) {
+    _assertNoSourceSidecars(sourceFile.path);
+    final actualModifiedAt = sourceFile.lastModifiedSync();
+    final actualLength = sourceFile.lengthSync();
+    if (actualModifiedAt != expectedModifiedAt ||
+        actualLength != expectedLength) {
+      throw LegacyDbImportException(
+        'Legacy database changed during import; refusing an inconsistent '
+        'snapshot ($expectedModifiedAt/$expectedLength -> '
+        '$actualModifiedAt/$actualLength)',
+      );
+    }
+  }
+
+  Future<T> _runImportStep<T>(Future<T> Function() action) => action();
 
   /// Imports a single table.
   Future<LegacyTableImportResult> _importTable({
@@ -360,7 +398,7 @@ class LegacyDbImporter {
     var rowsSkipped = 0;
 
     try {
-      await _targetDb.transaction(() async {
+      await _runImportStep(() async {
         for (final row in rows) {
           try {
             final values = <dynamic>[];
@@ -389,6 +427,10 @@ class LegacyDbImporter {
               rowsImported++;
             } else {
               rowsSkipped++;
+              actualFieldLosses.add(
+                '${legacyTable.name}: target conflict preserved existing '
+                'business values (${strategy.note ?? "conservative policy"})',
+              );
             }
           } catch (e) {
             rowsFailed++;
@@ -437,7 +479,9 @@ class LegacyDbImporter {
   /// 3. If no matching book is found, the row is skipped and a field loss
   ///    is recorded.
   /// 4. Maps `time` -> `created_at` and `updated_at`.
-  /// 5. Uses `(book_url, chapter_index, position)` pre-check for idempotency.
+  /// 5. Uses legacy time as the stable migration identity. If the same
+  ///    identity has different payload, preserves the target row and reports
+  ///    the conflict.
   Future<LegacyTableImportResult> _importBookmarks({
     required Database sourceDb,
     required LegacyRoomTable legacyTable,
@@ -447,8 +491,8 @@ class LegacyDbImporter {
     const specialConversionNote =
         'time PK -> autoIncrement id; '
         'bookName+bookAuthor -> bookUrl FK lookup; '
-        'time -> created_at/updated_at; '
-        'skip duplicate by (book_url, chapter_index, position)';
+        'time PK -> created_at stable identity; '
+        'same-time payload conflicts preserve the target row';
 
     // Check if source table exists.
     final tableExists = _tableExists(sourceDb, legacyTable.name);
@@ -465,6 +509,18 @@ class LegacyDbImporter {
     }
 
     final sourceColumns = _getSourceColumns(sourceDb, legacyTable.name);
+    if (!sourceColumns.contains('time')) {
+      return LegacyTableImportResult(
+        legacyTable: legacyTable.name,
+        flutterTable: flutterTable,
+        rowsRead: 0,
+        rowsImported: 0,
+        rowsSkipped: 0,
+        rowsFailed: 0,
+        fieldLosses: const <String>[],
+        error: 'Legacy bookmarks.time primary key is required for safe import',
+      );
+    }
 
     // Build the list of columns to SELECT from the source. We read all
     // columns that the legacy schema defines, as long as they exist in the
@@ -523,7 +579,7 @@ class LegacyDbImporter {
     final errors = <String>[];
 
     try {
-      await _targetDb.transaction(() async {
+      await _runImportStep(() async {
         for (final row in rows) {
           try {
             final bookName = (row['bookName'] as String?) ?? '';
@@ -547,26 +603,37 @@ class LegacyDbImporter {
             final chapterName = (row['chapterName'] as String?) ?? '';
             final bookText = (row['bookText'] as String?) ?? '';
             final content = (row['content'] as String?) ?? '';
-            // time -> created_at (and updated_at if time is present).
-            final createdAt =
-                _coerceInt(row['time']) ??
-                DateTime.now().millisecondsSinceEpoch;
+            final createdAt = _coerceInt(row['time']);
+            if (createdAt == null) {
+              throw const LegacyDbImportException(
+                'Legacy bookmarks.time must be a valid millisecond timestamp',
+              );
+            }
             final updatedAt = createdAt;
 
-            // Idempotency: skip if a bookmark with the same
-            // (book_url, chapter_index, position) already exists.
-            final existing = await _targetDb
+            final sameIdentity = await _targetDb
                 .customSelect(
-                  'SELECT count(*) as c FROM bookmarks '
-                  'WHERE book_url = ? AND chapter_index = ? AND position = ?',
-                  variables: <Variable<Object>>[
-                    Variable<String>(bookUrl),
-                    Variable<int>(chapterIndex),
-                    Variable<int>(chapterPos),
-                  ],
+                  'SELECT book_url, chapter_index, position, chapter_title, '
+                  'content_preview, note FROM bookmarks '
+                  'WHERE created_at = ? ORDER BY id LIMIT 1',
+                  variables: <Variable<Object>>[Variable<int>(createdAt)],
                 )
-                .getSingle();
-            if ((existing.data['c'] as int) > 0) {
+                .get();
+            if (sameIdentity.isNotEmpty) {
+              final existing = sameIdentity.first.data;
+              final samePayload =
+                  existing['book_url'] == bookUrl &&
+                  existing['chapter_index'] == chapterIndex &&
+                  existing['position'] == chapterPos &&
+                  existing['chapter_title'] == chapterName &&
+                  existing['content_preview'] == bookText &&
+                  existing['note'] == content;
+              if (!samePayload) {
+                fieldLosses.add(
+                  'bookmarks: legacy time $createdAt conflicts with an '
+                  'existing bookmark payload; preserved target row',
+                );
+              }
               rowsSkipped++;
               continue;
             }
@@ -716,14 +783,28 @@ class LegacyDbImporter {
       );
     }
 
-    // Business columns for fingerprint (exclude autoIncrement id).
-    // These are the legacy column names that map to flutter business columns.
-    final fingerprintColumns = availableMappedColumns
-        .where((c) => c.name != 'id')
+    // The legacy autoIncrement id is neither selected nor inserted. Target
+    // SQLite owns id allocation, so an unrelated target row with the same id
+    // can never conflict with this import.
+    final businessColumns = availableMappedColumns
+        .where((column) => column.name != 'id')
         .toList();
+    if (businessColumns.isEmpty) {
+      return LegacyTableImportResult(
+        legacyTable: legacyTable.name,
+        flutterTable: flutterTable,
+        rowsRead: 0,
+        rowsImported: 0,
+        rowsSkipped: 0,
+        rowsFailed: 0,
+        fieldLosses: actualFieldLosses,
+        error: 'No replace_rules business columns available for safe import',
+      );
+    }
+    final fingerprintColumns = businessColumns;
 
-    final legacyColNames = availableMappedColumns
-        .map((c) => '"${c.name}"')
+    final legacyColNames = businessColumns
+        .map((column) => '"${column.name}"')
         .join(', ');
     final selectSql = 'SELECT $legacyColNames FROM "${legacyTable.name}"';
     final rows = sourceDb.select(selectSql);
@@ -743,8 +824,8 @@ class LegacyDbImporter {
     }
 
     // Compute extra required columns (created_at/updated_at not in legacy).
-    final flutterColNames = availableMappedColumns
-        .map((c) => '"${c.flutterColumn!}"')
+    final flutterColNames = businessColumns
+        .map((column) => '"${column.flutterColumn!}"')
         .toList();
     final extraColumns = _computeExtraRequiredColumns(
       flutterTable,
@@ -756,15 +837,9 @@ class LegacyDbImporter {
     var rowsSkipped = 0;
 
     try {
-      await _targetDb.transaction(() async {
+      await _runImportStep(() async {
         for (final row in rows) {
           try {
-            // Build fingerprint values from business columns (excluding id).
-            final fingerprintValues = <dynamic>[];
-            for (final col in fingerprintColumns) {
-              fingerprintValues.add(_normalizeFingerprintValue(row[col.name]));
-            }
-
             // Check if a row with the same fingerprint already exists.
             // We compare all business columns (excluding id).
             final whereParts = <String>[];
@@ -794,8 +869,8 @@ class LegacyDbImporter {
 
             // Insert the new row.
             final values = <dynamic>[];
-            for (final col in availableMappedColumns) {
-              values.add(row[col.name]);
+            for (final column in businessColumns) {
+              values.add(row[column.name]);
             }
             for (final ec in extraColumns) {
               values.add(ec.$2);
@@ -892,7 +967,7 @@ class LegacyDbImporter {
     final warnings = <String>[];
 
     try {
-      await _targetDb.transaction(() async {
+      await _runImportStep(() async {
         // Load all user-defined groups (groupId > 0) from the target.
         final groups = await _targetDb
             .customSelect('SELECT id FROM book_groups WHERE id > 0')
@@ -1014,101 +1089,129 @@ class LegacyDbImporter {
     final warnings = <String>[];
 
     try {
-      await _targetDb.transaction(() async {
-        // Load books that have reading data.
-        // After import, Flutter books table has:
-        //   dur_chapter_index, dur_chapter_pos, last_read_time
+      await _runImportStep(() async {
         final books = await _targetDb
             .customSelect(
               'SELECT book_url, dur_chapter_index, dur_chapter_pos, '
               'last_read_time, total_chapter_num FROM books '
-              'WHERE last_read_time > 0 OR dur_chapter_index > 0 '
-              'OR dur_chapter_pos > 0',
+              'WHERE last_read_time != 0 OR dur_chapter_index != 0 '
+              'OR dur_chapter_pos != 0',
             )
             .get();
-
         rowsRead = books.length;
 
         for (final bookRow in books) {
           final bookUrl = bookRow.data['book_url'] as String;
-          final chapterIndex = bookRow.data['dur_chapter_index'] as int;
-          final position = bookRow.data['dur_chapter_pos'] as int;
-          final lastReadTime = bookRow.data['last_read_time'] as int;
+          final rawChapterIndex = bookRow.data['dur_chapter_index'] as int;
+          final rawPosition = bookRow.data['dur_chapter_pos'] as int;
+          final rawLastReadTime = bookRow.data['last_read_time'] as int;
           final totalChapterNum = bookRow.data['total_chapter_num'] as int;
 
-          // Validate chapter index.
-          if (chapterIndex < 0) {
-            warnings.add(
-              'Book "$bookUrl" has invalid chapter index: $chapterIndex (negative)',
-            );
-            rowsSkipped++;
-            continue;
-          }
-          if (totalChapterNum > 0 && chapterIndex >= totalChapterNum) {
-            warnings.add(
-              'Book "$bookUrl" has chapter index $chapterIndex >= '
-              'total $totalChapterNum; clamping to ${totalChapterNum - 1}',
-            );
-            // Clamp to last valid index; do not fabricate non-existent chapter.
-          }
-
-          // Check if target already has a progress row.
           final existing = await _targetDb
               .customSelect(
                 'SELECT updated_at FROM $targetTable WHERE book_url = ?',
                 variables: <Variable<Object>>[Variable<String>(bookUrl)],
               )
               .get();
-
+          final legacyUpdatedAt = rawLastReadTime < 0 ? 0 : rawLastReadTime;
+          if (rawLastReadTime < 0) {
+            warnings.add(
+              'Book "$bookUrl" has negative durChapterTime '
+              '$rawLastReadTime; clamped to 0 milliseconds',
+            );
+          }
           if (existing.isNotEmpty) {
             final targetUpdatedAt = existing.first.data['updated_at'] as int;
-            // Non-breaking: skip if target is newer or equal.
-            if (targetUpdatedAt >= lastReadTime) {
+            if (targetUpdatedAt >= legacyUpdatedAt) {
               rowsSkipped++;
               continue;
             }
-            // Target is older; update it.
-            try {
+          }
+
+          var chapterIndex = rawChapterIndex < 0 ? 0 : rawChapterIndex;
+          if (rawChapterIndex < 0) {
+            warnings.add(
+              'Book "$bookUrl" has negative chapter index '
+              '$rawChapterIndex; clamped to 0',
+            );
+          }
+          if (totalChapterNum > 0 && chapterIndex >= totalChapterNum) {
+            final clamped = totalChapterNum - 1;
+            warnings.add(
+              'Book "$bookUrl" has chapter index $chapterIndex >= '
+              'total $totalChapterNum; clamped to $clamped',
+            );
+            chapterIndex = clamped;
+          }
+
+          final position = rawPosition < 0 ? 0 : rawPosition;
+          if (rawPosition < 0) {
+            warnings.add(
+              'Book "$bookUrl" has negative position $rawPosition; '
+              'clamped to 0',
+            );
+          }
+
+          final chapter = await _targetDb
+              .customSelect(
+                'SELECT chapter_url FROM book_chapters '
+                'WHERE book_url = ? AND chapter_index = ? LIMIT 1',
+                variables: <Variable<Object>>[
+                  Variable<String>(bookUrl),
+                  Variable<int>(chapterIndex),
+                ],
+              )
+              .get();
+          final chapterUrl = chapter.isEmpty
+              ? null
+              : chapter.first.data['chapter_url'] as String?;
+          if (chapterUrl == null || chapterUrl.isEmpty) {
+            warnings.add(
+              'Book "$bookUrl" chapter index $chapterIndex has no matching '
+              'chapter_url; progress imported without chapter_url',
+            );
+          }
+
+          try {
+            if (existing.isNotEmpty) {
               await _targetDb.customStatement(
-                'UPDATE $targetTable SET chapter_index = ?, position = ?, '
-                'updated_at = ? WHERE book_url = ?',
-                <dynamic>[chapterIndex, position, lastReadTime, bookUrl],
+                'UPDATE $targetTable SET chapter_url = ?, chapter_index = ?, '
+                'position = ?, updated_at = ? WHERE book_url = ?',
+                <dynamic>[
+                  chapterUrl,
+                  chapterIndex,
+                  position,
+                  legacyUpdatedAt,
+                  bookUrl,
+                ],
               );
-              rowsImported++;
-            } catch (e) {
-              rowsFailed++;
-              if (options.stopOnError) {
-                throw LegacyImportTransactionException(
-                  'Failed to update reading_progress for '
-                  'book_url=$bookUrl: $e',
-                  cause: e,
-                );
-              }
-            }
-          } else {
-            // Insert new row.
-            try {
+            } else {
               await _targetDb.customStatement(
                 'INSERT INTO $targetTable '
-                '(book_url, chapter_index, position, updated_at) '
-                'VALUES (?, ?, ?, ?)',
-                <dynamic>[bookUrl, chapterIndex, position, lastReadTime],
+                '(book_url, chapter_url, chapter_index, position, updated_at) '
+                'VALUES (?, ?, ?, ?, ?)',
+                <dynamic>[
+                  bookUrl,
+                  chapterUrl,
+                  chapterIndex,
+                  position,
+                  legacyUpdatedAt,
+                ],
               );
-              rowsImported++;
-            } catch (e) {
-              rowsFailed++;
-              if (options.stopOnError) {
-                throw LegacyImportTransactionException(
-                  'Failed to insert reading_progress for '
-                  'book_url=$bookUrl: $e',
-                  cause: e,
-                );
-              }
+            }
+            rowsImported++;
+          } catch (error) {
+            rowsFailed++;
+            if (options.stopOnError) {
+              throw LegacyImportTransactionException(
+                'Failed to write reading_progress for book_url=$bookUrl',
+                cause: error,
+              );
             }
           }
         }
       });
-    } catch (e) {
+    } catch (error) {
       return LegacyDerivedImportResult(
         stepName: stepName,
         targetTable: targetTable,
@@ -1117,7 +1220,7 @@ class LegacyDbImporter {
         rowsSkipped: rowsSkipped,
         rowsFailed: rowsFailed,
         warnings: warnings,
-        error: e.toString(),
+        error: error.toString(),
       );
     }
 
@@ -1222,6 +1325,26 @@ class LegacyDbImporter {
     final placeholders = List.filled(columns.length, '?').join(', ');
     final colList = columns.join(', ');
 
+    if (legacyTable.name == 'books') {
+      final bookUrlIndex = columns.indexOf('"book_url"');
+      final nameIndex = columns.indexOf('"name"');
+      final authorIndex = columns.indexOf('"author"');
+      if (bookUrlIndex >= 0 && nameIndex >= 0 && authorIndex >= 0) {
+        final alternateConflict = await _targetDb
+            .customSelect(
+              'SELECT count(*) AS c FROM books '
+              'WHERE name = ? AND author = ? AND book_url != ?',
+              variables: <Variable<Object>>[
+                Variable<Object>(values[nameIndex] as Object),
+                Variable<Object>(values[authorIndex] as Object),
+                Variable<Object>(values[bookUrlIndex] as Object),
+              ],
+            )
+            .getSingle();
+        if ((alternateConflict.data['c'] as int) > 0) return false;
+      }
+    }
+
     switch (strategy.kind) {
       case _UpsertKind.insertOnConflictUpdate:
         // Non-destructive UPSERT: ON CONFLICT(conflictCols) DO UPDATE SET
@@ -1230,26 +1353,34 @@ class LegacyDbImporter {
         final conflictCols = strategy.conflictColumns!.join(', ');
         // Build UPDATE SET only from legacy-mapped columns (not extra
         // required columns like created_at/updated_at).
-        final mappedColSet = legacyMappedColumns.toSet();
-        final updateCols = columns
-            .where((c) => mappedColSet.contains(c))
-            .where((c) => !strategy.conflictColumns!.contains(c))
-            .map((c) {
-              // c is like '"book_url"', we need the unquoted name for
-              // COALESCE reference and the quoted name for the SET clause.
-              final unquoted = c.replaceAll('"', '');
-              return '$c = COALESCE(excluded.$c, $flutterTable.$unquoted)';
+        final mappedColSet = legacyMappedColumns
+            .map((column) => column.replaceAll('"', ''))
+            .toSet();
+        final updateCols = strategy.updateColumns
+            .where(mappedColSet.contains)
+            .where((column) => !strategy.conflictColumns!.contains(column))
+            .map((column) {
+              final mergeValue =
+                  'COALESCE(excluded."$column", $flutterTable."$column")';
+              final guard = strategy.updateGuards[column];
+              if (guard == null) return '"$column" = $mergeValue';
+              return '"$column" = CASE WHEN $guard THEN $mergeValue '
+                  'ELSE $flutterTable."$column" END';
             })
             .join(', ');
+        final updateWhere = strategy.updateWhere == null
+            ? ''
+            : ' WHERE ${strategy.updateWhere}';
         final sql = updateCols.isEmpty
             ? 'INSERT INTO $flutterTable ($colList) '
                   'VALUES ($placeholders) '
                   'ON CONFLICT($conflictCols) DO NOTHING'
             : 'INSERT INTO $flutterTable ($colList) '
                   'VALUES ($placeholders) '
-                  'ON CONFLICT($conflictCols) DO UPDATE SET $updateCols';
+                  'ON CONFLICT($conflictCols) DO UPDATE SET $updateCols'
+                  '$updateWhere';
         await _targetDb.customStatement(sql, values);
-        return true;
+        return _lastStatementChangedRows();
 
       case _UpsertKind.insertOnConflictDoNothing:
         // Skip if any conflict (PK or UNIQUE). Truly non-destructive:
@@ -1259,7 +1390,7 @@ class LegacyDbImporter {
             'VALUES ($placeholders) '
             'ON CONFLICT DO NOTHING';
         await _targetDb.customStatement(sql, values);
-        return true;
+        return _lastStatementChangedRows();
 
       case _UpsertKind.insertWithPreCheck:
         // For bookmarks: check if a similar row already exists.
@@ -1304,6 +1435,13 @@ class LegacyDbImporter {
     }
   }
 
+  Future<bool> _lastStatementChangedRows() async {
+    final result = await _targetDb
+        .customSelect('SELECT changes() AS c')
+        .getSingle();
+    return (result.data['c'] as int) > 0;
+  }
+
   /// Determines the non-destructive upsert strategy for a table (C9-fix).
   ///
   /// Every strategy here avoids INSERT OR REPLACE / DELETE / DROP.
@@ -1313,115 +1451,206 @@ class LegacyDbImporter {
     LegacyRoomTable legacyTable,
     String flutterTable,
   ) {
-    // chapters -> book_chapters: autoIncrement id + UNIQUE(book_url, chapter_url)
     if (legacyTable.name == 'chapters') {
       return const _UpsertStrategy(
-        kind: _UpsertKind.insertOnConflictUpdate,
-        conflictColumns: ['book_url', 'chapter_url'],
+        kind: _UpsertKind.insertOnConflictDoNothing,
         note:
-            'composite PK (url, bookUrl) -> autoIncrement id + '
-            'UNIQUE(book_url, chapter_url); non-destructive COALESCE UPSERT',
+            'UNIQUE(book_url, chapter_url) and UNIQUE(book_url, chapter_index); '
+            'no reliable update timestamp, preserve target on conflict',
       );
     }
 
-    // bookmarks -> bookmarks: autoIncrement id, no UNIQUE
-    // Uses pre-check by (book_url, chapter_index, position) in _importBookmarks.
     if (legacyTable.name == 'bookmarks') {
       return const _UpsertStrategy(
         kind: _UpsertKind.insertWithPreCheck,
-        checkColumns: ['book_url', 'chapter_index', 'position'],
-        note:
-            'time PK -> autoIncrement id; skip duplicate by '
-            '(book_url, chapter_index, position)',
+        checkColumns: <String>['created_at'],
+        note: 'legacy time identity; preserve target on payload conflict',
       );
     }
 
-    // book_sources: autoIncrement id + UNIQUE(source_url)
     if (legacyTable.name == 'book_sources') {
       return const _UpsertStrategy(
         kind: _UpsertKind.insertOnConflictUpdate,
-        conflictColumns: ['source_url'],
-        note: 'UNIQUE(source_url); non-destructive COALESCE UPSERT',
+        conflictColumns: <String>['source_url'],
+        updateColumns: <String>[
+          'name',
+          'source_group',
+          'source_type',
+          'custom_order',
+          'enabled',
+          'enabled_explore',
+          'header',
+          'login_url',
+          'variable_comment',
+          'last_update_time',
+          'explore_url',
+          'search_url',
+          'rule_search',
+          'rule_book_info',
+          'rule_toc',
+          'rule_content',
+        ],
+        updateWhere:
+            'COALESCE(excluded.last_update_time, 0) > '
+            'COALESCE(book_sources.last_update_time, 0)',
+        note: 'update only when legacy last_update_time is newer',
       );
     }
 
-    // Tables with natural PK (non-autoIncrement): ON CONFLICT(pk) DO UPDATE.
-    // These use the PK as the conflict target.
-    // books(book_url), book_groups(id), searchBooks(book_url),
-    // search_history(keyword), cookies(url), cache_entries(key),
-    // txtTocRules(id), readRecord(device_id, book_name)
     if (legacyTable.name == 'books') {
       return const _UpsertStrategy(
         kind: _UpsertKind.insertOnConflictUpdate,
-        conflictColumns: ['book_url'],
-        note: 'PK(book_url); non-destructive COALESCE UPSERT',
+        conflictColumns: <String>['book_url'],
+        updateColumns: <String>[
+          'toc_url',
+          'origin',
+          'origin_name',
+          'name',
+          'author',
+          'kind',
+          'cover_url',
+          'intro',
+          'type',
+          'latest_chapter_title',
+          'latest_chapter_time',
+          'last_check_time',
+          'total_chapter_num',
+          'dur_chapter_title',
+          'dur_chapter_index',
+          'dur_chapter_pos',
+          'last_read_time',
+        ],
+        updateGuards: <String, String>{
+          'toc_url':
+              'COALESCE(excluded.last_check_time, 0) > COALESCE(books.last_check_time, 0)',
+          'origin':
+              'COALESCE(excluded.last_check_time, 0) > COALESCE(books.last_check_time, 0)',
+          'origin_name':
+              'COALESCE(excluded.last_check_time, 0) > COALESCE(books.last_check_time, 0)',
+          'name':
+              'COALESCE(excluded.last_check_time, 0) > COALESCE(books.last_check_time, 0)',
+          'author':
+              'COALESCE(excluded.last_check_time, 0) > COALESCE(books.last_check_time, 0)',
+          'kind':
+              'COALESCE(excluded.last_check_time, 0) > COALESCE(books.last_check_time, 0)',
+          'cover_url':
+              'COALESCE(excluded.last_check_time, 0) > COALESCE(books.last_check_time, 0)',
+          'intro':
+              'COALESCE(excluded.last_check_time, 0) > COALESCE(books.last_check_time, 0)',
+          'type':
+              'COALESCE(excluded.last_check_time, 0) > COALESCE(books.last_check_time, 0)',
+          'last_check_time':
+              'COALESCE(excluded.last_check_time, 0) > COALESCE(books.last_check_time, 0)',
+          'latest_chapter_title':
+              'COALESCE(excluded.latest_chapter_time, 0) > COALESCE(books.latest_chapter_time, 0)',
+          'latest_chapter_time':
+              'COALESCE(excluded.latest_chapter_time, 0) > COALESCE(books.latest_chapter_time, 0)',
+          'total_chapter_num':
+              'COALESCE(excluded.latest_chapter_time, 0) > COALESCE(books.latest_chapter_time, 0)',
+          'dur_chapter_title':
+              'COALESCE(excluded.last_read_time, 0) > COALESCE(books.last_read_time, 0)',
+          'dur_chapter_index':
+              'COALESCE(excluded.last_read_time, 0) > COALESCE(books.last_read_time, 0)',
+          'dur_chapter_pos':
+              'COALESCE(excluded.last_read_time, 0) > COALESCE(books.last_read_time, 0)',
+          'last_read_time':
+              'COALESCE(excluded.last_read_time, 0) > COALESCE(books.last_read_time, 0)',
+        },
+        updateWhere:
+            'COALESCE(excluded.last_read_time, 0) > '
+            'COALESCE(books.last_read_time, 0) OR '
+            'COALESCE(excluded.last_check_time, 0) > '
+            'COALESCE(books.last_check_time, 0) OR '
+            'COALESCE(excluded.latest_chapter_time, 0) > '
+            'COALESCE(books.latest_chapter_time, 0)',
+        note: 'update only when a legacy book activity timestamp is newer',
       );
     }
-    if (legacyTable.name == 'book_groups') {
-      return const _UpsertStrategy(
-        kind: _UpsertKind.insertOnConflictUpdate,
-        conflictColumns: ['id'],
-        note: 'PK(id); non-destructive COALESCE UPSERT',
-      );
-    }
+
     if (legacyTable.name == 'searchBooks') {
       return const _UpsertStrategy(
         kind: _UpsertKind.insertOnConflictUpdate,
-        conflictColumns: ['book_url'],
-        note: 'PK(book_url); non-destructive COALESCE UPSERT',
+        conflictColumns: <String>['book_url'],
+        updateColumns: <String>[
+          'origin',
+          'origin_name',
+          'type',
+          'name',
+          'author',
+          'kind',
+          'cover_url',
+          'intro',
+          'word_count',
+          'latest_chapter_title',
+          'toc_url',
+          'time',
+          'variable',
+          'origin_order',
+          'chapter_word_count_text',
+          'chapter_word_count',
+          'respond_time',
+        ],
+        updateWhere:
+            'COALESCE(excluded.time, 0) > COALESCE(searchBooks.time, 0)',
+        note: 'update only when legacy searchBooks.time is newer',
       );
     }
+
+    if (legacyTable.name == 'cookies') {
+      return const _UpsertStrategy(
+        kind: _UpsertKind.insertOnConflictDoNothing,
+        note: 'cookies has no update timestamp; preserve target cookie',
+      );
+    }
+
     if (legacyTable.name == 'search_keywords') {
       return const _UpsertStrategy(
         kind: _UpsertKind.insertOnConflictUpdate,
-        conflictColumns: ['keyword'],
-        note: 'PK(keyword); non-destructive COALESCE UPSERT',
+        conflictColumns: <String>['keyword'],
+        updateColumns: <String>['count', 'last_search_time'],
+        updateWhere:
+            'COALESCE(excluded.last_search_time, 0) > '
+            'COALESCE(search_history.last_search_time, 0)',
+        note: 'update only when legacy last_search_time is newer',
       );
     }
-    if (legacyTable.name == 'cookies') {
-      return const _UpsertStrategy(
-        kind: _UpsertKind.insertOnConflictUpdate,
-        conflictColumns: ['url'],
-        note: 'PK(url); non-destructive COALESCE UPSERT',
-      );
-    }
+
     if (legacyTable.name == 'caches') {
       return const _UpsertStrategy(
         kind: _UpsertKind.insertOnConflictUpdate,
-        conflictColumns: ['key'],
-        note: 'PK(key); non-destructive COALESCE UPSERT',
+        conflictColumns: <String>['key'],
+        updateColumns: <String>['value', 'deadline'],
+        updateWhere:
+            'COALESCE(excluded.deadline, 0) > '
+            'COALESCE(cache_entries.deadline, 0)',
+        note: 'update only when legacy cache deadline is newer',
       );
     }
-    if (legacyTable.name == 'txtTocRules') {
-      return const _UpsertStrategy(
-        kind: _UpsertKind.insertOnConflictUpdate,
-        conflictColumns: ['id'],
-        note: 'PK(id); non-destructive COALESCE UPSERT',
-      );
-    }
+
     if (legacyTable.name == 'readRecord') {
       return const _UpsertStrategy(
         kind: _UpsertKind.insertOnConflictUpdate,
-        conflictColumns: ['device_id', 'book_name'],
-        note: 'PK(device_id, book_name); non-destructive COALESCE UPSERT',
+        conflictColumns: <String>['device_id', 'book_name'],
+        updateColumns: <String>['read_time', 'last_read'],
+        updateWhere:
+            'COALESCE(excluded.read_time, 0) > '
+            'COALESCE(read_records.read_time, 0)',
+        note: 'update only when legacy read_time is newer',
       );
     }
 
-    // replace_rules: autoIncrement id, no natural unique key.
-    // ON CONFLICT DO NOTHING (skip if PK conflict; new rows get new id).
-    // Note: this table is NOT idempotent by nature (no natural key);
-    // re-import will insert new rows with new ids.
-    if (legacyTable.name == 'replace_rules') {
+    if (legacyTable.name == 'book_groups' ||
+        legacyTable.name == 'txtTocRules' ||
+        legacyTable.name == 'replace_rules') {
       return const _UpsertStrategy(
         kind: _UpsertKind.insertOnConflictDoNothing,
-        note: 'autoIncrement id; no natural unique key; ON CONFLICT DO NOTHING',
+        note: 'no reliable update timestamp; preserve existing target row',
       );
     }
 
-    // Default: ON CONFLICT DO NOTHING (safest non-destructive strategy).
     return const _UpsertStrategy(
       kind: _UpsertKind.insertOnConflictDoNothing,
-      note: 'default: ON CONFLICT DO NOTHING (non-destructive)',
+      note: 'unknown merge semantics; preserve existing target row',
     );
   }
 
@@ -1459,12 +1688,18 @@ class _UpsertStrategy {
     required this.kind,
     this.conflictColumns,
     this.checkColumns,
+    this.updateColumns = const <String>[],
+    this.updateGuards = const <String, String>{},
+    this.updateWhere,
     this.note,
   });
 
   final _UpsertKind kind;
   final List<String>? conflictColumns;
   final List<String>? checkColumns;
+  final List<String> updateColumns;
+  final Map<String, String> updateGuards;
+  final String? updateWhere;
   final String? note;
 }
 

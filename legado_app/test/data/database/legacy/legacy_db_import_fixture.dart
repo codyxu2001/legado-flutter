@@ -5,6 +5,7 @@
 /// can be passed to [LegacyDbImporter.import].
 library;
 
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:sqlite3/sqlite3.dart';
@@ -73,6 +74,84 @@ LegacyDbFixture buildLegacyFixture({
   }
 
   return LegacyDbFixture(dbPath, db);
+}
+
+/// Creates a fixture from Room's exported v89 schema JSON.
+///
+/// Only entities named in [tableData] are created, but their tables and
+/// indexes use Room's exact CREATE statements. This preserves real affinities,
+/// primary keys, foreign keys, uniqueness, nullability, and defaults.
+LegacyDbFixture buildRoomV89Fixture({
+  required Map<String, List<Map<String, Object?>>> tableData,
+}) {
+  final schemaFile = _findRoomV89Schema();
+  final schema =
+      jsonDecode(schemaFile.readAsStringSync()) as Map<String, Object?>;
+  final database = schema['database']! as Map<String, Object?>;
+  final entities = database['entities']! as List<Object?>;
+  final entitiesByName = <String, Map<String, Object?>>{};
+  for (final value in entities) {
+    final entity = value! as Map<String, Object?>;
+    entitiesByName[entity['tableName']! as String] = entity;
+  }
+
+  final tempDirectory = Directory.systemTemp.createTempSync(
+    'legado_room_v89_fixture_',
+  );
+  final databasePath = '${tempDirectory.path}/legacy.db';
+  final db = sqlite3.open(databasePath);
+  db.execute('PRAGMA foreign_keys = ON');
+  db.execute('PRAGMA user_version = 89');
+
+  const tableToken = r'${TABLE_NAME}';
+  for (final entry in tableData.entries) {
+    final entity = entitiesByName[entry.key];
+    if (entity == null) {
+      db.close();
+      tempDirectory.deleteSync(recursive: true);
+      throw ArgumentError('Room v89 entity not found: ${entry.key}');
+    }
+    final createTable = (entity['createSql']! as String).replaceAll(
+      tableToken,
+      entry.key,
+    );
+    db.execute(createTable);
+
+    final indices = entity['indices']! as List<Object?>;
+    for (final value in indices) {
+      final index = value! as Map<String, Object?>;
+      final createIndex = (index['createSql']! as String).replaceAll(
+        tableToken,
+        entry.key,
+      );
+      db.execute(createIndex);
+    }
+  }
+
+  for (final entry in tableData.entries) {
+    for (final row in entry.value) {
+      final columnNames = row.keys.map((name) => '"$name"').join(', ');
+      final placeholders = List.filled(row.length, '?').join(', ');
+      db.execute(
+        'INSERT INTO "${entry.key}" ($columnNames) '
+        'VALUES ($placeholders)',
+        row.values.toList(),
+      );
+    }
+  }
+
+  return LegacyDbFixture(databasePath, db);
+}
+
+File _findRoomV89Schema() {
+  const relativePath = 'app/schemas/io.legado.app.data.AppDatabase/89.json';
+  final candidates = <File>[File('../$relativePath'), File(relativePath)];
+  return candidates.firstWhere(
+    (candidate) => candidate.existsSync(),
+    orElse: () => throw StateError(
+      'Room v89 schema JSON not found from ${Directory.current.path}',
+    ),
+  );
 }
 
 /// Creates an empty table stub (for testing "table exists but empty").
