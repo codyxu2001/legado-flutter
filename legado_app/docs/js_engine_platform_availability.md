@@ -168,3 +168,69 @@ E4 实现了 4 个 core methods，不依赖 flutter_js runtime，纯 Dart 实现
 - E5：ajax/get/post/head/connect/ajaxAll/ajaxTestAll/getCookie（前置依赖已具备，可启动）
 - E6：文件/编码/加解密 40+ 方法
 - E7：日志/调试/WebView 13+ 方法
+
+## E5 JsExtensions 网络与 Cookie 方法
+
+E5 实现了 8 个网络与 Cookie 方法，全部异步，通过 `ScriptHostBridge.asyncMethodNames` 声明，JS 侧包装为 Promise。
+
+### 实现文件
+- `lib/js_engine/extensions/js_network_extensions.dart`：JsNetworkExtensions 类
+- `lib/js_engine/impl/flutter_js_script_engine.dart`：Promise 桥接实现
+- `lib/js_engine/script_engine.dart`：ScriptHostBridge 接口扩展
+
+### 方法实现
+| 方法 | Android 签名 | E5 行为 |
+|---|---|---|
+| ajax | `fun ajax(url: Any): String?` + `callTimeout` 重载 | AnalyzeUrl + dio，返回 body String |
+| ajaxAll | `fun ajaxAll(urlList: Array<String>): Array<StrResponse>` + `skipRateLimit` 重载 | Future.wait 并发，返回 List<Map> |
+| ajaxTestAll | `fun ajaxTestAll(urlList: Array<String>, timeout: Int): Array<StrResponse>` + `skipRateLimit` 重载 | Future.wait + per-request timeout |
+| connect | `fun connect(urlStr: String): StrResponse` + header/callTimeout 重载 | AnalyzeUrl + dio，返回完整 StrResponse Map |
+| get | `fun get(urlStr, headers): Connection.Response` + timeout 重载 | dio GET，followRedirects=false |
+| head | `fun head(urlStr, headers): Connection.Response` + timeout 重载 | dio HEAD |
+| post | `fun post(urlStr, body, headers): Connection.Response` + timeout 重载 | dio POST |
+| getCookie | `fun getCookie(tag): String` + key 重载 | CookieStore.getCookie / getKey |
+
+### 网络层复用
+- D1：`createDio()` 创建预配置 Dio 实例
+- D2：interceptors（NetworkLogInterceptor / ExceptionInterceptor / RetryInterceptor / HeaderInterceptor / DecompressInterceptor / CookieInterceptor）
+- D3：`CookieStore.getCookie(tag)` / `CookieStore.getKey(tag, key)`
+- D4：`ProxyConfig` + `TlsConfig.defaultConfig`（信任所有证书）
+- D6：`AnalyzeUrl.parse()` 解析 URL 规则
+
+### QuickJS bridge
+- `ScriptHostBridge` 接口新增 `asyncMethodNames` 和 `invokeForJsAsync`
+- `FlutterJsScriptEngine` 实现 Promise 桥接
+- JS 侧 `globalThis.__legadoPending[id]` 存储 pending Promise
+- 异步方法在 JS 侧包装为 `Promise`
+- Linux 实测：真实 QuickJS runtime 加载成功，java.ajax/get/post/getCookie 真实执行通过
+
+### 错误模型
+新增 `JsExtensionErrorKind`：
+- `networkError`：连接失败
+- `timeout`：超时
+- `httpError`：非 2xx 响应
+- `cookieError`：Cookie 操作失败
+- 错误消息不包含 Cookie/密码/Authorization/正文
+
+### 测试覆盖
+- 本地 `dart:io HttpServer` 测试服务器
+- 30 个测试用例：GET/POST/HEAD/redirect/query/form/JSON body/自定义 header/timeout/非 2xx/connection failure/Cookie 写入/Cookie 回传/按 URL 获取 Cookie/ajaxAll 多请求/请求顺序/部分失败/QuickJS 真实调用/上下文隔离/敏感信息不泄露/未实现方法失败
+- 真实 QuickJS 测试执行：`LIBQUICKJSC_TEST_PATH` 设置后 flutter test 通过
+- 全量测试：1346 passed, 1 skipped
+
+### 差异记录
+- D112：JsNetworkExtensions 所有方法异步
+- D113：ajax/connect 使用 AnalyzeUrl + dio，非 OkHttp
+- D114：get/head/post 使用 dio，非 Jsoup.connect
+- D115：dio ResponseType.plain 自动解析 JSON 问题
+- D116：getCookie 无 CookieStore 时抛 cookieError
+- D117：ajaxAll/ajaxTestAll 无并发限制
+
+### 风险记录
+- R43：dio 自动 JSON 解析行为差异
+- R44：ajaxAll 无并发限制
+- R45：Promise bridge 静默失败
+
+### E5-E7 仍未实现
+- E6：文件/编码/加解密 40+ 方法
+- E7：日志/调试/WebView 13+ 方法

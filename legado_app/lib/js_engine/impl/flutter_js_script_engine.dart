@@ -29,6 +29,8 @@ class FlutterJsScriptEngine implements ScriptEngine {
   final Map<String, String> _compiledHandles = {};
   int _compileCounter = 0;
   int _hostBridgeCounter = 0;
+  int _asyncRequestId = 0;
+  final Map<int, Future<void>> _pendingAsyncRequests = {};
   Future<void> _evalTail = Future<void>.value();
 
   void _setupConsoleLog() {
@@ -146,7 +148,10 @@ class FlutterJsScriptEngine implements ScriptEngine {
   }
 
   String _installHostBridge(ScriptHostBridge bridge) {
-    final channelName = 'legado_e4_${_hostBridgeCounter++}';
+    final channelName = 'legado_host_${_hostBridgeCounter++}';
+    final asyncMethods = bridge.asyncMethodNames;
+    final asyncSet = asyncMethods.toSet();
+
     _runtime.onMessage(channelName, (dynamic message) {
       if (message is! Map) {
         return <String, Object?>{
@@ -164,6 +169,19 @@ class FlutterJsScriptEngine implements ScriptEngine {
         };
       }
 
+      // Async methods: return a pending marker and resolve later.
+      if (asyncSet.contains(method)) {
+        final requestId = _asyncRequestId++;
+        _pendingAsyncRequests[requestId] = bridge
+            .invokeForJsAsync(method, rawArgs.cast<Object?>())
+            .then((value) => _resolveAsyncRequest(requestId, value, null))
+            .catchError((Object error) {
+              _resolveAsyncRequest(requestId, null, error.toString());
+            });
+        return <String, Object?>{'async': true, 'id': requestId};
+      }
+
+      // Sync methods
       try {
         return <String, Object?>{
           'ok': true,
@@ -178,15 +196,20 @@ class FlutterJsScriptEngine implements ScriptEngine {
     });
 
     final methods = bridge.methodNames
-        .map(
-          (method) =>
-              '${jsonEncode(method)}: (...args) => '
-              'callHost(${jsonEncode(method)}, args)',
-        )
+        .map((method) {
+          if (asyncSet.contains(method)) {
+            return '${jsonEncode(method)}: (...args) => '
+                'callHostAsync(${jsonEncode(method)}, args)';
+          }
+          return '${jsonEncode(method)}: (...args) => '
+              'callHost(${jsonEncode(method)}, args)';
+        })
         .join(', ');
     final bootstrap =
         '''
 (() => {
+  const _pending = {};
+  globalThis.__legadoPending = _pending;
   const callHost = (method, args) => {
     const response = sendMessage(
       ${jsonEncode(channelName)},
@@ -199,6 +222,25 @@ class FlutterJsScriptEngine implements ScriptEngine {
       throw new Error(message);
     }
     return response.value;
+  };
+  const callHostAsync = (method, args) => {
+    const response = sendMessage(
+      ${jsonEncode(channelName)},
+      JSON.stringify({ method, args }),
+    );
+    if (!response) {
+      return Promise.reject(new Error(`java.\${method} failed`));
+    }
+    if (response.ok === false) {
+      return Promise.reject(new Error(response.error || `java.\${method} failed`));
+    }
+    if (response.async !== true) {
+      return Promise.resolve(response.value);
+    }
+    const id = response.id;
+    return new Promise((resolve, reject) => {
+      _pending[id] = { resolve, reject };
+    });
   };
   const implemented = Object.freeze({ $methods });
   globalThis.java = new Proxy(implemented, {
@@ -266,6 +308,32 @@ class FlutterJsScriptEngine implements ScriptEngine {
   void _removeHostBridge(String channelName) {
     JavascriptRuntime.channelFunctionsRegistered[_runtime.getEngineInstanceId()]
         ?.remove(channelName);
+  }
+
+  /// Resolve a pending async host bridge request.
+  ///
+  /// Called when [invokeForJsAsync] completes. Evaluates JS to
+  /// resolve/reject the Promise stored in `globalThis.__legadoPending[id]`.
+  void _resolveAsyncRequest(int id, Object? value, String? error) {
+    _pendingAsyncRequests.remove(id);
+    try {
+      if (error != null) {
+        final safeError = jsonEncode(error);
+        _runtime.evaluate(
+          'globalThis.__legadoPending[$id]'
+          '.reject(new Error($safeError));'
+          'delete globalThis.__legadoPending[$id];',
+        );
+      } else {
+        final jsonValue = jsonEncode(value);
+        _runtime.evaluate(
+          'globalThis.__legadoPending[$id].resolve($jsonValue);'
+          'delete globalThis.__legadoPending[$id];',
+        );
+      }
+    } catch (_) {
+      // Runtime may be disposed or promise already GC'd
+    }
   }
 
   ScriptResult _toScriptResult(JsEvalResult result) {

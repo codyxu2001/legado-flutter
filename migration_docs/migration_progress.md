@@ -2197,3 +2197,97 @@
 - R 编号重复检查：`grep -oE '^### R[0-9]+\.' | sort | uniq -d` 无输出
 - 未修改原 Android 项目
 - 未生成二进制报告
+
+## E5 执行记录（done）
+
+- 完成时间：2026-07-14
+- 范围：JsExtensions 网络与 Cookie 方法（8 方法含重载）
+- base：79c29569b（Merge branch 'fix/review-remaining-p2' into dev-0.1.0）
+
+### Android 方法复核
+
+只读核对原 Android 源码，记录全部签名与重载：
+
+| 方法 | Android 签名 | @JavascriptInterface | E5 实现 |
+|---|---|---|---|
+| ajax | `fun ajax(url: Any): String?` / `fun ajax(url: Any, callTimeout: Long?): String?` | 无（Rhino 暴露所有 public） | 异步，通过 AnalyzeUrl + dio |
+| ajaxAll | `fun ajaxAll(urlList: Array<String>): Array<StrResponse>` / `fun ajaxAll(urlList: Array<String>, skipRateLimit: Boolean): Array<StrResponse>` | 无 | Future.wait 并发 |
+| ajaxTestAll | `fun ajaxTestAll(urlList: Array<String>, timeout: Int): Array<StrResponse>` / `fun ajaxTestAll(urlList: Array<String>, timeout: Int, skipRateLimit: Boolean): Array<StrResponse>` | 无 | Future.wait + per-request timeout |
+| connect | `fun connect(urlStr: String): StrResponse` / `fun connect(urlStr: String, header: String?): StrResponse` / `fun connect(urlStr: String, header: String?, callTimeout: Long?): StrResponse` | 无 | AnalyzeUrl + dio，返回完整 StrResponse |
+| get | `fun get(urlStr: String, headers: Map<String, String>): Connection.Response` / `fun get(urlStr: String, headers: Map<String, String>, timeout: Int?): Connection.Response` | 无 | dio GET，对齐 Jsoup.connect |
+| head | `fun head(urlStr: String, headers: Map<String, String>): Connection.Response` / `fun head(urlStr: String, headers: Map<String, String>, timeout: Int?): Connection.Response` | 无 | dio HEAD |
+| post | `fun post(urlStr: String, body: String, headers: Map<String, String>): Connection.Response` / `fun post(urlStr: String, body: String, headers: Map<String, String>, timeout: Int?): Connection.Response` | 无 | dio POST |
+| getCookie | `fun getCookie(tag: String): String` / `fun getCookie(tag: String, key: String?): String` | 有 | CookieStore.getCookie / getKey |
+
+### 网络层复用
+
+- D1 dio 网络骨架：`createDio()` 创建预配置 Dio 实例
+- D2 interceptors：NetworkLogInterceptor / ExceptionInterceptor / RetryInterceptor / HeaderInterceptor / DecompressInterceptor / CookieInterceptor
+- D3 CookieStore：`CookieStore.getCookie(tag)` / `CookieStore.getKey(tag, key)`
+- D4 proxy/TLS：`ProxyConfig` + `TlsConfig.defaultConfig`（信任所有证书）
+- D6 AnalyzeUrl：`AnalyzeUrl.parse()` 解析 URL 规则
+
+### Cookie 行为
+
+- `enabledCookieJar = true` 时，dio 请求自动注入 CookieInterceptor
+- CookieInterceptor 从 CookieStore 读取 cookie 并注入到请求 header
+- 响应 Set-Cookie 自动保存到 CookieStore
+- `getCookie(tag)` 读取 tag 对应 URL 的 cookie
+- `getCookie(tag, key)` 读取指定 cookie 值
+- 无 CookieStore 时 `getCookie` 抛 `cookieError`
+
+### QuickJS bridge
+
+- 扩展 `ScriptHostBridge` 接口：新增 `asyncMethodNames` 和 `invokeForJsAsync`
+- `FlutterJsScriptEngine` 实现 Promise 桥接：JS 侧 `globalThis.__legadoPending[id]` 存储 pending Promise
+- 异步方法在 JS 侧包装为 `Promise`
+- 8 个方法全部声明为异步
+
+### 错误模型
+
+新增 `JsExtensionErrorKind`：
+- `networkError`：连接失败
+- `timeout`：超时
+- `httpError`：非 2xx 响应
+- `cookieError`：Cookie 操作失败
+- 错误消息不包含 Cookie/密码/Authorization/正文
+
+### 本地 HTTP 测试
+
+使用 `dart:io HttpServer` 创建本地测试服务器，覆盖：
+- GET / POST / HEAD / redirect / 非 2xx
+- query / form / JSON body
+- 自定义 header
+- timeout / connection failure
+- Cookie 写入 / 回传 / 按 URL 获取
+- ajaxAll 多请求 / 顺序 / 部分失败
+- QuickJS 真实调用 java.ajax/get/post/getCookie
+- 两个上下文 Cookie/参数不串数据
+- 敏感信息不进入错误文本
+- 未实现方法明确失败
+
+### 修改文件
+- `legado_app/lib/js_engine/script_engine.dart`：ScriptHostBridge 接口扩展 async 方法
+- `legado_app/lib/js_engine/impl/flutter_js_script_engine.dart`：Promise 桥接实现
+- `legado_app/lib/js_engine/extensions/js_core_extensions.dart`：asyncMethodNames 空集
+- `legado_app/lib/js_engine/extensions/js_extension_context.dart`：enabledCookieJar 字段
+- `legado_app/lib/js_engine/extensions/js_extension_error.dart`：新增 network/timeout/http/cookie 错误类型
+- `legado_app/lib/js_engine/extensions/extensions.dart`：导出 js_network_extensions
+- `legado_app/migration_docs/known_differences.md`：D112-D117
+- `legado_app/migration_docs/risk_register.md`：R43-R45
+- `legado_app/docs/js_engine_platform_availability.md`：E5 实测记录
+
+### 新增文件
+- `legado_app/lib/js_engine/extensions/js_network_extensions.dart`：JsNetworkExtensions 实现
+- `legado_app/test/js_engine/extensions/js_network_extensions_test.dart`：单元测试
+
+### 验证结果
+- `flutter pub get`（成功）
+- `dart format lib test integration_test tool`（1 changed: test file）
+- `flutter analyze`（No issues found!）
+- `flutter test`（1346 passed, 1 skipped）
+- `dart run tool/check_module_boundaries.dart`（module boundaries: OK）
+- `git diff --check`（成功）
+- 真实 QuickJS 网络 bridge 测试已执行（LIBQUICKJSC_TEST_PATH 设置）
+- 未修改原 Android 项目
+- 未生成二进制报告

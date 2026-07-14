@@ -874,3 +874,45 @@ D01 Cronet、D02 Firebase 桌面、D03 QS 磁贴、D04 S Pen、D05 电池白名�
 - 影响：`SimpleAnalyzeRuleSource.tag` 默认返回 `bookSourceName`（对齐 Android `BookSource.getTag() = bookSourceName`）。`getSource()` 快照包含 `bookSourceName` 字段。
 - 降级/替代方案：无（新增字段，向后兼容）。
 - 状态：已确认（E4-fix 实现）
+
+### [D112] JsNetworkExtensions 所有方法异步（E5）
+- 差异点：Android `JsExtensions` 中 ajax/get/post/head/connect 等方法为同步签名（`fun ajax(url: Any): String?`），内部使用协程 `runBlocking`。E5 将 8 个方法全部声明为异步（`Future<...>`），通过 `ScriptHostBridge.asyncMethodNames` 声明，JS 侧包装为 Promise。
+- 影响平台：五平台
+- 影响：JS 书源调用 `java.ajax(url)` 返回 Promise，需 `await java.ajax(url)` 而非直接取值。Rhino 同步调用与 QuickJS Promise 模型语义不同。
+- 降级/替代方案：无（flutter_js 异步模型要求）。
+- 状态：已确认（E5 实现）
+
+### [D113] ajax/connect 使用 AnalyzeUrl + dio，非 OkHttp AnalyzeUrl.getStrResponse（E5）
+- 差异点：Android `ajax`/`connect` 通过 `AnalyzeUrl.getStrResponseAwait`（OkHttp）执行。E5 使用 D6 `AnalyzeUrl.parse()` 解析 URL 规则 + D1 `dio.fetch()` 执行。行为对齐但不完全相同：OkHttp 与 dio 在连接池、重试、拦截器链上存在差异。
+- 影响平台：五平台
+- 影响：书源中复杂 URL 规则（charset/proxy/body/type 等）依赖 AnalyzeUrl 解析，D6 stub 不执行 JS 块，可能导致部分书源规则无法正确解析。
+- 降级/替代方案：F1 接入 ScriptEngine 后补全 JS 执行。
+- 状态：已确认（E5 实现，依赖 D6 stub 限制）
+
+### [D114] get/head/post 使用 dio，非 Jsoup.connect（E5）
+- 差异点：Android `get`/`head`/`post` 使用 `Jsoup.connect(url).execute()`。E5 使用 dio 直接请求。Jsoup 与 dio 在 header 处理、cookie 管理、重定向行为上存在差异。两者均设 `followRedirects=false`。
+- 影响平台：五平台
+- 影响：`Connection.Response` 字段映射为 Map（body/headers/statusCode/statusMessage/url），非 Jsoup 对象。
+- 降级/替代方案：无。
+- 状态：已确认（E5 实现）
+
+### [D115] dio ResponseType.plain 自动解析 JSON 的问题（E5）
+- 差异点：dio 设置 `ResponseType.plain` 旨在返回 String，但在某些 dio 版本/配置下，当响应 `Content-Type: application/json` 时仍可能自动解析为 Map/List。E5 通过 `_extractResponseBody` 统一处理：String 直接返回，Map/List 通过 `jsonEncode` 转回 String。
+- 影响平台：五平台
+- 影响：无功能影响，body 始终为 String。但存在双重序列化开销。
+- 降级/替代方案：无（统一处理保证正确性）。
+- 状态：已确认（E5 实现）
+
+### [D116] getCookie 无 CookieStore 时抛 cookieError（E5）
+- 差异点：Android `getCookie` 通过 `App.INSTANCE.cookieStore` 全局单例，始终可用。E5 通过构造注入 `CookieStore?`，为 null 时抛 `JsExtensionError(cookieError)`。
+- 影响平台：五平台
+- 影响：未注入 CookieStore 的上下文调用 `getCookie` 会抛异常，需在构造 JsNetworkExtensions 时注入。
+- 降级/替代方案：调用方确保注入 CookieStore。
+- 状态：已确认（E5 实现）
+
+### [D117] ajaxAll/ajaxTestAll 并发使用 Future.wait，不限制并发度（E5）
+- 差异点：Android `ajaxAll` 使用 `ConcurrentRateLimiter` 限制并发度。E5 使用 `Future.wait` 并发所有请求，无并发限制。
+- 影响平台：五平台
+- 影响：大量 URL 并发可能触发目标站点限流或本地资源耗尽。
+- 降级/替代方案：后续可接入 D2 ConcurrentRateLimiter。
+- 状态：已确认（E5 实现，风险见 R44）

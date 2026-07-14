@@ -336,3 +336,24 @@ R2 Cronet（待确认书源依赖度，默认退化 dio）、R6 前台服务/保
 - 五平台：五平台
 - 缓解：E4-fix 对齐 Android `AnalyzeRule.getTag() = source?.getTag() ?: ruleName`，新增 `AnalyzeRuleContext.ruleName` 和 `JsExtensionContext.ruleName` 字段，新增 `AnalyzeRuleSource.bookSourceName` 字段。测试覆盖了所有 fallback 路径。
 - 状态：已修复（E4-fix 实现，差异记录在 D109，原风险已消除）
+
+### R43. dio 自动 JSON 解析与 ResponseType.plain 行为差异（E5）
+- 描述：dio 设置 `ResponseType.plain` 旨在返回 String body，但在某些 dio 版本/配置下，当响应 `Content-Type: application/json` 时仍可能自动解析为 Map/List。E5 通过 `_extractResponseBody` 统一处理，但该行为依赖 dio 内部实现，可能随版本变化。
+- 影响：若未来升级 dio 版本导致 `ResponseType.plain` 行为变化，可能需要调整 `_extractResponseBody`。
+- 五平台：五平台
+- 缓解：`_extractResponseBody` 统一处理 String/Map/List 三种类型，测试覆盖 JSON 响应场景。
+- 状态：已缓解（E5 实现，差异记录在 D115）
+
+### R44. ajaxAll/ajaxTestAll 无并发限制（E5）
+- 描述：Android `ajaxAll` 使用 `ConcurrentRateLimiter` 限制并发度。E5 使用 `Future.wait` 并发所有请求，无并发限制。大量 URL 并发可能触发目标站点限流或本地资源耗尽。
+- 影响：书源调用 `ajaxAll` 传入大量 URL 时可能触发目标站点限流（429）或本地端口耗尽。
+- 五平台：五平台
+- 缓解：后续可接入 D2 ConcurrentRateLimiter；当前 MVP 阶段书源通常并发量有限。
+- 状态：待后续 batch 接入限流（E5 实现，差异记录在 D117）
+
+### R45. ScriptHostBridge async bridge Promise resolve/reject 静默失败（E5）
+- 描述：`FlutterJsScriptEngine` 的 Promise 桥接通过 `globalThis.__legadoPending[id]` 存储 pending Promise。若 JS runtime 在异步操作完成前被释放（`dispose`），resolve/reject 调用会被 try-catch 静默吞掉，不会抛出异常。
+- 影响：JS 侧 await Promise 可能永久挂起（unhandled rejection 不触发）。
+- 五平台：五平台
+- 缓解：调用方应在 runtime 释放前等待所有 pending Promise 完成；测试覆盖了正常 resolve/reject 路径。
+- 状态：待真实场景验证（E5 实现，后续 H5 WebView 集成时需确认）

@@ -26,6 +26,7 @@ import '../../rule_engine/analyzer/analyze_rule_source.dart';
 /// JsExtensions 调用所需的运行时上下文。
 ///
 /// 不可变。E4 的 4 个方法通过此上下文读取 source/tag/baseUrl/variables。
+/// E5 的网络方法通过此上下文读取 enabledCookieJar 控制 cookie 行为。
 class JsExtensionContext {
   JsExtensionContext({
     this.source,
@@ -33,6 +34,7 @@ class JsExtensionContext {
     this.baseUrl,
     Map<String, String>? variables,
     this.ruleName,
+    this.enabledCookieJar = false,
   }) : _explicitTag = tag,
        variables = variables ?? const <String, String>{};
 
@@ -98,4 +100,11 @@ class JsExtensionContext {
   /// 对应 Android `AnalyzeRule.getVariableMap()` 返回的快照。
   /// 此处的快照在构造时一次性拷贝，不影响 AnalyzeRule 的内部变量存储。
   final Map<String, String> variables;
+
+  /// 是否启用 cookie jar（对齐 Android `source.enabledCookieJar`）。
+  ///
+  /// E5: 控制 get/post/head 是否注入 cookie。
+  /// 当为 true 时，请求头添加 `CookieJar: 1` 标记，
+  /// CookieInterceptor 自动注入/保存 cookie。
+  final bool enabledCookieJar;
 }
