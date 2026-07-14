@@ -66,6 +66,29 @@ class RuleVariableStore {
     return '';
   }
 
+  /// 使用调用级局部变量读取，优先级与 [get] 保持一致。
+  String getWithLocal(String key, Map<String, String> local) {
+    final localValue = local[key];
+    if (localValue != null && localValue.isNotEmpty) return localValue;
+    final initialValue = _initial[key];
+    if (initialValue != null && initialValue.isNotEmpty) return initialValue;
+    if (key == 'bookName' || key == 'title') return '';
+    final sourceValue = _source?.variableMap?[key];
+    if (sourceValue != null && sourceValue.isNotEmpty) return sourceValue;
+    return '';
+  }
+
+  Map<String, String> snapshotWithLocal(Map<String, String> local) {
+    return <String, String>{..._initial, ...local};
+  }
+
+  void commitLocalUpdates(Map<String, String> local, Set<String> keys) {
+    for (final key in keys) {
+      final value = local[key];
+      if (value != null) _local[key] = value;
+    }
+  }
+
   /// 读取所有局部变量（测试/诊断用）。
   Map<String, String> get localSnapshot =>
       Map<String, String>.unmodifiable(_local);

@@ -30,6 +30,7 @@ import 'dart:convert';
 
 import '../parser/parser_mode.dart';
 import '../parser/rule_prefix.dart';
+import 'analyze_rule_exception.dart';
 
 /// 顶层规则段（splitSourceRule 输出）。
 ///
@@ -72,21 +73,178 @@ final RegExp _webJsPattern = RegExp(
   caseSensitive: false,
 );
 
-/// @get:{key} / {{...}} 正则（对齐 Android `AnalyzeRule.evalPattern`）。
-final RegExp _evalPattern = RegExp(
-  r'@get:\{[^}]+?\}|\{\{[\s\S]*?\}\}',
-  caseSensitive: false,
-);
-
-/// @put:{...} 正则（对齐 Android `AnalyzeRule.putPattern`）。
-///
-/// 使用 `.*?"\}` 匹配，支持 value 中包含 `}`（如 `{{1+1}}`）。
-/// Android 使用 `[^}]+?` 但实际书源 @put value 常含 {{...}} JS 块，
-/// F1 修正此限制。
-final RegExp _putPattern = RegExp(r'@put:(\{.*?"\})', caseSensitive: false);
+/// @get:{key} token. Its payload cannot contain a closing brace on Android.
+final RegExp _getPattern = RegExp(r'@get:\{[^}]+?\}', caseSensitive: false);
 
 /// $1/$2 占位符正则（对齐 Android `AnalyzeRule.regexPattern`）。
 final RegExp _regexPattern = RegExp(r'\$\d{1,2}');
+
+enum _EvalTokenKind { get, js }
+
+class _EvalToken {
+  const _EvalToken(this.start, this.end, this.kind);
+
+  final int start;
+  final int end;
+  final _EvalTokenKind kind;
+}
+
+class _BracketFrame {
+  const _BracketFrame(this.closing, {this.resumeTemplate = false});
+
+  final int closing;
+  final bool resumeTemplate;
+}
+
+List<_EvalToken> _scanEvalTokens(String input) {
+  final tokens = <_EvalToken>[];
+  var cursor = 0;
+  while (cursor < input.length) {
+    final getMatch = _getPattern.matchAsPrefix(input, cursor);
+    if (getMatch != null) {
+      tokens.add(_EvalToken(getMatch.start, getMatch.end, _EvalTokenKind.get));
+      cursor = getMatch.end;
+      continue;
+    }
+    if (cursor + 1 < input.length &&
+        input.codeUnitAt(cursor) == 0x7b &&
+        input.codeUnitAt(cursor + 1) == 0x7b) {
+      final end = _scanInlineJsEnd(input, cursor);
+      tokens.add(_EvalToken(cursor, end, _EvalTokenKind.js));
+      cursor = end;
+      continue;
+    }
+    cursor++;
+  }
+  return tokens;
+}
+
+int _scanInlineJsEnd(String input, int start) {
+  final brackets = <_BracketFrame>[];
+  var quote = 0;
+  var comment = 0;
+  var i = start + 2;
+  while (i < input.length) {
+    final current = input.codeUnitAt(i);
+    final next = i + 1 < input.length ? input.codeUnitAt(i + 1) : -1;
+
+    if (comment == 1) {
+      if (current == 0x0a || current == 0x0d) comment = 0;
+      i++;
+      continue;
+    }
+    if (comment == 2) {
+      if (current == 0x2a && next == 0x2f) {
+        comment = 0;
+        i += 2;
+      } else {
+        i++;
+      }
+      continue;
+    }
+    if (quote == 0x27 || quote == 0x22) {
+      if (current == 0x5c) {
+        i += 2;
+      } else {
+        if (current == quote) quote = 0;
+        i++;
+      }
+      continue;
+    }
+    if (quote == 0x60) {
+      if (current == 0x5c) {
+        i += 2;
+      } else if (current == 0x60) {
+        quote = 0;
+        i++;
+      } else if (current == 0x24 && next == 0x7b) {
+        brackets.add(const _BracketFrame(0x7d, resumeTemplate: true));
+        quote = 0;
+        i += 2;
+      } else {
+        i++;
+      }
+      continue;
+    }
+
+    if (current == 0x2f && next == 0x2f) {
+      comment = 1;
+      i += 2;
+      continue;
+    }
+    if (current == 0x2f && next == 0x2a) {
+      comment = 2;
+      i += 2;
+      continue;
+    }
+    if (current == 0x27 || current == 0x22 || current == 0x60) {
+      quote = current;
+      i++;
+      continue;
+    }
+    if (brackets.isEmpty && current == 0x7d && next == 0x7d) {
+      return i + 2;
+    }
+    if (current == 0x28) {
+      brackets.add(const _BracketFrame(0x29));
+    } else if (current == 0x5b) {
+      brackets.add(const _BracketFrame(0x5d));
+    } else if (current == 0x7b) {
+      brackets.add(const _BracketFrame(0x7d));
+    } else if (brackets.isNotEmpty && current == brackets.last.closing) {
+      final frame = brackets.removeLast();
+      if (frame.resumeTemplate) quote = 0x60;
+    }
+    i++;
+  }
+  throw AnalyzeRuleException(
+    '未闭合的内嵌 JS 块',
+    code: AnalyzeRuleErrorCode.invalidRule,
+    stage: AnalyzeRuleStage.preprocess,
+    rule: input.substring(start),
+  );
+}
+
+int _scanBalancedJsonObject(String input, int start) {
+  var depth = 0;
+  var inString = false;
+  var escaped = false;
+  for (var i = start; i < input.length; i++) {
+    final current = input.codeUnitAt(i);
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (current == 0x5c) {
+        escaped = true;
+      } else if (current == 0x22) {
+        inString = false;
+      }
+      continue;
+    }
+    if (current == 0x22) {
+      inString = true;
+    } else if (current == 0x7b) {
+      depth++;
+    } else if (current == 0x7d) {
+      depth--;
+      if (depth == 0) return i + 1;
+    }
+  }
+  throw AnalyzeRuleException(
+    '未闭合的 @put JSON 对象',
+    code: AnalyzeRuleErrorCode.invalidRule,
+    stage: AnalyzeRuleStage.preprocess,
+    rule: input.substring(start),
+  );
+}
+
+int _indexOfIgnoreCase(String input, String pattern, int start) {
+  return input.toLowerCase().indexOf(pattern.toLowerCase(), start);
+}
+
+String _putValueToRule(Object? value) {
+  return value is String ? value : jsonEncode(value);
+}
 
 /// 切分顶层规则段（按 JS / WebJS）。
 ///
@@ -273,35 +431,33 @@ class AnalyzeSourceRule {
 
     // 步骤 3：切分 @get:{key} / {{...}}（对齐 Android evalPattern）
     var start = 0;
-    final evalMatcher = _evalPattern.allMatches(rule).toList();
-    if (evalMatcher.isNotEmpty) {
+    final evalTokens = _scanEvalTokens(rule);
+    if (evalTokens.isNotEmpty) {
       // 如果首个 eval 块不在开头，且前面有 ##，则不切换到 regex
-      final firstStart = evalMatcher.first.start;
+      final firstStart = evalTokens.first.start;
       final prefix = rule.substring(0, firstStart);
       if (mode != ParserMode.js &&
           mode != ParserMode.regex &&
           (firstStart == 0 || !prefix.contains('##'))) {
         mode = ParserMode.regex;
       }
-      for (final match in evalMatcher) {
-        if (match.start > start) {
-          final tmp = rule.substring(start, match.start);
+      for (final token in evalTokens) {
+        if (token.start > start) {
+          final tmp = rule.substring(start, token.start);
           _splitRegex(tmp);
         }
-        final tmp = match.group(0)!;
-        if (tmp.toLowerCase().startsWith('@get:')) {
+        final tmp = rule.substring(token.start, token.end);
+        if (token.kind == _EvalTokenKind.get) {
           // @get:{key}
           ruleType.add(_getRuleType);
           // 去掉 @get:{ 和 }
           ruleParam.add(tmp.substring(6, tmp.length - 1));
-        } else if (tmp.startsWith('{{')) {
+        } else {
           // {{...}}
           ruleType.add(_jsRuleType);
           ruleParam.add(tmp.substring(2, tmp.length - 2));
-        } else {
-          _splitRegex(tmp);
         }
-        start = match.end;
+        start = token.end;
       }
     }
     if (rule.length > start) {
@@ -311,23 +467,46 @@ class AnalyzeSourceRule {
 
   /// 分离 @put:{...}（对齐 Android splitPutRule）。
   String _splitPutRule(String ruleStr, Map<String, String> putMap) {
-    var result = ruleStr;
-    for (final match in _putPattern.allMatches(ruleStr)) {
-      result = result.replaceAll(match.group(0)!, '');
-      final putJsonStr = match.group(1)!;
+    final result = StringBuffer();
+    var cursor = 0;
+    while (cursor < ruleStr.length) {
+      final putStart = _indexOfIgnoreCase(ruleStr, '@put:', cursor);
+      if (putStart < 0) {
+        result.write(ruleStr.substring(cursor));
+        break;
+      }
+      result.write(ruleStr.substring(cursor, putStart));
+      final jsonStart = putStart + 5;
+      if (jsonStart >= ruleStr.length ||
+          ruleStr.codeUnitAt(jsonStart) != 0x7b) {
+        result.write(ruleStr.substring(putStart, jsonStart));
+        cursor = jsonStart;
+        continue;
+      }
+      final jsonEnd = _scanBalancedJsonObject(ruleStr, jsonStart);
+      final putJsonStr = ruleStr.substring(jsonStart, jsonEnd);
       try {
         final putJson = jsonDecode(putJsonStr);
         if (putJson is Map<String, dynamic>) {
           for (final entry in putJson.entries) {
-            putMap[entry.key] = entry.value.toString();
+            putMap[entry.key] = _putValueToRule(entry.value);
           }
+        } else {
+          throw const FormatException('@put payload must be a JSON object');
         }
-      } catch (_) {
-        // JSON 解析失败，跳过（Android 会 fallback 到 GSON，F1 简化为跳过）
-        // 详见 known_differences.md [D84]
+      } on FormatException catch (error, stackTrace) {
+        throw AnalyzeRuleException(
+          '@put JSON 解析失败: ${error.message}',
+          code: AnalyzeRuleErrorCode.invalidRule,
+          stage: AnalyzeRuleStage.preprocess,
+          rule: putJsonStr,
+          cause: error,
+          stackTrace: stackTrace,
+        );
       }
+      cursor = jsonEnd;
     }
-    return result;
+    return result.toString();
   }
 
   /// 拆分 $1/$2 占位符 + ##regex##replacement###（对齐 Android splitRegex）。
