@@ -47,6 +47,7 @@ import '../../network/cookie/cookie_store.dart';
 import '../../network/network_constants.dart';
 import '../../rule_engine/analyze_url.dart';
 import '../../rule_engine/concurrent_rate_limiter.dart';
+import '../../rule_engine/legacy_charset.dart';
 import '../script_engine.dart';
 import 'js_extension_context.dart';
 import 'js_extension_error.dart';
@@ -91,6 +92,8 @@ class JsNetworkExtensions implements ScriptHostBridge {
   final AnalyzeUrlJsEvaluator? evaluateJs;
   final int _maxConcurrency;
   final ConcurrentRateLimiter _rateLimiter;
+  final Set<CancelToken> _activeCancelTokens = <CancelToken>{};
+  String? _cancelReason;
 
   /// 请求超时默认值（对齐 Android Jsoup 默认 30000ms）。
   static const int _defaultTimeoutMs = 30000;
@@ -118,6 +121,14 @@ class JsNetworkExtensions implements ScriptHostBridge {
     'post',
     'getCookie',
   };
+
+  @override
+  void cancelAsyncInvocations(String reason) {
+    _cancelReason ??= reason;
+    for (final token in _activeCancelTokens.toList()) {
+      if (!token.isCancelled) token.cancel(reason);
+    }
+  }
 
   /// 同步调用入口（E5 所有方法为异步，此处抛异常）。
   @override
@@ -220,6 +231,7 @@ class JsNetworkExtensions implements ScriptHostBridge {
           skipRateLimit: skipRateLimit,
         );
       } catch (error) {
+        if (_isLifecycleCancellation(error)) rethrow;
         return _errorStrResponse(url, error);
       }
     });
@@ -258,6 +270,7 @@ class JsNetworkExtensions implements ScriptHostBridge {
           skipRateLimit: skipRateLimit,
         );
       } catch (error) {
+        if (_isLifecycleCancellation(error)) rethrow;
         return _errorStrResponse(url, error);
       }
     });
@@ -402,7 +415,7 @@ class JsNetworkExtensions implements ScriptHostBridge {
   /// 对齐 Android `JsExtensions.post`（Jsoup.connect POST）。
   Future<Map<String, Object?>> post(
     String urlStr,
-    String body,
+    Object? body,
     Map<String, String> headers, [
     int? timeoutMs,
   ]) async {
@@ -424,7 +437,7 @@ class JsNetworkExtensions implements ScriptHostBridge {
       );
     }
     final urlStr = _coerceNonNullableString(args[0], 'post');
-    final body = _coerceNonNullableString(args[1], 'post');
+    final body = args[1];
     final headers = _coerceHeaderMap(args[2], 'post');
     final timeout = args.length == 4 ? _coerceTimeout(args[3]) : null;
     return post(urlStr, body, headers, timeout);
@@ -505,6 +518,7 @@ class JsNetworkExtensions implements ScriptHostBridge {
           : Duration(milliseconds: callTimeoutMs);
       final headers = <String, Object?>{...result.headerMap};
       final data = result.encodedForm ?? result.body;
+      final cancelToken = _newCancelToken('ajax/connect');
       if (result.encodedForm != null && !_hasContentType(headers)) {
         headers['Content-Type'] = 'application/x-www-form-urlencoded';
       } else if (result.body != null &&
@@ -525,6 +539,7 @@ class JsNetworkExtensions implements ScriptHostBridge {
             connectTimeout: timeout ?? kDefaultConnectTimeout,
             receiveTimeout: timeout ?? kDefaultReceiveTimeout,
             sendTimeout: timeout ?? kDefaultSendTimeout,
+            cancelToken: cancelToken,
             extra: <String, Object?>{
               'legadoCookieInject': true,
               'legadoCookiePersist': _context.enabledCookieJar,
@@ -534,7 +549,13 @@ class JsNetworkExtensions implements ScriptHostBridge {
         );
         final response = timeout == null
             ? await request
-            : await request.timeout(timeout);
+            : await request.timeout(
+                timeout,
+                onTimeout: () {
+                  cancelToken.cancel('ajax/connect call timeout');
+                  throw TimeoutException('ajax/connect call timeout', timeout);
+                },
+              );
         var body = result.type == null
             ? _decodeResponse(response, result.charset)
             : _hexEncode(response.data);
@@ -557,6 +578,8 @@ class JsNetworkExtensions implements ScriptHostBridge {
         );
       } on DioException catch (error) {
         throw _classifyDioException(error, 'ajax/connect');
+      } finally {
+        _activeCancelTokens.remove(cancelToken);
       }
     }
 
@@ -572,11 +595,15 @@ class JsNetworkExtensions implements ScriptHostBridge {
   Future<Map<String, Object?>> _executeDirect(
     String urlStr,
     Map<String, String> headers,
-    String? body,
+    Object? body,
     int timeoutMs,
     String method,
   ) async {
     final requestHeaders = <String, String>{...headers};
+    final requestBody = _serializePostBody(body);
+    if ((body is Map || body is List) && !_hasContentType(requestHeaders)) {
+      requestHeaders['Content-Type'] = 'application/json; charset=utf-8';
+    }
 
     // 对齐 Android：enabledCookieJar 时添加 CookieJar 标记
     // CookieInterceptor 会自动注入 cookie，并移除 CookieJar header
@@ -585,6 +612,7 @@ class JsNetworkExtensions implements ScriptHostBridge {
     }
 
     final dio = _requireDio(method.toLowerCase());
+    final cancelToken = _newCancelToken(method.toLowerCase());
 
     try {
       final response = await _rateLimiter.withLimit(
@@ -593,13 +621,14 @@ class JsNetworkExtensions implements ScriptHostBridge {
             path: urlStr,
             method: method,
             headers: requestHeaders,
-            data: body,
+            data: requestBody,
             responseType: ResponseType.bytes,
             followRedirects: false,
             validateStatus: (status) => status == null || status < 400,
             connectTimeout: Duration(milliseconds: timeoutMs),
             receiveTimeout: Duration(milliseconds: timeoutMs),
             sendTimeout: Duration(milliseconds: timeoutMs),
+            cancelToken: cancelToken,
             extra: <String, Object?>{
               'legadoCookieInject': _context.enabledCookieJar,
               'legadoCookiePersist': _context.enabledCookieJar,
@@ -614,6 +643,8 @@ class JsNetworkExtensions implements ScriptHostBridge {
       );
     } on DioException catch (error) {
       throw _classifyDioException(error, method.toLowerCase());
+    } finally {
+      _activeCancelTokens.remove(cancelToken);
     }
   }
 
@@ -637,15 +668,21 @@ class JsNetworkExtensions implements ScriptHostBridge {
     String body, {
     required int callTime,
   }) {
-    return <String, Object?>{
+    final code = response.statusCode ?? 0;
+    final isSuccessful = code >= 200 && code < 300;
+    final raw = <String, Object?>{
       'url': response.realUri.toString(),
-      'body': body,
-      'code': response.statusCode ?? 0,
+      'code': code,
       'message': response.statusMessage ?? '',
       'headers': _headersToMap(response.headers),
+      'isSuccessful': isSuccessful,
+    };
+    return <String, Object?>{
+      ...raw,
+      'raw': raw,
+      'body': body,
+      'errorBody': isSuccessful ? null : body,
       'callTime': callTime,
-      'isSuccessful':
-          (response.statusCode ?? 0) >= 200 && (response.statusCode ?? 0) < 300,
     };
   }
 
@@ -676,15 +713,24 @@ class JsNetworkExtensions implements ScriptHostBridge {
     if (data == null) return '';
     if (data is String) return data;
     final bytes = data is List<int> ? data : utf8.encode(data.toString());
-    final charset = (configured ?? _responseCharset(response.headers))
-        ?.toLowerCase()
-        .replaceAll('_', '-');
-    if (charset == 'iso-8859-1' ||
-        charset == 'latin1' ||
-        charset == 'latin-1') {
-      return latin1.decode(bytes);
+    final charset = configured ?? _responseCharset(response.headers);
+    try {
+      if (charset != null && charset.trim().isNotEmpty) {
+        return decodeLegacyCharset(bytes, charset);
+      }
+      try {
+        return utf8.decode(bytes);
+      } on FormatException {
+        return decodeLegacyCharset(bytes, 'gbk');
+      }
+    } on FormatException catch (error) {
+      throw JsExtensionError(
+        JsExtensionErrorKind.conversionError,
+        'response charset decoding failed',
+        methodName: 'network',
+        cause: error,
+      );
     }
-    return utf8.decode(bytes, allowMalformed: true);
   }
 
   String _hexEncode(Object? data) {
@@ -781,8 +827,39 @@ class JsNetworkExtensions implements ScriptHostBridge {
 
   String _jsValue(Object? value) => value?.toString() ?? '';
 
-  bool _hasContentType(Map<String, Object?> headers) =>
-      headers.keys.any((key) => key.toLowerCase() == 'content-type');
+  bool _hasContentType(Map<Object?, Object?> headers) =>
+      headers.keys.any((key) => key.toString().toLowerCase() == 'content-type');
+
+  CancelToken _newCancelToken(String method) {
+    final reason = _cancelReason;
+    if (reason != null) {
+      throw JsExtensionError(
+        JsExtensionErrorKind.runtimeUnavailable,
+        '$method cancelled because its JS invocation ended',
+        methodName: method,
+      );
+    }
+    final token = CancelToken();
+    _activeCancelTokens.add(token);
+    return token;
+  }
+
+  bool _isLifecycleCancellation(Object error) {
+    if (error is JsExtensionError &&
+        error.kind == JsExtensionErrorKind.runtimeUnavailable) {
+      return true;
+    }
+    final cause = error is JsExtensionError ? error.cause : error;
+    return cause is DioException &&
+        cause.type == DioExceptionType.cancel &&
+        _cancelReason != null;
+  }
+
+  Object? _serializePostBody(Object? value) {
+    if (value == null || value is String) return value;
+    if (value is Map || value is List) return jsonEncode(value);
+    return value.toString();
+  }
 
   // ---- 内部：参数校验与转换 ----
 
@@ -897,6 +974,14 @@ class JsNetworkExtensions implements ScriptHostBridge {
 
   JsExtensionError _classifyDioException(DioException e, String method) {
     // 错误消息不暴露 Cookie/密码/Authorization/正文
+    if (e.type == DioExceptionType.cancel && _cancelReason != null) {
+      return JsExtensionError(
+        JsExtensionErrorKind.runtimeUnavailable,
+        '$method cancelled because its JS invocation ended',
+        methodName: method,
+        cause: e,
+      );
+    }
     final kind = switch (e.type) {
       DioExceptionType.connectionTimeout ||
       DioExceptionType.sendTimeout ||

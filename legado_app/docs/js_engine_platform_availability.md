@@ -170,7 +170,7 @@ E4 实现了 4 个 core methods，不依赖 flutter_js runtime，纯 Dart 实现
 
 ## E5 JsExtensions 网络与 Cookie 方法
 
-E5 实现了 8 个网络与 Cookie 方法，全部异步，通过 `ScriptHostBridge.asyncMethodNames` 声明，JS 侧包装为 Promise。
+E5 实现了 8 个网络与 Cookie 方法。Dart host 调用保持异步并由 `ScriptHostBridge.asyncMethodNames` 管理；执行层对 Android/Rhino 风格的同步 E5 调用做词法兼容转换，因此书源脚本可直接使用 `java.connect(...).body()`、`java.ajaxAll(...).map(...)`、`java.ajax(...)` 和 `java.getCookie(...)`，无需改写为 `await`。
 
 ### 实现文件
 - `lib/js_engine/extensions/js_network_extensions.dart`：JsNetworkExtensions 类
@@ -197,11 +197,12 @@ E5 实现了 8 个网络与 Cookie 方法，全部异步，通过 `ScriptHostBri
 - D6：`AnalyzeUrl.parseAsync()` + 真实 QuickJS evaluator 解析 URL 规则
 
 ### QuickJS bridge
-- `ScriptHostBridge` 接口新增 `asyncMethodNames` 和 `invokeForJsAsync`
-- `FlutterJsScriptEngine` 实现 Promise 桥接
-- JS 侧 `globalThis.__legadoPending[id]` 存储 pending Promise
-- 异步方法在 JS 侧包装为 `Promise`
-- Linux 实测：真实 QuickJS runtime 加载成功，java.ajax/get/post/getCookie 真实执行通过
+- `ScriptHostBridge` 提供 async invoke 与 per-evaluation cancel lifecycle
+- `FlutterJsScriptEngine` 以 Promise 承载 host I/O，并通过 E5 词法转换保持 Android 同步脚本语义和最后表达式结果
+- StrResponse/Connection.Response 在 JS 侧提供 `body()`/`code()`/`headers()` 等可调用兼容接口
+- timeout、runtime dispose 和 channel 注销均 reject pending Promise 并取消对应 Dio `CancelToken`
+- Linux 实测：真实 QuickJS runtime 加载成功；默认书源同形同步脚本、五种 charset、结构化 POST 和真实慢请求取消均通过
+- Android/iOS/macOS/Windows runtime 状态仍为 pending，未用 Linux 结果替代目标平台实测
 
 ### 错误模型
 新增 `JsExtensionErrorKind`：
@@ -218,7 +219,7 @@ E5 实现了 8 个网络与 Cookie 方法，全部异步，通过 `ScriptHostBri
 - 全量测试：1346 passed, 1 skipped
 
 ### 差异记录
-- D112：JsNetworkExtensions 所有方法异步
+- D112：host I/O 内部异步，执行层兼容 Android 同步调用语法
 - D113：ajax/connect 使用 AnalyzeUrl + dio，非 OkHttp
 - D114：get/head/post 使用 dio，非 Jsoup.connect
 - D115：dio ResponseType.plain 自动解析 JSON 问题
@@ -228,7 +229,7 @@ E5 实现了 8 个网络与 Cookie 方法，全部异步，通过 `ScriptHostBri
 ### 风险记录
 - R43：dio 自动 JSON 解析行为差异
 - R44：已关闭（有界 worker + ConcurrentRateLimiter）
-- R45：已关闭（dispose/timeout/channel cleanup 明确 reject）
+- R45：已关闭（dispose/timeout/channel cleanup 明确 reject，并通过 CancelToken 取消底层请求）
 
 ### E6-E7 仍未实现
 - E6：文件/编码/加解密 40+ 方法

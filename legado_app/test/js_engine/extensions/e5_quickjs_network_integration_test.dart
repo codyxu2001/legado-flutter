@@ -16,6 +16,7 @@ class LocalServer {
   final HttpServer server;
   int active = 0;
   int maxActive = 0;
+  int cancelled = 0;
   String get base => 'http://127.0.0.1:${server.port}';
 
   static Future<LocalServer> start() async {
@@ -49,6 +50,21 @@ class LocalServer {
             charset: 'iso-8859-1',
           )
           ..add(latin1.encode('café'));
+      } else if (request.uri.path.startsWith('/charset/')) {
+        final name = request.uri.pathSegments.last;
+        final fixtures = <String, List<int>>{
+          'utf-8': const [228, 184, 173, 230, 150, 135],
+          'gbk': const [214, 208, 206, 196],
+          'gb18030': const [149, 50, 130, 54],
+          'big5': const [164, 164, 164, 229],
+        };
+        request.response
+          ..headers.set('Content-Type', 'text/plain; charset=$name')
+          ..add(fixtures[name]!);
+      } else if (request.uri.path == '/unknown-charset') {
+        request.response
+          ..headers.set('Content-Type', 'text/plain; charset=x-unknown')
+          ..add(const [65]);
       } else if (request.uri.path == '/binary') {
         request.response
           ..headers.contentType = ContentType.binary
@@ -75,16 +91,32 @@ class LocalServer {
               'body': body,
               'header': request.headers.value('x-e5'),
               'cookie': request.headers.value(HttpHeaders.cookieHeader),
+              'contentType': request.headers.contentType?.toString(),
+              'rawQuery': request.uri.query,
             }),
           );
       }
-      await request.response.close();
+      try {
+        await request.response.close();
+      } on Object {
+        cancelled++;
+      }
     } finally {
       active--;
     }
   }
 
   Future<void> close() => server.close(force: true);
+}
+
+class CancellationRecorder extends Interceptor {
+  int cancelled = 0;
+
+  @override
+  void onError(DioException error, ErrorInterceptorHandler handler) {
+    if (error.type == DioExceptionType.cancel) cancelled++;
+    handler.next(error);
+  }
 }
 
 class PendingBridge implements ScriptHostBridge {
@@ -94,6 +126,8 @@ class PendingBridge implements ScriptHostBridge {
   Set<String> get methodNames => const {'wait'};
   @override
   Set<String> get asyncMethodNames => const {'wait'};
+  @override
+  void cancelAsyncInvocations(String reason) {}
   @override
   Object? invokeForJs(String method, List<Object?> args) =>
       throw UnsupportedError('async only');
@@ -115,6 +149,7 @@ void main() {
     late AppDatabase database;
     late CookieStore cookies;
     late Dio dio;
+    late CancellationRecorder cancellationRecorder;
     late ScriptEngine engine;
     late AnalyzeRule rule;
 
@@ -123,6 +158,8 @@ void main() {
       database = AppDatabase(openInMemoryDatabaseConnection());
       cookies = CookieStore(database.cookieDao);
       dio = createDio(cookieStore: cookies, maxRetries: 0);
+      cancellationRecorder = CancellationRecorder();
+      dio.interceptors.insert(0, cancellationRecorder);
       engine = const ScriptEngineFactory().create();
       rule = AnalyzeRule(
         AnalyzeRuleContext(
@@ -273,6 +310,178 @@ void main() {
       expect(partialValues[0], [200, isA<int>(), true]);
       expect(partialValues[1], [200, -4, false]);
       expect(partialValues[2], [200, isA<int>(), true]);
+    });
+
+    test(
+      'Android default-source synchronous E5 scripts run unchanged',
+      () async {
+        // Shape copied from defaultData/bookSources.json.
+        final connectScript =
+            "var json = java.connect('${server.base}/echo?book=1').body()\n"
+            'var j = JSON.parse(json)\n'
+            'JSON.stringify(j.query)';
+        expect(jsonDecode(await rule.evalJS(connectScript) as String), {
+          'book': '1',
+        });
+        final responseApi = await rule.evalJS(
+          "var r = java.connect('${server.base}/echo?api=1');"
+          'r.putCallTime(77);'
+          'JSON.stringify([r.code(), r.callTime(), r.raw().code, '
+          'r.raw.code, r.errorBody()])',
+        );
+        expect(jsonDecode(responseApi as String), [200, 77, 200, 200, null]);
+
+        // Shape copied from defaultData/coverRule.json.
+        final urls = [
+          '${server.base}/echo?source=one',
+          '${server.base}/echo?source=two',
+        ];
+        final allScript =
+            'var [rr1, rr2] = java.ajaxAll(${jsonEncode(urls)})'
+            '.map(r => r.body());\n'
+            'JSON.stringify([JSON.parse(rr1).query.source, '
+            'JSON.parse(rr2).query.source])';
+        expect(jsonDecode(await rule.evalJS(allScript) as String), [
+          'one',
+          'two',
+        ]);
+
+        final ajaxScript =
+            "var body = java.ajax('${server.base}/echo?ajax=ok')\n"
+            'JSON.parse(body).query.ajax';
+        expect(await rule.evalJS(ajaxScript), 'ok');
+
+        await rule.evalJS('java.ajax("${server.base}/set-cookie")');
+        final cookieScript =
+            "var cookie = java.getCookie('${server.base}/echo', 'session')\n"
+            'cookie';
+        expect(await rule.evalJS(cookieScript), 'e5-cookie');
+      },
+    );
+
+    test('UTF-8 Latin1 GBK GB18030 and Big5 decode without fallback', () async {
+      expect(
+        await rule.evalJS('java.ajax("${server.base}/charset/utf-8")'),
+        '中文',
+      );
+      expect(await rule.evalJS('java.ajax("${server.base}/latin1")'), 'café');
+      expect(
+        await rule.evalJS('java.ajax("${server.base}/charset/gbk")'),
+        '中文',
+      );
+      expect(
+        await rule.evalJS('java.ajax("${server.base}/charset/gb18030")'),
+        '𠀀',
+      );
+      expect(
+        await rule.evalJS('java.ajax("${server.base}/charset/big5")'),
+        '中文',
+      );
+
+      final unknown = await rule.evalJS(
+        'java.ajax("${server.base}/unknown-charset")',
+      );
+      expect(unknown, contains('charset decoding failed'));
+    });
+
+    test('structured POST bodies use JSON and strings remain raw', () async {
+      Future<Map<String, dynamic>> post(
+        String body, [
+        String headers = '{}',
+      ]) async {
+        final response = await rule.evalJS(
+          'java.post("${server.base}/echo", $body, $headers).body()',
+        );
+        return jsonDecode(response as String) as Map<String, dynamic>;
+      }
+
+      final map = await post('{"name":"value"}');
+      expect(map['body'], '{"name":"value"}');
+      expect(map['contentType'], contains('application/json'));
+
+      final nested = await post('{"outer":{"items":[1,null,3]}}');
+      expect(jsonDecode(nested['body'] as String), {
+        'outer': {
+          'items': [1, null, 3],
+        },
+      });
+
+      final list = await post('[1,{"two":2},null]');
+      expect(jsonDecode(list['body'] as String), [
+        1,
+        {'two': 2},
+        null,
+      ]);
+
+      final nullBody = await post('null');
+      expect(nullBody['body'], '');
+
+      final raw = await post(jsonEncode('raw text'));
+      expect(raw['body'], 'raw text');
+
+      final form = await post(
+        jsonEncode('a=hello+world'),
+        '{"Content-Type":"application/x-www-form-urlencoded"}',
+      );
+      expect(form['body'], 'a=hello+world');
+      expect(
+        form['contentType'],
+        contains('application/x-www-form-urlencoded'),
+      );
+    });
+
+    test(
+      'runtime dispose cancels real Dio requests and rejects evaluation',
+      () async {
+        final slowUrls = List.generate(
+          6,
+          (index) => '${server.base}/delay?ms=2000&dispose=$index',
+        );
+        final evaluation = rule.evalJS(
+          'java.ajaxAll(${jsonEncode(slowUrls)}).map(r => r.body())',
+        );
+        final waitUntil = DateTime.now().add(const Duration(seconds: 2));
+        while (server.active == 0 && DateTime.now().isBefore(waitUntil)) {
+          await Future<void>.delayed(const Duration(milliseconds: 5));
+        }
+        expect(server.active, greaterThan(0));
+
+        Object? evaluationError;
+        final settled = evaluation.then<void>(
+          (_) => fail('disposed evaluation unexpectedly succeeded'),
+          onError: (Object error) {
+            evaluationError = error;
+          },
+        );
+        final stopwatch = Stopwatch()..start();
+        await engine.dispose().timeout(const Duration(seconds: 1));
+        stopwatch.stop();
+        expect(stopwatch.elapsed, lessThan(const Duration(seconds: 1)));
+        await settled;
+        expect(evaluationError, isA<AnalyzeRuleException>());
+        expect(cancellationRecorder.cancelled, greaterThanOrEqualTo(2));
+      },
+    );
+
+    test('timeout and channel completion cancel real slow requests', () async {
+      final timeoutBody = await rule.evalJS(
+        'java.connect("${server.base}/delay?ms=1000", null, 20).body()',
+      );
+      expect(timeoutBody, contains('timeout'));
+
+      final result = await rule.evalJS(
+        'java.connect("${server.base}/delay?ms=1000")'
+        '.then(() => "late").catch(() => null); '
+        'java.ajax("${server.base}/echo?channel=done")',
+      );
+      expect(result, contains('"channel":"done"'));
+
+      final cancelledUntil = DateTime.now().add(const Duration(seconds: 1));
+      while (cancellationRecorder.cancelled < 2 &&
+          DateTime.now().isBefore(cancelledUntil)) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      expect(cancellationRecorder.cancelled, greaterThanOrEqualTo(2));
     });
 
     test('unimplemented later-batch method fails explicitly', () async {

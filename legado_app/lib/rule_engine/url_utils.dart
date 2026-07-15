@@ -15,6 +15,8 @@
 
 import 'dart:convert';
 
+import 'legacy_charset.dart';
+
 /// 判断字符串是否为绝对 URL（http/https 开头，大小写不敏感）。
 bool isAbsUrl(String url) =>
     url.startsWith('http://') ||
@@ -230,15 +232,54 @@ String encodeForm(String params, String? charset) {
   return result.join('&');
 }
 
-/// 通用编码（支持指定 charset，D6 简化：仅 UTF-8/Latin1）。
+/// 使用 Android AnalyzeUrl 支持的指定 charset 编码 query/form。
 String _encodeParamsGeneric(
   String params,
   String? charset, {
   required bool isQuery,
 }) {
-  // D6 范围：非 UTF-8 charset 暂回退到 UTF-8
-  // 真实多 charset 支持待 F 阶段实测后补充
-  return isQuery ? encodeQuery(params, null) : encodeForm(params, null);
+  if (isQuery) {
+    return _percentEncode(params, charset, _isQuerySafe);
+  }
+  final result = <String>[];
+  for (final pair in params.split('&')) {
+    if (pair.isEmpty) continue;
+    final equals = pair.indexOf('=');
+    final key = equals < 0 ? pair : pair.substring(0, equals);
+    final value = equals < 0 ? null : pair.substring(equals + 1);
+    final encodedKey = _percentEncode(key, charset, _isFormSafe);
+    result.add(
+      value == null
+          ? encodedKey
+          : '$encodedKey=${_percentEncode(value, charset, _isFormSafe)}',
+    );
+  }
+  return result.join('&');
+}
+
+String _percentEncode(
+  String value,
+  String? charset,
+  bool Function(String character) isSafe,
+) {
+  final output = StringBuffer();
+  for (final rune in value.runes) {
+    final character = String.fromCharCode(rune);
+    if (rune < 0x80 && isSafe(character)) {
+      output.write(character);
+      continue;
+    }
+    if (rune == 0x20) {
+      output.write('+');
+      continue;
+    }
+    for (final byte in encodeLegacyCharset(character, charset)) {
+      output
+        ..write('%')
+        ..write(byte.toRadixString(16).toUpperCase().padLeft(2, '0'));
+    }
+  }
+  return output.toString();
 }
 
 /// 判断字符串是否为 JSON 对象。

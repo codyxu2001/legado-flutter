@@ -70,7 +70,7 @@
 | E2 | flutter_js 五平台实测 | P0 | done-partial | E1 | E3-E9 | migration_progress,known_diff,risk,plugin | 完成 2026-07-10；flutter_js 0.8.7 接入 + FlutterJsScriptEngine + capability 探测 + factory；仅 Linux runtime 真实验证通过（LIBQUICKJSC_TEST_PATH 指向预编译 .so，QuickJsRuntime2 + eval 1+1=2 + JSON/function/error 全通过，825 passed 2 skipped）；Android/iOS/macOS/Windows 待对应环境验证 |
 | E3 | JsExtensions 102 方法范围重判 | P0 | done | E1 | E4-E7 | migration_progress,known_diff,api_contract | 完成 2026-07-10；94 唯一方法 catalog（67 JsExtensions + 27 JsEncodeUtils）；openVideoPlayer outOfScope；t2s/s2t inScope（非听书 TTS）；E4(4)/E5(8)/E6(40+)/E7(13+)/later(8)/excluded(1) |
 | E4 | JsExtensions 接口分类 | P0 | done | E3 | E5-E7 | migration_progress | 4 core methods 实现；@JavascriptInterface 复核完成；getSource 返回 map 快照 |
-| E5 | JsExtensions 实现1(网络/cookie) | P0 | done | E4,D1,D3 | E8,F2 | migration_progress,known_diff | 完成 2026-07-14；review 修复真实 bridge、AnalyzeUrl JS、有界并发、Promise 生命周期、响应/日志脱敏 |
+| E5 | JsExtensions 实现1(网络/cookie) | P0 | done | E4,D1,D3 | E8,F2 | migration_progress,known_diff | 完成 2026-07-15；Android 同步脚本兼容、五种 charset、CancelToken 全生命周期、结构化 POST 已真实验证 |
 | E6 | JsExtensions 实现2(文件/编码/加解密) | P0 | pending | E4,B2,D5 | E8 | migration_progress | |
 | E7 | JsExtensions 实现3(解析/日志/调试/WebView登录) | P0 | pending | E4 | E8,F8,H3 | migration_progress,known_diff | D09 |
 | E8 | JS 异步/异常/日志/超时/取消/Int64 | P0 | pending | E5-E7 | E9,F | migration_progress,known_diff | D34,D35 |
@@ -2238,10 +2238,11 @@
 
 ### QuickJS bridge
 
-- 扩展 `ScriptHostBridge` 接口：新增 `asyncMethodNames` 和 `invokeForJsAsync`
-- `FlutterJsScriptEngine` 实现 Promise 桥接：JS 侧 `globalThis.__legadoPending[id]` 存储 pending Promise
-- 异步方法在 JS 侧包装为 `Promise`
-- 8 个方法全部声明为异步
+- `ScriptHostBridge` 提供 async invoke 与 per-evaluation cancel lifecycle
+- `FlutterJsScriptEngine` 使用 Promise 承载 Dart/Dio I/O，并对 Android/Rhino 同步 E5 调用做词法兼容转换
+- `StrResponse`/`Connection.Response` 在 JS 侧提供 `body()`/`code()`/`headers()` 等可调用接口
+- timeout、channel cleanup 和 runtime dispose 均 reject pending Promise 并取消底层 Dio `CancelToken`
+- 未经改写的默认书源同形脚本已在真实 QuickJS 执行
 
 ### 错误模型
 
@@ -2262,6 +2263,10 @@
 - Cookie 写入 / 回传 / 按 URL 获取
 - ajaxAll 多请求 / 顺序 / 部分失败
 - QuickJS 真实调用 java.ajax/get/post/getCookie
+- Android 同步调用：connect().body()、ajaxAll().map(...)、ajax、getCookie
+- UTF-8/ISO-8859-1/GBK/GB18030/Big5 响应与非 UTF-8 请求参数
+- Map/嵌套 Map/List/null/raw/form POST body
+- timeout/channel cleanup/dispose 对真实慢请求的 CancelToken 取消
 - 两个上下文 Cookie/参数不串数据
 - 敏感信息不进入错误文本
 - 未实现方法明确失败

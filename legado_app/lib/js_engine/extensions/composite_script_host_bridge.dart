@@ -38,4 +38,11 @@ class CompositeScriptHostBridge implements ScriptHostBridge {
   @override
   Future<Object?> invokeForJsAsync(String method, List<Object?> args) =>
       _owner(method).invokeForJsAsync(method, args);
+
+  @override
+  void cancelAsyncInvocations(String reason) {
+    for (final bridge in _bridges) {
+      bridge.cancelAsyncInvocations(reason);
+    }
+  }
 }

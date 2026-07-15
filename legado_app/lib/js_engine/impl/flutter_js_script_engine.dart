@@ -6,6 +6,7 @@ import 'package:flutter_js/flutter_js.dart';
 
 import '../script_engine.dart';
 import '../script_engine_capability.dart';
+import 'android_sync_network_compat.dart';
 
 /// 基于 flutter_js 的 ScriptEngine 实现。
 ///
@@ -31,6 +32,7 @@ class FlutterJsScriptEngine implements ScriptEngine {
   int _hostBridgeCounter = 0;
   int _asyncRequestId = 0;
   final Map<int, String> _pendingAsyncRequests = {};
+  final Map<String, ScriptHostBridge> _hostBridges = {};
   final Set<Future<ScriptResult>> _activeEvaluations = {};
   Future<void> _evalTail = Future<void>.value();
   bool _disposing = false;
@@ -123,7 +125,11 @@ class FlutterJsScriptEngine implements ScriptEngine {
       }
 
       Future<JsEvalResult> evaluateToCompletion() async {
-        final result = await _runtime.evaluateAsync(script);
+        final compatibleScript = AndroidSyncNetworkCompat.transform(
+          script,
+          asyncMethods: hostBridge?.asyncMethodNames ?? const <String>{},
+        );
+        final result = await _runtime.evaluateAsync(compatibleScript);
         // QuickJsRuntime2 converts a JavaScript Promise to a Dart Future and
         // does not set JsEvalResult.isPromise. handlePromise supports both
         // representations, so detect the raw Future as well.
@@ -172,6 +178,7 @@ class FlutterJsScriptEngine implements ScriptEngine {
 
   String _installHostBridge(ScriptHostBridge bridge) {
     final channelName = 'legado_host_${_hostBridgeCounter++}';
+    _hostBridges[channelName] = bridge;
     final asyncMethods = bridge.asyncMethodNames;
     final asyncSet = asyncMethods.toSet();
 
@@ -247,6 +254,56 @@ class FlutterJsScriptEngine implements ScriptEngine {
     }
     return response.value;
   };
+  const scalarMethod = (value) => {
+    const callable = () => value;
+    if (value && typeof value === 'object') {
+      Object.assign(callable, value);
+    }
+    callable.toJSON = () => value;
+    callable.toString = () => value == null ? '' : String(value);
+    callable.valueOf = () => value;
+    return callable;
+  };
+  const responseMethods = Object.freeze({
+    raw: 'raw',
+    callTime: 'callTime',
+    url: 'url',
+    body: 'body',
+    code: 'code',
+    statusCode: 'statusCode',
+    message: 'message',
+    headers: 'headers',
+    isSuccessful: 'isSuccessful',
+    errorBody: 'errorBody',
+  });
+  const adaptResponse = (value) => {
+    if (!value || typeof value !== 'object') return value;
+    return new Proxy(value, {
+      get(target, property, receiver) {
+        if (property === 'putCallTime') {
+          return (value) => { target.callTime = Number(value); };
+        }
+        if (Object.prototype.hasOwnProperty.call(responseMethods, property)) {
+          const key = responseMethods[property];
+          const fallback = property === 'code' ? target.statusCode
+            : property === 'statusCode' ? target.code
+            : undefined;
+          return scalarMethod(target[key] ?? fallback);
+        }
+        return Reflect.get(target, property, receiver);
+      },
+    });
+  };
+  const adaptHostValue = (method, value) => {
+    if (method === 'connect' || method === 'get' ||
+        method === 'post' || method === 'head') {
+      return adaptResponse(value);
+    }
+    if (method === 'ajaxAll' || method === 'ajaxTestAll') {
+      return Array.isArray(value) ? value.map(adaptResponse) : value;
+    }
+    return value;
+  };
   const callHostAsync = (method, args) => {
     const response = sendMessage(
       ${jsonEncode(channelName)},
@@ -262,9 +319,14 @@ class FlutterJsScriptEngine implements ScriptEngine {
       return Promise.resolve(response.value);
     }
     const id = response.id;
-    return new Promise((resolve, reject) => {
-      _pending[id] = { resolve, reject };
+    const promise = new Promise((resolve, reject) => {
+      _pending[id] = {
+        resolve: (value) => resolve(adaptHostValue(method, value)),
+        reject,
+      };
     });
+    promise.catch(() => {});
+    return promise;
   };
   const implemented = Object.freeze({ $methods });
   globalThis.java = new Proxy(implemented, {
@@ -330,6 +392,7 @@ class FlutterJsScriptEngine implements ScriptEngine {
   }
 
   void _removeHostBridge(String channelName) {
+    _hostBridges.remove(channelName);
     JavascriptRuntime.channelFunctionsRegistered[_runtime.getEngineInstanceId()]
         ?.remove(channelName);
   }
@@ -363,6 +426,7 @@ class FlutterJsScriptEngine implements ScriptEngine {
   }
 
   void _rejectChannelRequests(String channel, String reason) {
+    _hostBridges[channel]?.cancelAsyncInvocations(reason);
     final ids = _pendingAsyncRequests.entries
         .where((entry) => entry.value == channel)
         .map((entry) => entry.key)
@@ -490,6 +554,11 @@ class FlutterJsScriptEngine implements ScriptEngine {
   Future<void> dispose() async {
     if (_disposed || _disposing) return;
     _disposing = true;
+    for (final bridge in _hostBridges.values.toSet()) {
+      bridge.cancelAsyncInvocations(
+        'runtimeUnavailable: ScriptEngine disposed during async host call',
+      );
+    }
     for (final id in _pendingAsyncRequests.keys.toList()) {
       _rejectPendingRequest(
         id,

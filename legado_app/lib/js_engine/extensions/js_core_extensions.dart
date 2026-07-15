@@ -64,6 +64,9 @@ class JsCoreExtensions implements ScriptHostBridge {
   }
 
   @override
+  void cancelAsyncInvocations(String reason) {}
+
+  @override
   Object? invokeForJs(String method, List<Object?> args) {
     final value = invoke(method, args);
     return value is JsUrl ? value.toMap() : value;

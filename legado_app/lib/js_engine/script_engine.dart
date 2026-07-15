@@ -69,6 +69,12 @@ abstract interface class ScriptHostBridge {
   /// Default delegates to [invokeForJs] for backward compatibility.
   Future<Object?> invokeForJsAsync(String method, List<Object?> args) async =>
       invokeForJs(method, args);
+
+  /// Cancels in-flight asynchronous host work owned by this execution bridge.
+  ///
+  /// The engine calls this when an evaluation times out, its runtime is
+  /// disposed, or the per-evaluation message channel is removed.
+  void cancelAsyncInvocations(String reason) {}
 }
 
 /// ScriptResult: eval/call 返回值封装。

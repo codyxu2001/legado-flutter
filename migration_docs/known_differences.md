@@ -507,12 +507,12 @@
 - 降级/替代方案：D3（cookie 持久化）实现时引入 `public_suffix` Dart 包补充完整 TLD 处理；或书源实测后按需补充。
 - 状态：D6 实现定；D3 cookie 行为待 D3 验证。
 
-### [D61] 非 UTF-8 charset 编码暂回退 UTF-8
-- 差异点：原 Android `encodeParams` 支持任意 `Charset`（GBK/Big5/Latin1 等）；Flutter 侧 D6 `encodeQuery`/`encodeForm` 对非 UTF-8 charset 暂回退到 UTF-8 编码。
+### [D61] 非 UTF-8 charset 编码兼容（E5 已关闭）
+- 差异点：原 Android `encodeParams`/响应解码使用 JVM `Charset`。Flutter 侧现通过统一 `LegacyCharset` 支持 UTF-8、ISO-8859-1、GBK、完整 GB18030 与 Big5，并用于 AnalyzeUrl query/form 编码和 E5 响应解码。
 - 影响平台：五平台
-- 影响：使用 GBK/Big5 等非 UTF-8 charset 的书源，URL query/form 编码结果与原 Android 不一致，可能导致搜索/请求参数被服务器拒绝。
-- 降级/替代方案：F 阶段书源实测后，按需引入 `gbk_codec`/`big5_codec` Dart 包补充多 charset 支持。
-- 状态：D6 实现定；待 F 阶段实测验证。
+- 影响：上述常用书源编码已按原始字节处理；未知 charset 明确返回 conversionError，不再静默按 UTF-8 解码产生乱码。
+- 降级/替代方案：其他 JVM charset 仍需按真实书源证据显式扩展，不做无提示回退。
+- 状态：已关闭（真实 QuickJS + 本地 HTTP 响应测试及请求参数字节测试）。
 
 ### [D62] AnalyzeUrl JS 需要显式异步 evaluator
 - 差异点：原 Android AnalyzeUrl 通过 Rhino 执行 `<js></js>`/`@js:`/`{{js}}`/`UrlOption.js`/`UrlOption.bodyJs` 等 JS 块；Flutter 同步 `parse()` 遇到 JS 明确失败；E5 网络链路使用 `parseAsync()` 和真实 QuickJS evaluator 执行全部阶段。
@@ -875,12 +875,12 @@ D01 Cronet、D02 Firebase 桌面、D03 QS 磁贴、D04 S Pen、D05 电池白名�
 - 降级/替代方案：无（新增字段，向后兼容）。
 - 状态：已确认（E4-fix 实现）
 
-### [D112] JsNetworkExtensions 所有方法异步（E5）
-- 差异点：Android `JsExtensions` 中 ajax/get/post/head/connect 等方法为同步签名（`fun ajax(url: Any): String?`），内部使用协程 `runBlocking`。E5 将 8 个方法全部声明为异步（`Future<...>`），通过 `ScriptHostBridge.asyncMethodNames` 声明，JS 侧包装为 Promise。
+### [D112] E5 host I/O 异步、Android 同步脚本语义兼容
+- 差异点：Android `JsExtensions` 的 E5 方法为同步签名并在内部 `runBlocking`；Dart/Dio host I/O 必须异步。Flutter 执行层对已注册 E5 调用做字符串、注释、模板和正则字面量感知的词法转换，在 async IIFE 中等待真实 host 结果，不改变书源脚本的同步调用写法。
 - 影响平台：五平台
-- 影响：JS 书源调用 `java.ajax(url)` 返回 Promise，需 `await java.ajax(url)` 而非直接取值。Rhino 同步调用与 QuickJS Promise 模型语义不同。
-- 降级/替代方案：无（flutter_js 异步模型要求）。
-- 状态：已确认（E5 实现）
+- 影响：`java.connect(...).body()`、`java.ajaxAll(...).map(...)`、`java.ajax(...)` 和 `java.getCookie(...)` 可按 Android/Rhino 写法直接执行；显式 Promise 链和已有 `await` 仍保持原语义。
+- 降级/替代方案：未注册的 E6/E7 方法仍明确失败，不提供占位值或假同步结果。
+- 状态：同步兼容问题已关闭（默认书源同形片段已在真实 QuickJS + 本地 HTTP server 执行）。
 
 ### [D113] ajax/connect 使用 AnalyzeUrl + dio，非 OkHttp AnalyzeUrl.getStrResponse（E5）
 - 差异点：Android `ajax`/`connect` 通过 `AnalyzeUrl.getStrResponseAwait`（OkHttp）执行。E5 使用 D6 `AnalyzeUrl.parseAsync()` + 真实 QuickJS evaluator 解析 URL 规则，再由共享 D1 `dio.fetch()` 执行。行为对齐但不完全相同：OkHttp 与 dio 在连接池、重试、拦截器链上存在差异。
