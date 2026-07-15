@@ -3,7 +3,7 @@ library;
 
 import 'dart:convert';
 
-const int backupFormatVersion = 1;
+const int backupFormatVersion = 2;
 const Set<String> backupManifestFields = <String>{
   'formatVersion',
   'schemaVersion',

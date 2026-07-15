@@ -153,11 +153,11 @@ void main() {
 
       final names = archive.map((f) => f.name).toSet();
       expect(names, contains(BackupService.manifestFileName));
-      expect(names, contains('database/book_sources.json'));
-      expect(names, contains('database/books.json'));
-      expect(names, contains('database/cookies.json'));
-      expect(names, contains('database/search_history.json'));
-      expect(names, contains('database/read_records.json'));
+      expect(names, contains('database/book_sources.ndjson'));
+      expect(names, contains('database/books.ndjson'));
+      expect(names, contains('database/cookies.ndjson'));
+      expect(names, contains('database/search_history.ndjson'));
+      expect(names, contains('database/read_records.ndjson'));
       expect(names, contains('settings/preferences.json'));
     });
 
@@ -359,7 +359,7 @@ void main() {
       );
 
       // 重新编码 ZIP
-      final corruptedBytes = ZipEncoder().encode(archive)!;
+      final corruptedBytes = _encodeStored(archive);
       await File(backupPath()).writeAsBytes(corruptedBytes);
 
       final newDb = AppDatabase(openInMemoryDatabaseConnection());
@@ -403,7 +403,7 @@ void main() {
         ),
       );
 
-      final newBytes = ZipEncoder().encode(archive)!;
+      final newBytes = _encodeStored(archive);
       await File(backupPath()).writeAsBytes(newBytes);
 
       final newDb = AppDatabase(openInMemoryDatabaseConnection());
@@ -441,7 +441,7 @@ void main() {
         ),
       );
 
-      final newBytes = ZipEncoder().encode(archive)!;
+      final newBytes = _encodeStored(archive);
       await File(backupPath()).writeAsBytes(newBytes);
 
       final newDb = AppDatabase(openInMemoryDatabaseConnection());
@@ -480,7 +480,7 @@ void main() {
         ),
       );
 
-      final newBytes = ZipEncoder().encode(archive)!;
+      final newBytes = _encodeStored(archive);
       await File(backupPath()).writeAsBytes(newBytes);
 
       final newDb = AppDatabase(openInMemoryDatabaseConnection());
@@ -512,7 +512,7 @@ void main() {
       if (manifestFile != null) {
         archive.removeFile(manifestFile);
       }
-      final newBytes = ZipEncoder().encode(archive)!;
+      final newBytes = _encodeStored(archive);
       await File(backupPath()).writeAsBytes(newBytes);
 
       final newDb = AppDatabase(openInMemoryDatabaseConnection());
@@ -723,7 +723,7 @@ void main() {
         schemaVersion: DatabaseConstants.currentSchemaVersion,
         createdAt: '2026-07-14T10:00:00.000Z',
         files: <String, BackupFileEntry>{
-          'database/books.json': BackupFileEntry(
+          'database/books.ndjson': BackupFileEntry(
             size: 1024,
             sha256:
                 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
@@ -881,4 +881,11 @@ void main() {
       }
     });
   });
+}
+
+List<int> _encodeStored(Archive archive) {
+  for (final file in archive) {
+    file.compress = false;
+  }
+  return ZipEncoder().encode(archive, level: 0)!;
 }

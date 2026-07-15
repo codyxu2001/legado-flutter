@@ -1,14 +1,27 @@
 # C11 Backup Format
 
-## Version 1
+## Version 2
 
-A backup is a ZIP containing exactly `manifest.json`, 16 database JSON files under `database/`, and `settings/preferences.json`. Restore uses complete replacement semantics for these 16 tables and all `PreferKeyScope.normal` settings.
+A backup is a ZIP containing exactly `manifest.json`, 16 database NDJSON files under `database/`, and `settings/preferences.json`. Version 2 is intentionally not wire-compatible with the earlier branch-local version 1 JSON-array draft. Restore uses complete replacement semantics for these 16 tables and all `PreferKeyScope.normal` settings.
 
-Database files are exported from one SQLite transaction snapshot. Settings are captured at the end of that transaction, which is the defined cross-store snapshot boundary.
+Every database entry is newline-delimited JSON: one complete Drift row object per UTF-8 line. Database files are exported from one SQLite transaction snapshot. Settings are captured at the end of that transaction, which is the defined cross-store snapshot boundary.
+
+All ZIP entries use the STORE method. This lets backup write each staged entry directly to the target-side temporary ZIP and lets restore copy one entry at a time to a controlled temporary directory without retaining an `Archive`, the complete ZIP bytes, or all extracted data in memory. Version 2 restore rejects compressed or encrypted entries.
 
 `manifest.json` contains `formatVersion`, `schemaVersion`, UTC `createdAt`, optional string `platform`/`appVersion`, and the exact data-file map. Each file entry contains an integer byte size and lowercase SHA-256. Unknown manifest fields, duplicate JSON keys, missing files, undeclared archive entries, and unsupported versions are rejected.
 
 SHA-256 detects accidental or post-creation content changes. It is not a signature, authentication mechanism, or proof that a backup came from Legado.
+
+## Streaming and memory limits
+
+- Database export uses bounded queries: 32 rows for ordinary tables and one row for `book_chapter_contents`. Serialized page data may not exceed 8 MiB and one NDJSON row may not exceed 4 MiB.
+- ZIP I/O uses 64 KiB chunks. The ZIP encoder reads staged files and writes a target-directory temporary file; it does not build an in-memory `Archive` or complete ZIP byte list.
+- Restore parses only the central directory in memory, then stages each STORE entry under a generated neutral filename. Entry names are never used as filesystem paths.
+- NDJSON restore reads one bounded line at a time and inserts at most 64 rows or 4 MiB of serialized data per batch. Batches are cleared after insertion.
+- Manifest and settings entries are each limited to 1 MiB. The archive file is limited to 512 MiB, each entry to 256 MiB, the sum of actual staged entry bytes to 512 MiB, and the entry count to 32.
+- Declared ZIP sizes are only a preliminary check. Restore counts bytes actually read, enforces entry and total limits during the copy, and verifies actual size, CRC32, and SHA-256 before parsing content. A forged central-directory size therefore cannot bypass validation.
+
+The explicit serialized-data working budget is 8 MiB. Platform/runtime object overhead is additional but does not grow with the number of books or chapters.
 
 ## Value protocol
 
@@ -20,10 +33,10 @@ SHA-256 detects accidental or post-creation content changes. It is not a signatu
 
 ## Security limits
 
-Restore never writes ZIP entry paths to disk. It rejects absolute/traversal/backslash paths, duplicate or case-colliding names, directories, symlinks/special entries, more than 32 entries, compressed archives over 256 MiB, a single extracted entry over 128 MiB, or total declared output over 512 MiB.
+Restore rejects absolute/traversal/backslash paths, duplicate or case-colliding names, directories, symlinks/special entries, encrypted or compressed entries, excess entry counts, declared size violations, actual streamed size violations, CRC mismatch, checksum mismatch, and any archive file set that differs from the manifest. Temporary staging uses generated filenames and is deleted after success or failure.
 
 ## Atomicity
 
 Database deletion and insertion run in reverse/forward foreign-key order in one Drift transaction. Settings are snapshotted first and written before database commit. Any database or settings failure rolls back the database and compensates settings; compensation failure is reported explicitly. `SettingsStore.reload()` runs before commit so `AppConfig` and `ThemeStore` read the restored state.
 
-Backup output is written to a unique temporary file in the target directory. POSIX uses rename-over-existing. Windows moves the old target to a rollback name, installs the new file, and restores the old file if installation fails; it never deletes the old backup before a replacement is secured.
+Backup table staging and prepared ZIP files are deleted after success or failure. Backup output is written to a unique temporary file in the target directory. POSIX uses rename-over-existing. Windows moves the old target to a rollback name, installs the new file, and restores the old file if installation fails; it never deletes the old backup before a replacement is secured.

@@ -5,7 +5,7 @@
 /// ## 备份格式
 /// ZIP 归档，包含：
 /// - `manifest.json`：元数据（格式版本、schemaVersion、文件清单、SHA256）
-/// - `database/*.json`：各数据库表的 JSON 导出
+/// - `database/*.ndjson`：各数据库表的流式 NDJSON 导出
 /// - `settings/preferences.json`：普通设置（normal scope PreferKey）
 ///
 /// ## 安全性
@@ -23,6 +23,7 @@ library;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:drift/drift.dart';
 
@@ -89,23 +90,29 @@ class BackupService {
   /// 设置备份文件名。
   static const String preferencesFileName = 'preferences.json';
 
+  static const int exportPageRows = 32;
+  static const int chapterContentPageRows = 1;
+  static const int restoreBatchRows = 64;
+  static const int maxManifestBytes = 1024 * 1024;
+  static const int maxSettingsBytes = 1024 * 1024;
+
   static const Set<String> requiredDataFiles = <String>{
-    'database/book_sources.json',
-    'database/books.json',
-    'database/book_groups.json',
-    'database/book_group_members.json',
-    'database/book_chapters.json',
-    'database/book_chapter_contents.json',
-    'database/bookmarks.json',
-    'database/reading_progress.json',
-    'database/search_history.json',
-    'database/replace_rules.json',
-    'database/cookies.json',
-    'database/cache_entries.json',
-    'database/txt_toc_rules.json',
-    'database/search_books.json',
-    'database/read_records.json',
-    'database/app_metadata.json',
+    'database/book_sources.ndjson',
+    'database/books.ndjson',
+    'database/book_groups.ndjson',
+    'database/book_group_members.ndjson',
+    'database/book_chapters.ndjson',
+    'database/book_chapter_contents.ndjson',
+    'database/bookmarks.ndjson',
+    'database/reading_progress.ndjson',
+    'database/search_history.ndjson',
+    'database/replace_rules.ndjson',
+    'database/cookies.ndjson',
+    'database/cache_entries.ndjson',
+    'database/txt_toc_rules.ndjson',
+    'database/search_books.ndjson',
+    'database/read_records.ndjson',
+    'database/app_metadata.ndjson',
     'settings/preferences.json',
   };
 
@@ -125,24 +132,27 @@ class BackupService {
 
   Future<BackupResult> _backup(String targetPath) async {
     final startedAt = DateTime.now();
+    Directory? staging;
     try {
-      final entries = <String, List<int>>{};
+      staging = await _storage.createTemporaryDirectory('legado_backup_');
+      final activeStaging = staging;
+      final entries = <String, File>{};
 
       var dbFileCount = 0;
       var settingsFileCount = 0;
       // SQLite establishes one point-in-time snapshot at the first read.
       // Settings are captured at the end of that same transaction.
       await _db.transaction(() async {
-        dbFileCount = await _exportDatabaseTables(entries);
-        settingsFileCount = _exportSettings(entries);
+        dbFileCount = await _exportDatabaseTables(activeStaging, entries);
+        settingsFileCount = await _exportSettings(activeStaging, entries);
       });
 
       // 3. 生成 manifest
       final manifestFiles = <String, BackupFileEntry>{};
       for (final entry in entries.entries) {
         manifestFiles[entry.key] = BackupFileEntry(
-          size: entry.value.length,
-          sha256: BackupStorage.sha256OfBytes(entry.value),
+          size: await entry.value.length(),
+          sha256: await BackupStorage.sha256OfFile(entry.value),
         );
       }
       final manifest = BackupManifest(
@@ -152,15 +162,14 @@ class BackupService {
         files: manifestFiles,
         platform: Platform.operatingSystem,
       );
-      entries[manifestFileName] = BackupStorage.encodeJson(manifest.toJson());
+      final manifestFile = File('${staging.path}/manifest.json');
+      await manifestFile.writeAsString(manifest.encode(), flush: true);
+      entries[manifestFileName] = manifestFile;
 
       // 4. 创建 ZIP
-      final zipBytes = BackupStorage.createZip(entries);
-
-      // 5. 原子写入
-      await _storage.writeBackupAtomic(
+      await _storage.writeStagedBackupAtomic(
         targetPath: targetPath,
-        zipBytes: zipBytes,
+        entries: entries,
       );
 
       final duration = DateTime.now().difference(startedAt);
@@ -181,129 +190,174 @@ class BackupService {
         duration: DateTime.now().difference(startedAt),
         error: e.toString(),
       );
+    } finally {
+      if (staging != null && await staging.exists()) {
+        await staging.delete(recursive: true);
+      }
     }
   }
 
   /// 导出所有数据库表到 [entries]。
   ///
   /// 返回导出的文件数量。
-  Future<int> _exportDatabaseTables(Map<String, List<int>> entries) async {
-    var count = 0;
+  Future<int> _exportDatabaseTables(
+    Directory staging,
+    Map<String, File> entries,
+  ) async {
+    var fileIndex = 0;
+    Future<void> export<T>(
+      String path,
+      Future<List<T>> Function(int limit, int offset) load,
+      Map<String, dynamic> Function(T row) encode, {
+      int pageRows = exportPageRows,
+    }) async {
+      final file = File('${staging.path}/table_${fileIndex++}.ndjson');
+      await _exportPagedNdjson(file, path, load, encode, pageRows: pageRows);
+      entries[path] = file;
+    }
 
-    // book_sources
-    final bookSources = await _db.bookSourceDao.all();
-    entries['$databaseDir/book_sources.json'] = _encodeRows(
-      bookSources.map((e) => e.toJson(serializer: serializer)).toList(),
+    await export(
+      '$databaseDir/book_sources.ndjson',
+      (limit, offset) =>
+          (_db.select(_db.bookSources)..limit(limit, offset: offset)).get(),
+      (row) => row.toJson(serializer: serializer),
     );
-    count++;
     await _operationHook?.call('backupAfterBookSources');
-
-    // books
-    final books = await _db.bookDao.all();
-    entries['$databaseDir/books.json'] = _encodeRows(
-      books.map((e) => e.toJson(serializer: serializer)).toList(),
+    await export(
+      '$databaseDir/books.ndjson',
+      (limit, offset) =>
+          (_db.select(_db.books)..limit(limit, offset: offset)).get(),
+      (row) => row.toJson(serializer: serializer),
     );
-    count++;
-
-    // book_groups
-    final bookGroups = await _db.bookGroupDao.all();
-    entries['$databaseDir/book_groups.json'] = _encodeRows(
-      bookGroups.map((e) => e.toJson(serializer: serializer)).toList(),
+    await export(
+      '$databaseDir/book_groups.ndjson',
+      (limit, offset) =>
+          (_db.select(_db.bookGroups)..limit(limit, offset: offset)).get(),
+      (row) => row.toJson(),
     );
-    count++;
-
-    // book_group_members
-    final bookGroupMembers = await _db.select(_db.bookGroupMembers).get();
-    entries['$databaseDir/book_group_members.json'] = _encodeRows(
-      bookGroupMembers.map((e) => e.toJson(serializer: serializer)).toList(),
+    await export(
+      '$databaseDir/book_group_members.ndjson',
+      (limit, offset) => (_db.select(
+        _db.bookGroupMembers,
+      )..limit(limit, offset: offset)).get(),
+      (row) => row.toJson(),
     );
-    count++;
-
-    // book_chapters
-    final bookChapters = await _db.select(_db.bookChapters).get();
-    entries['$databaseDir/book_chapters.json'] = _encodeRows(
-      bookChapters.map((e) => e.toJson(serializer: serializer)).toList(),
+    await export(
+      '$databaseDir/book_chapters.ndjson',
+      (limit, offset) =>
+          (_db.select(_db.bookChapters)..limit(limit, offset: offset)).get(),
+      (row) => row.toJson(),
     );
-    count++;
-
-    // book_chapter_contents
-    final bookChapterContents = await _db.select(_db.bookChapterContents).get();
-    entries['$databaseDir/book_chapter_contents.json'] = _encodeRows(
-      bookChapterContents.map((e) => e.toJson(serializer: serializer)).toList(),
+    await export(
+      '$databaseDir/book_chapter_contents.ndjson',
+      (limit, offset) => (_db.select(
+        _db.bookChapterContents,
+      )..limit(limit, offset: offset)).get(),
+      (row) => row.toJson(serializer: serializer),
+      pageRows: chapterContentPageRows,
     );
-    count++;
-
-    // bookmarks
-    final bookmarks = await _db.bookmarkDao.all();
-    entries['$databaseDir/bookmarks.json'] = _encodeRows(
-      bookmarks.map((e) => e.toJson(serializer: serializer)).toList(),
+    await export(
+      '$databaseDir/bookmarks.ndjson',
+      (limit, offset) =>
+          (_db.select(_db.bookmarks)..limit(limit, offset: offset)).get(),
+      (row) => row.toJson(serializer: serializer),
     );
-    count++;
-
-    // reading_progress
-    final readingProgress = await _db.select(_db.readingProgress).get();
-    entries['$databaseDir/reading_progress.json'] = _encodeRows(
-      readingProgress.map((e) => e.toJson(serializer: serializer)).toList(),
+    await export(
+      '$databaseDir/reading_progress.ndjson',
+      (limit, offset) =>
+          (_db.select(_db.readingProgress)..limit(limit, offset: offset)).get(),
+      (row) => row.toJson(),
     );
-    count++;
-
-    // search_history
-    final searchHistory = await _db.searchKeywordDao.all();
-    entries['$databaseDir/search_history.json'] = _encodeRows(
-      searchHistory.map((e) => e.toJson(serializer: serializer)).toList(),
+    await export(
+      '$databaseDir/search_history.ndjson',
+      (limit, offset) =>
+          (_db.select(_db.searchHistory)..limit(limit, offset: offset)).get(),
+      (row) => row.toJson(serializer: serializer),
     );
-    count++;
-
-    // replace_rules
-    final replaceRules = await _db.replaceRuleDao.all();
-    entries['$databaseDir/replace_rules.json'] = _encodeRows(
-      replaceRules.map((e) => e.toJson(serializer: serializer)).toList(),
+    await export(
+      '$databaseDir/replace_rules.ndjson',
+      (limit, offset) =>
+          (_db.select(_db.replaceRules)..limit(limit, offset: offset)).get(),
+      (row) => row.toJson(serializer: serializer),
     );
-    count++;
-
-    // cookies
-    final cookies = await _db.cookieDao.all();
-    entries['$databaseDir/cookies.json'] = _encodeRows(
-      cookies.map((e) => e.toJson(serializer: serializer)).toList(),
+    await export(
+      '$databaseDir/cookies.ndjson',
+      (limit, offset) =>
+          (_db.select(_db.cookies)..limit(limit, offset: offset)).get(),
+      (row) => row.toJson(serializer: serializer),
     );
-    count++;
-
-    // cache_entries
-    final cacheEntries = await _db.select(_db.cacheEntries).get();
-    entries['$databaseDir/cache_entries.json'] = _encodeRows(
-      cacheEntries.map((e) => e.toJson(serializer: serializer)).toList(),
+    await export(
+      '$databaseDir/cache_entries.ndjson',
+      (limit, offset) =>
+          (_db.select(_db.cacheEntries)..limit(limit, offset: offset)).get(),
+      (row) => row.toJson(serializer: serializer),
     );
-    count++;
-
-    // txt_toc_rules
-    final txtTocRules = await _db.txtTocRuleDao.all();
-    entries['$databaseDir/txt_toc_rules.json'] = _encodeRows(
-      txtTocRules.map((e) => e.toJson(serializer: serializer)).toList(),
+    await export(
+      '$databaseDir/txt_toc_rules.ndjson',
+      (limit, offset) =>
+          (_db.select(_db.txtTocRules)..limit(limit, offset: offset)).get(),
+      (row) => row.toJson(serializer: serializer),
     );
-    count++;
-
-    // search_books
-    final searchBooks = await _db.select(_db.searchBooks).get();
-    entries['$databaseDir/search_books.json'] = _encodeRows(
-      searchBooks.map((e) => e.toJson(serializer: serializer)).toList(),
+    await export(
+      '$databaseDir/search_books.ndjson',
+      (limit, offset) =>
+          (_db.select(_db.searchBooks)..limit(limit, offset: offset)).get(),
+      (row) => row.toJson(),
     );
-    count++;
-
-    // read_records
-    final readRecords = await _db.readRecordDao.all();
-    entries['$databaseDir/read_records.json'] = _encodeRows(
-      readRecords.map((e) => e.toJson(serializer: serializer)).toList(),
+    await export(
+      '$databaseDir/read_records.ndjson',
+      (limit, offset) =>
+          (_db.select(_db.readRecords)..limit(limit, offset: offset)).get(),
+      (row) => row.toJson(serializer: serializer),
     );
-    count++;
-
-    // app_metadata
-    final appMetadata = await _db.select(_db.appMetadata).get();
-    entries['$databaseDir/app_metadata.json'] = _encodeRows(
-      appMetadata.map((e) => e.toJson(serializer: serializer)).toList(),
+    await export(
+      '$databaseDir/app_metadata.ndjson',
+      (limit, offset) =>
+          (_db.select(_db.appMetadata)..limit(limit, offset: offset)).get(),
+      (row) => row.toJson(serializer: serializer),
     );
-    count++;
+    return 16;
+  }
 
-    return count;
+  Future<void> _exportPagedNdjson<T>(
+    File file,
+    String archivePath,
+    Future<List<T>> Function(int limit, int offset) load,
+    Map<String, dynamic> Function(T row) encode, {
+    required int pageRows,
+  }) async {
+    final sink = file.openWrite();
+    var offset = 0;
+    try {
+      while (true) {
+        final rows = await load(pageRows, offset);
+        if (rows.isEmpty) break;
+        var pageBytes = 0;
+        for (final row in rows) {
+          final bytes = utf8.encode('${jsonEncode(encode(row))}\n');
+          if (bytes.length > BackupStorage.maxNdjsonRowBytes) {
+            throw BackupFailedException(
+              'Backup row exceeds limit: $archivePath',
+            );
+          }
+          pageBytes += bytes.length;
+          if (pageBytes > BackupStorage.maxWorkingMemoryBytes) {
+            throw BackupFailedException(
+              'Backup page exceeds memory budget: $archivePath',
+            );
+          }
+          sink.add(bytes);
+        }
+        await sink.flush();
+        await _operationHook?.call(
+          'backupPage:$archivePath:${rows.length}:$pageBytes',
+        );
+        offset += rows.length;
+        if (rows.length < pageRows) break;
+      }
+    } finally {
+      await sink.close();
+    }
   }
 
   /// 导出普通设置到 [entries]。
@@ -311,7 +365,10 @@ class BackupService {
   /// 仅导出 [PreferKeyScope.normal] 的 key。
   /// Secure storage（sensitive）**不导出**。
   /// Out-of-scope / deferred / deprecated **不导出**。
-  int _exportSettings(Map<String, List<int>> entries) {
+  Future<int> _exportSettings(
+    Directory staging,
+    Map<String, File> entries,
+  ) async {
     final preferences = <String, dynamic>{};
 
     for (final key in PreferKey.all) {
@@ -328,7 +385,9 @@ class BackupService {
       }
     }
 
-    entries['$settingsDir/$preferencesFileName'] = _encodeJson(preferences);
+    final file = File('${staging.path}/preferences.json');
+    await file.writeAsString(jsonEncode(preferences), flush: true);
+    entries['$settingsDir/$preferencesFileName'] = file;
     return 1;
   }
 
@@ -374,31 +433,36 @@ class BackupService {
     final startedAt = DateTime.now();
     var settingsMutated = false;
     Map<PreferKey, _PreferenceSnapshot>? settingsBefore;
+    StagedBackup? staged;
     try {
-      final zipBytes = await _storage.readBackup(backupPath);
-      final entries = BackupStorage.extractZip(zipBytes);
-      final manifestBytes = entries[manifestFileName];
-      if (manifestBytes == null) {
+      staged = await _storage.stageBackup(backupPath);
+      final manifestEntry = staged.files[manifestFileName];
+      if (manifestEntry == null) {
         throw const BackupManifestException('Manifest not found in backup');
+      }
+      if (manifestEntry.size > maxManifestBytes) {
+        throw const BackupManifestException('Manifest exceeds size limit');
       }
 
       final BackupManifest manifest;
       try {
-        manifest = BackupManifest.decode(utf8.decode(manifestBytes));
+        manifest = BackupManifest.decode(
+          await manifestEntry.file.readAsString(),
+        );
       } catch (error) {
         throw BackupManifestException('Manifest is invalid', cause: error);
       }
-      _validateManifest(manifest, entries);
+      _validateManifest(manifest, staged.files);
 
       final warnings = <String>[];
-      final restoredSettings = _parseSettings(entries, warnings);
+      final restoredSettings = await _parseSettings(staged.files, warnings);
       settingsBefore = _captureSettings();
       var dbRows = 0;
       var settingsCount = 0;
 
       try {
         await _db.transaction(() async {
-          dbRows = await _restoreDatabaseTables(entries, warnings);
+          dbRows = await _restoreDatabaseTables(staged!.files, warnings);
           settingsMutated = true;
           settingsCount = await _applySettings(restoredSettings);
           await _settings.reload();
@@ -444,13 +508,15 @@ class BackupService {
           cause: error,
         ).toString(),
       );
+    } finally {
+      await staged?.dispose();
     }
   }
 
   /// 校验 manifest。
   void _validateManifest(
     BackupManifest manifest,
-    Map<String, List<int>> entries,
+    Map<String, StagedBackupFile> entries,
   ) {
     if (manifest.formatVersion != supportedFormatVersion) {
       throw BackupVersionNotSupportedException(
@@ -469,7 +535,7 @@ class BackupService {
     if (manifestPaths.length != requiredDataFiles.length ||
         !manifestPaths.containsAll(requiredDataFiles)) {
       throw const BackupManifestException(
-        'Manifest file set does not match format version 1',
+        'Manifest file set does not match format version 2',
       );
     }
     final expectedArchivePaths = <String>{
@@ -484,10 +550,10 @@ class BackupService {
     }
 
     for (final entry in manifest.files.entries) {
-      final bytes = entries[entry.key];
-      if (bytes == null) throw BackupFileMissingException(entry.key);
-      if (bytes.length != entry.value.size ||
-          BackupStorage.sha256OfBytes(bytes) != entry.value.sha256) {
+      final staged = entries[entry.key];
+      if (staged == null) throw BackupFileMissingException(entry.key);
+      if (staged.size != entry.value.size ||
+          staged.sha256 != entry.value.sha256) {
         throw BackupFileCorruptedException(entry.key);
       }
     }
@@ -497,7 +563,7 @@ class BackupService {
   ///
   /// 失败时抛异常，触发事务回滚。
   Future<int> _restoreDatabaseTables(
-    Map<String, List<int>> entries,
+    Map<String, StagedBackupFile> entries,
     List<String> warnings,
   ) async {
     var totalRows = 0;
@@ -506,7 +572,7 @@ class BackupService {
     // book_sources
     totalRows += await _restoreTable(
       entries,
-      '$databaseDir/book_sources.json',
+      '$databaseDir/book_sources.ndjson',
       (json) => BookSource.fromJson(json, serializer: serializer),
       (rows) async {
         await _db.batch((batch) {
@@ -522,7 +588,7 @@ class BackupService {
     // books
     totalRows += await _restoreTable(
       entries,
-      '$databaseDir/books.json',
+      '$databaseDir/books.ndjson',
       (json) => Book.fromJson(json, serializer: serializer),
       (rows) async {
         await _db.batch((batch) {
@@ -538,7 +604,7 @@ class BackupService {
     // book_groups
     totalRows += await _restoreTable(
       entries,
-      '$databaseDir/book_groups.json',
+      '$databaseDir/book_groups.ndjson',
       (json) => BookGroup.fromJson(json),
       (rows) async {
         await _db.batch((batch) {
@@ -554,7 +620,7 @@ class BackupService {
     // book_group_members
     totalRows += await _restoreTable(
       entries,
-      '$databaseDir/book_group_members.json',
+      '$databaseDir/book_group_members.ndjson',
       (json) => BookGroupMember.fromJson(json),
       (rows) async {
         await _db.batch((batch) {
@@ -570,7 +636,7 @@ class BackupService {
     // book_chapters
     totalRows += await _restoreTable(
       entries,
-      '$databaseDir/book_chapters.json',
+      '$databaseDir/book_chapters.ndjson',
       (json) => BookChapter.fromJson(json),
       (rows) async {
         await _db.batch((batch) {
@@ -586,7 +652,7 @@ class BackupService {
     // book_chapter_contents
     totalRows += await _restoreTable(
       entries,
-      '$databaseDir/book_chapter_contents.json',
+      '$databaseDir/book_chapter_contents.ndjson',
       (json) => BookChapterContent.fromJson(json, serializer: serializer),
       (rows) async {
         await _db.batch((batch) {
@@ -602,7 +668,7 @@ class BackupService {
     // bookmarks
     totalRows += await _restoreTable(
       entries,
-      '$databaseDir/bookmarks.json',
+      '$databaseDir/bookmarks.ndjson',
       (json) => Bookmark.fromJson(json, serializer: serializer),
       (rows) async {
         await _db.batch((batch) {
@@ -618,7 +684,7 @@ class BackupService {
     // reading_progress
     totalRows += await _restoreTable(
       entries,
-      '$databaseDir/reading_progress.json',
+      '$databaseDir/reading_progress.ndjson',
       (json) => ReadingProgressData.fromJson(json),
       (rows) async {
         await _db.batch((batch) {
@@ -634,7 +700,7 @@ class BackupService {
     // search_history
     totalRows += await _restoreTable(
       entries,
-      '$databaseDir/search_history.json',
+      '$databaseDir/search_history.ndjson',
       (json) => SearchHistoryData.fromJson(json, serializer: serializer),
       (rows) async {
         await _db.batch((batch) {
@@ -650,7 +716,7 @@ class BackupService {
     // replace_rules
     totalRows += await _restoreTable(
       entries,
-      '$databaseDir/replace_rules.json',
+      '$databaseDir/replace_rules.ndjson',
       (json) => ReplaceRule.fromJson(json, serializer: serializer),
       (rows) async {
         await _db.batch((batch) {
@@ -666,7 +732,7 @@ class BackupService {
     // cookies
     totalRows += await _restoreTable(
       entries,
-      '$databaseDir/cookies.json',
+      '$databaseDir/cookies.ndjson',
       (json) => Cooky.fromJson(json, serializer: serializer),
       (rows) async {
         await _db.batch((batch) {
@@ -682,7 +748,7 @@ class BackupService {
     // cache_entries
     totalRows += await _restoreTable(
       entries,
-      '$databaseDir/cache_entries.json',
+      '$databaseDir/cache_entries.ndjson',
       (json) => CacheEntry.fromJson(json, serializer: serializer),
       (rows) async {
         await _db.batch((batch) {
@@ -698,7 +764,7 @@ class BackupService {
     // txt_toc_rules
     totalRows += await _restoreTable(
       entries,
-      '$databaseDir/txt_toc_rules.json',
+      '$databaseDir/txt_toc_rules.ndjson',
       (json) => TxtTocRule.fromJson(json, serializer: serializer),
       (rows) async {
         await _db.batch((batch) {
@@ -714,7 +780,7 @@ class BackupService {
     // search_books
     totalRows += await _restoreTable(
       entries,
-      '$databaseDir/search_books.json',
+      '$databaseDir/search_books.ndjson',
       (json) => SearchBook.fromJson(json),
       (rows) async {
         await _db.batch((batch) {
@@ -730,7 +796,7 @@ class BackupService {
     // read_records
     totalRows += await _restoreTable(
       entries,
-      '$databaseDir/read_records.json',
+      '$databaseDir/read_records.ndjson',
       (json) => ReadRecord.fromJson(json, serializer: serializer),
       (rows) async {
         await _db.batch((batch) {
@@ -746,7 +812,7 @@ class BackupService {
     // app_metadata
     totalRows += await _restoreTable(
       entries,
-      '$databaseDir/app_metadata.json',
+      '$databaseDir/app_metadata.ndjson',
       (json) => AppMetadataData.fromJson(json, serializer: serializer),
       (rows) async {
         await _db.batch((batch) {
@@ -790,37 +856,102 @@ class BackupService {
   /// [insert] 将数据对象批量插入数据库。
   /// 返回恢复的行数。
   Future<int> _restoreTable<T>(
-    Map<String, List<int>> entries,
+    Map<String, StagedBackupFile> entries,
     String path,
     T Function(Map<String, dynamic> json) fromJson,
     Future<void> Function(List<T> rows) insert,
   ) async {
-    final bytes = entries[path];
-    if (bytes == null) return 0;
+    final entry = entries[path];
+    if (entry == null) return 0;
 
-    final jsonList = jsonDecode(utf8.decode(bytes)) as List<dynamic>;
     final rows = <T>[];
-    for (final item in jsonList) {
-      rows.add(fromJson(item as Map<String, dynamic>));
+    var batchBytes = 0;
+    var totalRows = 0;
+    Future<void> flush() async {
+      if (rows.isEmpty) return;
+      final count = rows.length;
+      final bytes = batchBytes;
+      await insert(List<T>.of(rows));
+      totalRows += count;
+      rows.clear();
+      batchBytes = 0;
+      await _operationHook?.call('restoreBatch:$path:$count:$bytes');
     }
 
-    if (rows.isNotEmpty) {
-      await insert(rows);
+    await for (final line in _boundedNdjsonLines(entry.file)) {
+      if (line.text.trim().isEmpty) continue;
+      if (rows.isNotEmpty &&
+          (rows.length >= restoreBatchRows ||
+              batchBytes + line.byteLength >
+                  BackupStorage.maxRestoreBatchBytes)) {
+        await flush();
+      }
+      final decoded = jsonDecode(line.text);
+      if (decoded is! Map<String, dynamic>) {
+        throw BackupManifestException('$path contains a non-object row');
+      }
+      rows.add(fromJson(decoded));
+      batchBytes += line.byteLength;
     }
+    await flush();
+    return totalRows;
+  }
 
-    return rows.length;
+  Stream<_NdjsonLine> _boundedNdjsonLines(File file) async* {
+    var line = BytesBuilder(copy: false);
+    var lineBytes = 0;
+    await for (final chunk in file.openRead()) {
+      var segmentStart = 0;
+      for (var index = 0; index < chunk.length; index++) {
+        if (chunk[index] != 0x0a) continue;
+        if (index > segmentStart) {
+          final segment = chunk.sublist(segmentStart, index);
+          lineBytes += segment.length;
+          if (lineBytes > BackupStorage.maxNdjsonRowBytes) {
+            throw const BackupArchiveException('NDJSON row exceeds limit');
+          }
+          line.add(segment);
+        }
+        final bytes = line.takeBytes();
+        final effective = bytes.isNotEmpty && bytes.last == 0x0d
+            ? bytes.sublist(0, bytes.length - 1)
+            : bytes;
+        yield _NdjsonLine(utf8.decode(effective), lineBytes);
+        line = BytesBuilder(copy: false);
+        lineBytes = 0;
+        segmentStart = index + 1;
+      }
+      if (segmentStart < chunk.length) {
+        final segment = chunk.sublist(segmentStart);
+        lineBytes += segment.length;
+        if (lineBytes > BackupStorage.maxNdjsonRowBytes) {
+          throw const BackupArchiveException('NDJSON row exceeds limit');
+        }
+        line.add(segment);
+      }
+    }
+    if (lineBytes > 0) {
+      final bytes = line.takeBytes();
+      final effective = bytes.isNotEmpty && bytes.last == 0x0d
+          ? bytes.sublist(0, bytes.length - 1)
+          : bytes;
+      yield _NdjsonLine(utf8.decode(effective), lineBytes);
+    }
   }
 
   /// Parses and type-checks normal settings before any mutation.
-  Map<PreferKey, Object> _parseSettings(
-    Map<String, List<int>> entries,
+  Future<Map<PreferKey, Object>> _parseSettings(
+    Map<String, StagedBackupFile> entries,
     List<String> warnings,
-  ) {
-    final bytes = entries['$settingsDir/$preferencesFileName'];
-    if (bytes == null) {
+  ) async {
+    final entry = entries['$settingsDir/$preferencesFileName'];
+    if (entry == null) {
       throw const BackupFileMissingException('settings/preferences.json');
     }
-    final decoded = jsonDecode(utf8.decode(bytes));
+    if (entry.size > maxSettingsBytes) {
+      throw const BackupManifestException('preferences.json exceeds limit');
+    }
+    final decoded = jsonDecode(await entry.file.readAsString());
     if (decoded is! Map<String, dynamic>) {
       throw const BackupManifestException('preferences.json must be an object');
     }
@@ -948,18 +1079,6 @@ class BackupService {
       completed.complete();
     }
   }
-
-  // ===== 工具方法 =====
-
-  /// 将行列表编码为 JSON 字节流。
-  List<int> _encodeRows(List<Map<String, dynamic>> rows) {
-    return BackupStorage.encodeJson(rows);
-  }
-
-  /// 将对象编码为 JSON 字节流。
-  List<int> _encodeJson(Object? data) {
-    return BackupStorage.encodeJson(data);
-  }
 }
 
 /// 备份/恢复用的自定义 [ValueSerializer]。
@@ -1017,4 +1136,11 @@ class _PreferenceSnapshot {
 
   final bool present;
   final Object? value;
+}
+
+class _NdjsonLine {
+  const _NdjsonLine(this.text, this.byteLength);
+
+  final String text;
+  final int byteLength;
 }

@@ -43,8 +43,8 @@ void main() {
 
   group('restore atomicity', () {
     test('last table failure rolls back every database table', () async {
-      await _rewriteEntry(backupPath, 'database/app_metadata.json', (bytes) {
-        return utf8.encode('[{"key":1,"value":null,"updatedAt":"bad"}]');
+      await _rewriteEntry(backupPath, 'database/app_metadata.ndjson', (bytes) {
+        return utf8.encode('{"key":1,"value":null,"updatedAt":"bad"}\n');
       });
       final target = AppDatabase(openInMemoryDatabaseConnection());
       addTearDown(target.close);
@@ -131,7 +131,7 @@ void main() {
       final bytes = await File(backupPath).readAsBytes();
       final archive = ZipDecoder().decodeBytes(bytes);
       archive.addFile(ArchiveFile('MANIFEST.JSON', 1, <int>[1]));
-      await File(backupPath).writeAsBytes(ZipEncoder().encode(archive)!);
+      await File(backupPath).writeAsBytes(_encodeStored(archive));
       expect(await _restoreFresh(backupPath), isFalse);
     });
 
@@ -144,13 +144,13 @@ void main() {
       );
       final text = utf8.decode(manifestFile.content as List<int>);
       const fake =
-          '"database/books.json":{"size":0,"sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},';
+          '"database/books.ndjson":{"size":0,"sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},';
       final changed = text.replaceFirst('"files":{', '"files":{$fake');
       archive.removeFile(manifestFile);
       archive.addFile(
         ArchiveFile('manifest.json', changed.length, utf8.encode(changed)),
       );
-      await File(backupPath).writeAsBytes(ZipEncoder().encode(archive)!);
+      await File(backupPath).writeAsBytes(_encodeStored(archive));
       expect(await _restoreFresh(backupPath), isFalse);
     });
 
@@ -166,7 +166,7 @@ void main() {
     test('checksum mismatch is rejected', () async {
       await _rewriteEntry(
         backupPath,
-        'database/books.json',
+        'database/books.ndjson',
         (_) => utf8.encode('[]'),
         updateManifest: false,
       );
@@ -178,7 +178,7 @@ void main() {
         ..addFile(
           ArchiveFile('large.bin', BackupStorage.maxEntryBytes + 1, <int>[1]),
         );
-      final bytes = ZipEncoder().encode(archive)!;
+      final bytes = _encodeStored(archive);
       expect(() => BackupStorage.extractZip(bytes), throwsException);
     });
   });
@@ -260,8 +260,12 @@ void main() {
         await _seedBook(second, url: 'book://during', name: 'during');
       }
       final entries = BackupStorage.extractZip(await File(path).readAsBytes());
-      final books =
-          jsonDecode(utf8.decode(entries['database/books.json']!)) as List;
+      final books = utf8
+          .decode(entries['database/books.ndjson']!)
+          .trim()
+          .split('\n')
+          .where((line) => line.isNotEmpty)
+          .map((line) => jsonDecode(line) as Map<String, dynamic>);
       expect(
         books.map((row) => (row as Map)['name']),
         isNot(contains('during')),
@@ -285,7 +289,7 @@ void main() {
       final entries = BackupStorage.extractZip(
         await File(backupPath).readAsBytes(),
       );
-      final text = utf8.decode(entries['database/read_records.json']!);
+      final text = utf8.decode(entries['database/read_records.ndjson']!);
       expect(text, contains('"9223372036854775807"'));
       expect(text, contains('"-9223372036854775808"'));
 
@@ -455,7 +459,7 @@ Future<void> _addArchiveEntry(
 ) async {
   final archive = ZipDecoder().decodeBytes(await File(path).readAsBytes());
   archive.addFile(ArchiveFile(name, content.length, content));
-  await File(path).writeAsBytes(ZipEncoder().encode(archive)!);
+  await File(path).writeAsBytes(_encodeStored(archive));
 }
 
 Future<void> _rewriteEntry(
@@ -485,7 +489,14 @@ Future<void> _rewriteEntry(
     archive.removeFile(manifestFile);
     archive.addFile(ArchiveFile('manifest.json', encoded.length, encoded));
   }
-  await File(path).writeAsBytes(ZipEncoder().encode(archive)!);
+  await File(path).writeAsBytes(_encodeStored(archive));
+}
+
+List<int> _encodeStored(Archive archive) {
+  for (final file in archive) {
+    file.compress = false;
+  }
+  return ZipEncoder().encode(archive, level: 0)!;
 }
 
 class _ReloadTrackingSettingsStore extends FakeSettingsStore {
