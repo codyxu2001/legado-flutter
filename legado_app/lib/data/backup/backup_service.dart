@@ -219,101 +219,153 @@ class BackupService {
     await export(
       '$databaseDir/book_sources.ndjson',
       (limit, offset) =>
-          (_db.select(_db.bookSources)..limit(limit, offset: offset)).get(),
+          (_db.select(_db.bookSources)
+                ..orderBy([(table) => OrderingTerm.asc(table.id)])
+                ..limit(limit, offset: offset))
+              .get(),
       (row) => row.toJson(serializer: serializer),
     );
     await _operationHook?.call('backupAfterBookSources');
     await export(
       '$databaseDir/books.ndjson',
       (limit, offset) =>
-          (_db.select(_db.books)..limit(limit, offset: offset)).get(),
+          (_db.select(_db.books)
+                ..orderBy([(table) => OrderingTerm.asc(table.bookUrl)])
+                ..limit(limit, offset: offset))
+              .get(),
       (row) => row.toJson(serializer: serializer),
     );
     await export(
       '$databaseDir/book_groups.ndjson',
       (limit, offset) =>
-          (_db.select(_db.bookGroups)..limit(limit, offset: offset)).get(),
+          (_db.select(_db.bookGroups)
+                ..orderBy([(table) => OrderingTerm.asc(table.id)])
+                ..limit(limit, offset: offset))
+              .get(),
       (row) => row.toJson(),
     );
     await export(
       '$databaseDir/book_group_members.ndjson',
-      (limit, offset) => (_db.select(
-        _db.bookGroupMembers,
-      )..limit(limit, offset: offset)).get(),
+      (limit, offset) =>
+          (_db.select(_db.bookGroupMembers)
+                ..orderBy([
+                  (table) => OrderingTerm.asc(table.bookUrl),
+                  (table) => OrderingTerm.asc(table.groupId),
+                ])
+                ..limit(limit, offset: offset))
+              .get(),
       (row) => row.toJson(),
     );
     await export(
       '$databaseDir/book_chapters.ndjson',
       (limit, offset) =>
-          (_db.select(_db.bookChapters)..limit(limit, offset: offset)).get(),
+          (_db.select(_db.bookChapters)
+                ..orderBy([(table) => OrderingTerm.asc(table.id)])
+                ..limit(limit, offset: offset))
+              .get(),
       (row) => row.toJson(),
     );
     await export(
       '$databaseDir/book_chapter_contents.ndjson',
-      (limit, offset) => (_db.select(
-        _db.bookChapterContents,
-      )..limit(limit, offset: offset)).get(),
+      (limit, offset) =>
+          (_db.select(_db.bookChapterContents)
+                ..orderBy([(table) => OrderingTerm.asc(table.id)])
+                ..limit(limit, offset: offset))
+              .get(),
       (row) => row.toJson(serializer: serializer),
       pageRows: chapterContentPageRows,
     );
     await export(
       '$databaseDir/bookmarks.ndjson',
       (limit, offset) =>
-          (_db.select(_db.bookmarks)..limit(limit, offset: offset)).get(),
+          (_db.select(_db.bookmarks)
+                ..orderBy([(table) => OrderingTerm.asc(table.id)])
+                ..limit(limit, offset: offset))
+              .get(),
       (row) => row.toJson(serializer: serializer),
     );
     await export(
       '$databaseDir/reading_progress.ndjson',
       (limit, offset) =>
-          (_db.select(_db.readingProgress)..limit(limit, offset: offset)).get(),
+          (_db.select(_db.readingProgress)
+                ..orderBy([(table) => OrderingTerm.asc(table.bookUrl)])
+                ..limit(limit, offset: offset))
+              .get(),
       (row) => row.toJson(),
     );
     await export(
       '$databaseDir/search_history.ndjson',
       (limit, offset) =>
-          (_db.select(_db.searchHistory)..limit(limit, offset: offset)).get(),
+          (_db.select(_db.searchHistory)
+                ..orderBy([(table) => OrderingTerm.asc(table.keyword)])
+                ..limit(limit, offset: offset))
+              .get(),
       (row) => row.toJson(serializer: serializer),
     );
     await export(
       '$databaseDir/replace_rules.ndjson',
       (limit, offset) =>
-          (_db.select(_db.replaceRules)..limit(limit, offset: offset)).get(),
+          (_db.select(_db.replaceRules)
+                ..orderBy([(table) => OrderingTerm.asc(table.id)])
+                ..limit(limit, offset: offset))
+              .get(),
       (row) => row.toJson(serializer: serializer),
     );
     await export(
       '$databaseDir/cookies.ndjson',
       (limit, offset) =>
-          (_db.select(_db.cookies)..limit(limit, offset: offset)).get(),
+          (_db.select(_db.cookies)
+                ..orderBy([(table) => OrderingTerm.asc(table.url)])
+                ..limit(limit, offset: offset))
+              .get(),
       (row) => row.toJson(serializer: serializer),
     );
     await export(
       '$databaseDir/cache_entries.ndjson',
       (limit, offset) =>
-          (_db.select(_db.cacheEntries)..limit(limit, offset: offset)).get(),
+          (_db.select(_db.cacheEntries)
+                ..orderBy([(table) => OrderingTerm.asc(table.key)])
+                ..limit(limit, offset: offset))
+              .get(),
       (row) => row.toJson(serializer: serializer),
     );
     await export(
       '$databaseDir/txt_toc_rules.ndjson',
       (limit, offset) =>
-          (_db.select(_db.txtTocRules)..limit(limit, offset: offset)).get(),
+          (_db.select(_db.txtTocRules)
+                ..orderBy([(table) => OrderingTerm.asc(table.id)])
+                ..limit(limit, offset: offset))
+              .get(),
       (row) => row.toJson(serializer: serializer),
     );
     await export(
       '$databaseDir/search_books.ndjson',
       (limit, offset) =>
-          (_db.select(_db.searchBooks)..limit(limit, offset: offset)).get(),
+          (_db.select(_db.searchBooks)
+                ..orderBy([(table) => OrderingTerm.asc(table.bookUrl)])
+                ..limit(limit, offset: offset))
+              .get(),
       (row) => row.toJson(),
     );
     await export(
       '$databaseDir/read_records.ndjson',
       (limit, offset) =>
-          (_db.select(_db.readRecords)..limit(limit, offset: offset)).get(),
+          (_db.select(_db.readRecords)
+                ..orderBy([
+                  (table) => OrderingTerm.asc(table.deviceId),
+                  (table) => OrderingTerm.asc(table.bookName),
+                ])
+                ..limit(limit, offset: offset))
+              .get(),
       (row) => row.toJson(serializer: serializer),
     );
     await export(
       '$databaseDir/app_metadata.ndjson',
       (limit, offset) =>
-          (_db.select(_db.appMetadata)..limit(limit, offset: offset)).get(),
+          (_db.select(_db.appMetadata)
+                ..orderBy([(table) => OrderingTerm.asc(table.key)])
+                ..limit(limit, offset: offset))
+              .get(),
       (row) => row.toJson(serializer: serializer),
     );
     return 16;
@@ -328,6 +380,7 @@ class BackupService {
   }) async {
     final sink = file.openWrite();
     var offset = 0;
+    var entryBytes = 0;
     try {
       while (true) {
         final rows = await load(pageRows, offset);
@@ -344,6 +397,12 @@ class BackupService {
           if (pageBytes > BackupStorage.maxWorkingMemoryBytes) {
             throw BackupFailedException(
               'Backup page exceeds memory budget: $archivePath',
+            );
+          }
+          entryBytes += bytes.length;
+          if (entryBytes > _storage.entryLimitBytes) {
+            throw BackupFailedException(
+              'Backup entry exceeds limit: $archivePath',
             );
           }
           sink.add(bytes);

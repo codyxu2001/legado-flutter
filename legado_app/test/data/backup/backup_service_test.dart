@@ -36,6 +36,8 @@ import 'package:legado_app/data/prefs/fake_settings_store.dart';
 import 'package:legado_app/data/prefs/prefer_keys.dart';
 import 'package:path/path.dart' as p;
 
+import 'backup_test_support.dart';
+
 void main() {
   late AppDatabase database;
   late FakeSettingsStore settings;
@@ -119,7 +121,7 @@ void main() {
   /// 从备份文件读取 manifest 字节。
   Future<List<int>> readManifestBytes(String path) async {
     final bytes = await File(path).readAsBytes();
-    final archive = ZipDecoder().decodeBytes(bytes);
+    final archive = decodeTestArchive(bytes);
     final manifestFile = archive.firstWhere(
       (f) => f.name == BackupService.manifestFileName,
     );
@@ -149,7 +151,7 @@ void main() {
       expect(result.success, isTrue);
 
       final bytes = await File(backupPath()).readAsBytes();
-      final archive = ZipDecoder().decodeBytes(bytes);
+      final archive = decodeTestArchive(bytes);
 
       final names = archive.map((f) => f.name).toSet();
       expect(names, contains(BackupService.manifestFileName));
@@ -226,7 +228,7 @@ void main() {
       await service.backup(backupPath());
 
       final bytes = await File(backupPath()).readAsBytes();
-      final archive = ZipDecoder().decodeBytes(bytes);
+      final archive = decodeTestArchive(bytes);
       final prefsFile = archive.firstWhere(
         (f) => f.name == 'settings/preferences.json',
       );
@@ -252,7 +254,7 @@ void main() {
       await service.backup(backupPath());
 
       final bytes = await File(backupPath()).readAsBytes();
-      final archive = ZipDecoder().decodeBytes(bytes);
+      final archive = decodeTestArchive(bytes);
       final prefsFile = archive.firstWhere(
         (f) => f.name == 'settings/preferences.json',
       );
@@ -334,7 +336,7 @@ void main() {
 
       // 篡改 manifest 中的 SHA256，制造校验失败
       final bytes = await File(backupPath()).readAsBytes();
-      final archive = ZipDecoder().decodeBytes(bytes);
+      final archive = decodeTestArchive(bytes);
 
       // 找到 manifest，修改其中一个文件的 SHA256
       final manifestFile = archive.firstWhere(
@@ -359,7 +361,7 @@ void main() {
       );
 
       // 重新编码 ZIP
-      final corruptedBytes = _encodeStored(archive);
+      final corruptedBytes = encodeStoredTestArchive(archive);
       await File(backupPath()).writeAsBytes(corruptedBytes);
 
       final newDb = AppDatabase(openInMemoryDatabaseConnection());
@@ -379,7 +381,7 @@ void main() {
 
       // 重新打包 ZIP，更新 manifest 描述一个不存在的文件
       final bytes = await File(backupPath()).readAsBytes();
-      final archive = ZipDecoder().decodeBytes(bytes);
+      final archive = decodeTestArchive(bytes);
 
       final manifestFile = archive.firstWhere(
         (f) => f.name == BackupService.manifestFileName,
@@ -403,7 +405,7 @@ void main() {
         ),
       );
 
-      final newBytes = _encodeStored(archive);
+      final newBytes = encodeStoredTestArchive(archive);
       await File(backupPath()).writeAsBytes(newBytes);
 
       final newDb = AppDatabase(openInMemoryDatabaseConnection());
@@ -423,7 +425,7 @@ void main() {
 
       // 修改 formatVersion 为 999
       final bytes = await File(backupPath()).readAsBytes();
-      final archive = ZipDecoder().decodeBytes(bytes);
+      final archive = decodeTestArchive(bytes);
       final manifestFile = archive.firstWhere(
         (f) => f.name == BackupService.manifestFileName,
       );
@@ -441,7 +443,7 @@ void main() {
         ),
       );
 
-      final newBytes = _encodeStored(archive);
+      final newBytes = encodeStoredTestArchive(archive);
       await File(backupPath()).writeAsBytes(newBytes);
 
       final newDb = AppDatabase(openInMemoryDatabaseConnection());
@@ -461,7 +463,7 @@ void main() {
 
       // 修改 schemaVersion 为不匹配的值
       final bytes = await File(backupPath()).readAsBytes();
-      final archive = ZipDecoder().decodeBytes(bytes);
+      final archive = decodeTestArchive(bytes);
       final manifestFile = archive.firstWhere(
         (f) => f.name == BackupService.manifestFileName,
       );
@@ -480,7 +482,7 @@ void main() {
         ),
       );
 
-      final newBytes = _encodeStored(archive);
+      final newBytes = encodeStoredTestArchive(archive);
       await File(backupPath()).writeAsBytes(newBytes);
 
       final newDb = AppDatabase(openInMemoryDatabaseConnection());
@@ -500,7 +502,7 @@ void main() {
 
       // 重新打包 ZIP，移除 manifest
       final bytes = await File(backupPath()).readAsBytes();
-      final archive = ZipDecoder().decodeBytes(bytes);
+      final archive = decodeTestArchive(bytes);
       // 找到 manifest 并删除
       ArchiveFile? manifestFile;
       for (final f in archive) {
@@ -512,7 +514,7 @@ void main() {
       if (manifestFile != null) {
         archive.removeFile(manifestFile);
       }
-      final newBytes = _encodeStored(archive);
+      final newBytes = encodeStoredTestArchive(archive);
       await File(backupPath()).writeAsBytes(newBytes);
 
       final newDb = AppDatabase(openInMemoryDatabaseConnection());
@@ -593,126 +595,126 @@ void main() {
   });
 
   group('C11 BackupStorage - 路径与原子操作', () {
-    test('18. writeBackupAtomic 写入新文件成功', () async {
+    test('18. writeStagedBackupAtomic 写入新文件成功', () async {
       final storage = BackupStorage();
       final path = backupPath('atomic.zip');
-      await storage.writeBackupAtomic(
+      final input = File(backupPath('atomic-input.bin'));
+      await input.writeAsBytes(<int>[1, 2, 3, 4]);
+
+      await storage.writeStagedBackupAtomic(
         targetPath: path,
-        zipBytes: <int>[1, 2, 3, 4],
+        entries: <String, File>{'payload.bin': input},
       );
 
-      final file = File(path);
-      expect(await file.exists(), isTrue);
-      expect(await file.readAsBytes(), <int>[1, 2, 3, 4]);
+      final archive = decodeTestArchive(await File(path).readAsBytes());
+      expect(archive.single.content, <int>[1, 2, 3, 4]);
     });
 
-    test('19. writeBackupAtomic 替换已有文件成功', () async {
+    test('19. writeStagedBackupAtomic 替换已有文件成功', () async {
       final storage = BackupStorage();
       final path = backupPath('replace.zip');
-
-      // 写入旧内容
+      final input = File(backupPath('replace-input.bin'));
+      await input.writeAsBytes(<int>[1, 2, 3]);
       await File(path).writeAsBytes(<int>[9, 9, 9]);
-      expect(await File(path).readAsBytes(), <int>[9, 9, 9]);
 
-      // 原子替换
-      await storage.writeBackupAtomic(
+      await storage.writeStagedBackupAtomic(
         targetPath: path,
-        zipBytes: <int>[1, 2, 3],
+        entries: <String, File>{'payload.bin': input},
       );
 
-      expect(await File(path).readAsBytes(), <int>[1, 2, 3]);
+      final archive = decodeTestArchive(await File(path).readAsBytes());
+      expect(archive.single.content, <int>[1, 2, 3]);
     });
 
-    test('20. writeBackupAtomic 失败时不破坏旧文件', () async {
+    test('20. staged write failure does not damage an old file', () async {
       final storage = BackupStorage();
-      final path = backupPath('preserve.zip');
-
-      // 写入旧内容
-      await File(path).writeAsBytes(<int>[9, 9, 9]);
-
-      // 尝试写入到一个不可达路径（目录不存在）
+      final oldPath = backupPath('preserve.zip');
+      final input = File(backupPath('preserve-input.bin'));
+      await File(oldPath).writeAsBytes(<int>[9, 9, 9]);
+      await input.writeAsBytes(<int>[1, 2, 3]);
       final impossiblePath = p.join(tempDir.path, 'missing_subdir', 'x.zip');
-      try {
-        await storage.writeBackupAtomic(
-          targetPath: impossiblePath,
-          zipBytes: <int>[1, 2, 3],
-        );
-        // 不应该到达这里
-        expect(false, isTrue, reason: 'Should have thrown');
-      } catch (_) {
-        // 预期失败
-      }
 
-      // 原文件保持完好
-      expect(await File(path).readAsBytes(), <int>[9, 9, 9]);
+      await expectLater(
+        storage.writeStagedBackupAtomic(
+          targetPath: impossiblePath,
+          entries: <String, File>{'payload.bin': input},
+        ),
+        throwsA(isA<FileSystemException>()),
+      );
+
+      expect(await File(oldPath).readAsBytes(), <int>[9, 9, 9]);
     });
 
-    test('21. writeBackupAtomic 失败后临时文件被清理', () async {
-      final storage = BackupStorage();
+    test('21. failed staged replacement cleans temporary ZIP', () async {
       final path = backupPath('cleanup.zip');
+      final input = File(backupPath('cleanup-input.bin'));
+      await input.writeAsBytes(<int>[1, 2, 3]);
+      final storage = BackupStorage(
+        rename: (_, _) async => throw const FileSystemException('injected'),
+      );
 
-      // 尝试写入到一个不可达路径
-      final impossiblePath = p.join(tempDir.path, 'missing_subdir', 'x.zip');
-      try {
-        await storage.writeBackupAtomic(
-          targetPath: impossiblePath,
-          zipBytes: <int>[1, 2, 3],
-        );
-      } catch (_) {
-        // 预期失败
-      }
+      await expectLater(
+        storage.writeStagedBackupAtomic(
+          targetPath: path,
+          entries: <String, File>{'payload.bin': input},
+        ),
+        throwsA(isA<FileSystemException>()),
+      );
 
-      // 临时文件应被清理
-      expect(await File('$impossiblePath.tmp').exists(), isFalse);
-
-      // 不影响目标 path（这里 path 不存在）
+      expect(
+        tempDir.listSync().where((entry) => entry.path.contains('.ziptmp.')),
+        isEmpty,
+      );
       expect(await File(path).exists(), isFalse);
     });
 
-    test('22. readBackup 抛出异常当文件不存在', () async {
-      final storage = BackupStorage();
-      final path = backupPath('not_exist.zip');
-
+    test('22. stageBackup throws when file does not exist', () async {
       await expectLater(
-        storage.readBackup(path),
+        BackupStorage().stageBackup(backupPath('not_exist.zip')),
         throwsA(isA<FileSystemException>()),
       );
     });
 
-    test('23. createZip 与 extractZip 往返一致', () {
-      final entries = <String, List<int>>{
-        'a.json': utf8.encode('{"a":1}'),
-        'b.json': utf8.encode('{"b":2}'),
-        'nested/c.json': utf8.encode('{"c":3}'),
-      };
+    test(
+      '23. staged STORE entries round-trip through bounded extraction',
+      () async {
+        final storage = BackupStorage();
+        final path = backupPath('entries.zip');
+        final inputs = <String, File>{};
+        for (final entry in <String, String>{
+          'a.json': '{"a":1}',
+          'b.json': '{"b":2}',
+          'nested/c.json': '{"c":3}',
+        }.entries) {
+          final file = File(backupPath('input_${inputs.length}.json'));
+          await file.writeAsString(entry.value);
+          inputs[entry.key] = file;
+        }
 
-      final zipBytes = BackupStorage.createZip(entries);
-      final extracted = BackupStorage.extractZip(zipBytes);
+        await storage.writeStagedBackupAtomic(
+          targetPath: path,
+          entries: inputs,
+        );
+        final staged = await storage.stageBackup(path);
+        try {
+          expect(staged.files.keys, containsAll(inputs.keys));
+          for (final entry in inputs.entries) {
+            expect(
+              await staged.files[entry.key]!.file.readAsBytes(),
+              await entry.value.readAsBytes(),
+            );
+          }
+        } finally {
+          await staged.dispose();
+        }
+      },
+    );
 
-      expect(extracted.keys, containsAll(entries.keys));
-      for (final entry in entries.entries) {
-        expect(extracted[entry.key], equals(entry.value));
-      }
-    });
-
-    test('24. sha256OfBytes 与 crypto 包一致', () {
+    test('24. sha256OfFile matches the test fixture digest', () async {
+      final file = File(backupPath('digest.bin'));
       final bytes = utf8.encode('hello world');
-      final sha = BackupStorage.sha256OfBytes(bytes);
-      expect(sha, hasLength(64));
-      expect(sha, matches(RegExp(r'^[a-f0-9]+$')));
-    });
-
-    test('25. encodeJson 与 decodeJson 往返一致', () {
-      final data = <String, dynamic>{
-        'a': 1,
-        'b': 'string',
-        'c': <String, int>{'x': 10},
-        'd': <dynamic>[1, 2, 3],
-      };
-
-      final bytes = BackupStorage.encodeJson(data);
-      final decoded = BackupStorage.decodeJson(bytes);
-      expect(decoded, equals(data));
+      await file.writeAsBytes(bytes);
+      expect(await BackupStorage.sha256OfFile(file), testSha256(bytes));
     });
   });
 
@@ -872,20 +874,16 @@ void main() {
       // 多次不同路径写入应都成功
       for (var i = 0; i < 3; i++) {
         final path = p.join(tempDir.path, 'platform_$i.zip');
-        await storage.writeBackupAtomic(
+        final input = File(p.join(tempDir.path, 'platform_$i.bin'));
+        await input.writeAsString('content_$i');
+        await storage.writeStagedBackupAtomic(
           targetPath: path,
-          zipBytes: utf8.encode('content_$i'),
+          entries: <String, File>{'payload.bin': input},
         );
         expect(await File(path).exists(), isTrue);
-        expect(await File(path).readAsBytes(), utf8.encode('content_$i'));
+        final archive = decodeTestArchive(await File(path).readAsBytes());
+        expect(archive.single.content, utf8.encode('content_$i'));
       }
     });
   });
-}
-
-List<int> _encodeStored(Archive archive) {
-  for (final file in archive) {
-    file.compress = false;
-  }
-  return ZipEncoder().encode(archive, level: 0)!;
 }

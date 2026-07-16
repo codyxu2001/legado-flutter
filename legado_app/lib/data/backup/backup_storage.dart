@@ -4,6 +4,7 @@ library;
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:archive/archive_io.dart';
 import 'package:crypto/crypto.dart';
@@ -52,19 +53,11 @@ class BackupStorage {
   Future<Directory> createTemporaryDirectory(String prefix) =>
       _temporaryDirectoryFactory(prefix);
 
-  static String sha256OfBytes(List<int> bytes) =>
-      sha256.convert(bytes).toString();
+  /// Maximum uncompressed size accepted for one entry in both directions.
+  int get entryLimitBytes => _streamEntryLimitBytes;
 
   static Future<String> sha256OfFile(File file) async =>
       (await sha256.bind(file.openRead()).first).toString();
-
-  static List<int> createZip(Map<String, List<int>> entries) {
-    final archive = Archive();
-    for (final entry in entries.entries) {
-      archive.addFile(ArchiveFile(entry.key, entry.value.length, entry.value));
-    }
-    return ZipEncoder().encode(archive)!;
-  }
 
   /// Writes staged files as STORE entries without materializing an Archive or
   /// the resulting ZIP in memory, then atomically installs the completed file.
@@ -77,6 +70,26 @@ class BackupStorage {
     if (!await parent.exists()) {
       throw FileSystemException('Backup directory does not exist', parent.path);
     }
+    if (entries.length > maxEntries) {
+      throw const BackupArchiveException('Archive contains too many entries');
+    }
+    var uncompressedTotal = 0;
+    for (final entry in entries.entries) {
+      _validateEntryPath(entry.key);
+      final size = await entry.value.length();
+      if (size > _streamEntryLimitBytes) {
+        throw BackupArchiveException(
+          'Backup entry exceeds limit: ${entry.key}',
+        );
+      }
+      uncompressedTotal += size;
+      if (uncompressedTotal > _streamTotalLimitBytes) {
+        throw const BackupArchiveException(
+          'Archive exceeds uncompressed size limit',
+        );
+      }
+    }
+
     final suffix = _uniqueSuffix();
     final prepared = File('$targetPath.ziptmp.$suffix');
     final encoder = ZipFileEncoder();
@@ -119,7 +132,9 @@ class BackupStorage {
 
     final input = InputFileStream(path);
     final staging = await createTemporaryDirectory('legado_restore_');
+    RandomAccessFile? localInput;
     try {
+      localInput = await source.open();
       final directory = ZipDirectory.read(input);
       if (directory.fileHeaders.length > maxEntries) {
         throw const BackupArchiveException('Archive contains too many entries');
@@ -135,6 +150,7 @@ class BackupStorage {
           throw BackupArchiveException('Duplicate ZIP entry: $name');
         }
         _validateRegularStoredEntry(header);
+        await _validateLocalHeader(localInput, header);
         final staged = File('${staging.path}/entry_${index++}');
         final sink = staged.openWrite();
         final digestSink = _DigestSink();
@@ -194,8 +210,73 @@ class BackupStorage {
       await staging.delete(recursive: true);
       rethrow;
     } finally {
+      if (localInput != null) await localInput.close();
       await input.close();
     }
+  }
+
+  Future<void> _validateLocalHeader(
+    RandomAccessFile input,
+    ZipFileHeader central,
+  ) async {
+    final offset = central.localHeaderOffset;
+    if (offset == null || offset < 0) {
+      throw BackupArchiveException(
+        'Invalid local header offset: ${central.filename}',
+      );
+    }
+    await input.setPosition(offset);
+    final fixed = await input.read(30);
+    if (fixed.length != 30) {
+      throw BackupArchiveException(
+        'Truncated local ZIP header: ${central.filename}',
+      );
+    }
+    final data = ByteData.sublistView(Uint8List.fromList(fixed));
+    if (data.getUint32(0, Endian.little) != ZipFile.zipFileSignature) {
+      throw BackupArchiveException(
+        'Invalid local ZIP header: ${central.filename}',
+      );
+    }
+    final flags = data.getUint16(6, Endian.little);
+    final method = data.getUint16(8, Endian.little);
+    final crc = data.getUint32(14, Endian.little);
+    final compressed = data.getUint32(18, Endian.little);
+    final uncompressed = data.getUint32(22, Endian.little);
+    final filenameLength = data.getUint16(26, Endian.little);
+    final extraLength = data.getUint16(28, Endian.little);
+    final filenameBytes = await input.read(filenameLength);
+    if (filenameBytes.length != filenameLength) {
+      throw BackupArchiveException(
+        'Truncated local ZIP filename: ${central.filename}',
+      );
+    }
+    final expectedFilename = utf8.encode(central.filename);
+    if (!_sameBytes(filenameBytes, expectedFilename) ||
+        flags != central.generalPurposeBitFlag ||
+        method != central.compressionMethod ||
+        crc != central.crc32 ||
+        compressed != central.compressedSize ||
+        uncompressed != central.uncompressedSize) {
+      throw BackupArchiveException(
+        'Local and central ZIP headers differ: ${central.filename}',
+      );
+    }
+    final fileLength = await input.length();
+    final dataOffset = offset + 30 + filenameLength + extraLength;
+    if (dataOffset < 0 ||
+        dataOffset > fileLength ||
+        compressed > fileLength - dataOffset) {
+      throw BackupArchiveException('Truncated ZIP entry: ${central.filename}');
+    }
+  }
+
+  static bool _sameBytes(List<int> left, List<int> right) {
+    if (left.length != right.length) return false;
+    for (var index = 0; index < left.length; index++) {
+      if (left[index] != right[index]) return false;
+    }
+    return true;
   }
 
   void _validateRegularStoredEntry(ZipFileHeader header) {
@@ -229,55 +310,6 @@ class BackupStorage {
     }
   }
 
-  /// Decodes an untrusted archive without writing entry names to disk.
-  static Map<String, List<int>> extractZip(List<int> zipBytes) {
-    if (zipBytes.length > maxArchiveBytes) {
-      throw const BackupArchiveException(
-        'Archive exceeds compressed size limit',
-      );
-    }
-    final Archive archive;
-    try {
-      archive = ZipDecoder().decodeBytes(zipBytes);
-    } catch (error) {
-      throw BackupArchiveException('Invalid ZIP archive', cause: error);
-    }
-    if (archive.length > maxEntries) {
-      throw const BackupArchiveException('Archive contains too many entries');
-    }
-
-    final result = <String, List<int>>{};
-    final caseFoldedNames = <String>{};
-    var totalSize = 0;
-    for (final file in archive) {
-      final name = file.name;
-      _validateEntryPath(name);
-      if (!file.isFile || file.isSymbolicLink) {
-        throw BackupArchiveException('Special ZIP entry is not allowed: $name');
-      }
-      if (!caseFoldedNames.add(name.toLowerCase())) {
-        throw BackupArchiveException('Duplicate ZIP entry: $name');
-      }
-      if (file.size < 0 || file.size > maxEntryBytes) {
-        throw BackupArchiveException('ZIP entry exceeds size limit: $name');
-      }
-      totalSize += file.size;
-      if (totalSize > maxTotalExtractedBytes) {
-        throw const BackupArchiveException(
-          'Archive exceeds extracted size limit',
-        );
-      }
-      final content = file.content;
-      if (content is! List<int> ||
-          content.length != file.size ||
-          content.length > maxEntryBytes) {
-        throw BackupArchiveException('ZIP entry size is invalid: $name');
-      }
-      result[name] = List<int>.unmodifiable(content);
-    }
-    return Map<String, List<int>>.unmodifiable(result);
-  }
-
   static void _validateEntryPath(String path) {
     if (path.isEmpty ||
         path.contains('\u0000') ||
@@ -290,58 +322,6 @@ class BackupStorage {
     final parts = path.split('/');
     if (parts.any((part) => part.isEmpty || part == '.' || part == '..')) {
       throw BackupArchiveException('Invalid ZIP entry path: $path');
-    }
-  }
-
-  /// Writes in the target directory and safely preserves an existing backup.
-  Future<void> writeBackupAtomic({
-    required String targetPath,
-    required List<int> zipBytes,
-  }) async {
-    final target = File(targetPath);
-    final suffix =
-        '${pid}_${DateTime.now().microsecondsSinceEpoch}_${Random.secure().nextInt(1 << 32)}';
-    final temporary = File('$targetPath.tmp.$suffix');
-    final rollback = File('$targetPath.rollback.$suffix');
-    var oldMoved = false;
-    try {
-      await temporary.writeAsBytes(zipBytes, flush: true);
-      if (!await target.exists()) {
-        await _rename(temporary, targetPath);
-        return;
-      }
-      if (!_isWindows) {
-        await _rename(temporary, targetPath);
-        return;
-      }
-
-      await _rename(target, rollback.path);
-      oldMoved = true;
-      try {
-        await _rename(temporary, targetPath);
-      } catch (error) {
-        try {
-          await _rename(rollback, targetPath);
-          oldMoved = false;
-        } catch (rollbackError) {
-          throw BackupAtomicReplaceException(
-            'Replacement failed and old backup rollback failed',
-            cause: error,
-            rollbackCause: rollbackError,
-          );
-        }
-        rethrow;
-      }
-      await rollback.delete();
-      oldMoved = false;
-    } finally {
-      for (final file in <File>[temporary, if (!oldMoved) rollback]) {
-        try {
-          if (await file.exists()) await file.delete();
-        } catch (_) {
-          // Preserve the primary error. A rollback file is retained if needed.
-        }
-      }
     }
   }
 
@@ -392,23 +372,6 @@ class BackupStorage {
 
   static String _uniqueSuffix() =>
       '${pid}_${DateTime.now().microsecondsSinceEpoch}_${Random.secure().nextInt(1 << 32)}';
-
-  Future<List<int>> readBackup(String path) async {
-    final file = File(path);
-    if (!await file.exists()) {
-      throw FileSystemException('Backup file not found', path);
-    }
-    if (await file.length() > maxArchiveBytes) {
-      throw const BackupArchiveException(
-        'Archive exceeds compressed size limit',
-      );
-    }
-    return file.readAsBytes();
-  }
-
-  static List<int> encodeJson(Object? data) => utf8.encode(jsonEncode(data));
-
-  static dynamic decodeJson(List<int> bytes) => jsonDecode(utf8.decode(bytes));
 }
 
 class StagedBackup {

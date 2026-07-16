@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/drift.dart' hide isNotNull, isNull;
@@ -10,6 +11,8 @@ import 'package:legado_app/data/database/app_database.dart';
 import 'package:legado_app/data/database/database_connection.dart';
 import 'package:legado_app/data/prefs/fake_settings_store.dart';
 import 'package:path/path.dart' as p;
+
+import 'backup_test_support.dart';
 
 void main() {
   late Directory tempDir;
@@ -160,6 +163,244 @@ void main() {
       expect(await stagingRoot.list().toList(), isEmpty);
     });
 
+    for (final rowCount in <int>[0, 1, 31, 32, 33, 64, 65]) {
+      test(
+        'string primary key pagination is exact for $rowCount rows',
+        () async {
+          if (rowCount > 0) {
+            await source.batch((batch) {
+              batch.insertAll(
+                source.cacheEntries,
+                List<CacheEntriesCompanion>.generate(rowCount, (index) {
+                  final key =
+                      'key_${(rowCount - index - 1).toString().padLeft(3, '0')}';
+                  return CacheEntriesCompanion.insert(
+                    key: key,
+                    value: Value<String>('value_$index'),
+                  );
+                }, growable: false),
+              );
+            });
+          }
+          final path = p.join(tempDir.path, 'page_string_$rowCount.zip');
+          final backupStorage = storage();
+          final result = await BackupService(
+            database: source,
+            settings: FakeSettingsStore(),
+            storage: backupStorage,
+          ).backup(path);
+          expect(result.success, isTrue, reason: result.error);
+
+          final rows = await _readExportRows(
+            backupStorage,
+            path,
+            'database/cache_entries.ndjson',
+          );
+          final keys = rows.map((row) => row['key']! as String).toList();
+          final databaseKeys = (await source.select(source.cacheEntries).get())
+              .map((row) => row.key)
+              .toSet();
+          expect(keys.toSet(), databaseKeys);
+          expect(keys, List<String>.from(keys)..sort());
+          expect(keys, hasLength(rowCount));
+        },
+      );
+    }
+
+    test(
+      'auto-increment primary key pagination has no boundary loss',
+      () async {
+        const rowCount = BackupService.exportPageRows + 1;
+        await source.batch((batch) {
+          batch.insertAll(
+            source.replaceRules,
+            List<ReplaceRulesCompanion>.generate(
+              rowCount,
+              (index) => ReplaceRulesCompanion.insert(
+                name: Value<String>('rule_$index'),
+                pattern: Value<String>('pattern_$index'),
+              ),
+              growable: false,
+            ),
+          );
+        });
+        final path = p.join(tempDir.path, 'page_auto.zip');
+        final backupStorage = storage();
+        expect(
+          (await BackupService(
+            database: source,
+            settings: FakeSettingsStore(),
+            storage: backupStorage,
+          ).backup(path)).success,
+          isTrue,
+        );
+
+        final rows = await _readExportRows(
+          backupStorage,
+          path,
+          'database/replace_rules.ndjson',
+        );
+        final ids = rows.map((row) => row['id']! as int).toList();
+        final databaseIds = (await source.select(source.replaceRules).get())
+            .map((row) => row.id)
+            .toSet();
+        expect(ids.toSet(), databaseIds);
+        expect(ids, List<int>.from(ids)..sort());
+        expect(ids, hasLength(rowCount));
+      },
+    );
+
+    test('composite primary key pagination orders every key column', () async {
+      const rowCount = BackupService.exportPageRows * 2 + 1;
+      await source.batch((batch) {
+        batch.insertAll(
+          source.readRecords,
+          List<ReadRecordsCompanion>.generate(rowCount, (index) {
+            final reverse = rowCount - index - 1;
+            return ReadRecordsCompanion.insert(
+              deviceId: 'device_${(reverse % 3).toString().padLeft(2, '0')}',
+              bookName: 'book_${reverse.toString().padLeft(3, '0')}',
+            );
+          }, growable: false),
+        );
+      });
+      final path = p.join(tempDir.path, 'page_composite.zip');
+      final backupStorage = storage();
+      expect(
+        (await BackupService(
+          database: source,
+          settings: FakeSettingsStore(),
+          storage: backupStorage,
+        ).backup(path)).success,
+        isTrue,
+      );
+
+      final rows = await _readExportRows(
+        backupStorage,
+        path,
+        'database/read_records.ndjson',
+      );
+      final keys = rows
+          .map((row) => jsonEncode(<Object?>[row['deviceId'], row['bookName']]))
+          .toList();
+      final databaseKeys = (await source.select(source.readRecords).get())
+          .map((row) => jsonEncode(<String>[row.deviceId, row.bookName]))
+          .toSet();
+      expect(keys.toSet(), databaseKeys);
+      expect(keys, List<String>.from(keys)..sort());
+      expect(keys, hasLength(rowCount));
+    });
+
+    test('entry limit accepts the exact boundary in both directions', () async {
+      const limit = 1024;
+      final input = File(p.join(tempDir.path, 'exact-entry.bin'));
+      await input.writeAsBytes(List<int>.filled(limit, 0x41));
+      final path = p.join(tempDir.path, 'exact-entry.zip');
+      final backupStorage = storage(entryLimit: limit, totalLimit: limit);
+
+      await backupStorage.writeStagedBackupAtomic(
+        targetPath: path,
+        entries: <String, File>{'payload.bin': input},
+      );
+      final staged = await backupStorage.stageBackup(path);
+      try {
+        expect(staged.files['payload.bin']!.size, limit);
+      } finally {
+        await staged.dispose();
+      }
+    });
+
+    test(
+      'entry limit rejects writer overflow and preserves old backup',
+      () async {
+        const limit = 1024;
+        final input = File(p.join(tempDir.path, 'oversized-entry.bin'));
+        await input.writeAsBytes(List<int>.filled(limit + 1, 0x42));
+        final path = p.join(tempDir.path, 'old-backup.zip');
+        final oldBytes = <int>[9, 8, 7, 6];
+        await File(path).writeAsBytes(oldBytes);
+        final backupStorage = storage(entryLimit: limit);
+
+        await expectLater(
+          backupStorage.writeStagedBackupAtomic(
+            targetPath: path,
+            entries: <String, File>{'payload.bin': input},
+          ),
+          throwsA(isA<BackupArchiveException>()),
+        );
+        expect(await File(path).readAsBytes(), oldBytes);
+        expect(
+          tempDir.listSync().where((entry) => entry.path.contains('.ziptmp.')),
+          isEmpty,
+        );
+        expect(await stagingRoot.list().toList(), isEmpty);
+      },
+    );
+
+    test('NDJSON export stops while an entry grows beyond its limit', () async {
+      await source.batch((batch) {
+        batch.insertAll(
+          source.cacheEntries,
+          List<CacheEntriesCompanion>.generate(
+            12,
+            (index) => CacheEntriesCompanion.insert(
+              key: 'entry_$index',
+              value: Value<String>('x' * 96),
+            ),
+            growable: false,
+          ),
+        );
+      });
+      final path = p.join(tempDir.path, 'entry-growth.zip');
+      final oldBytes = <int>[5, 4, 3, 2];
+      await File(path).writeAsBytes(oldBytes);
+      final result = await BackupService(
+        database: source,
+        settings: FakeSettingsStore(),
+        storage: storage(entryLimit: 512),
+      ).backup(path);
+
+      expect(result.success, isFalse);
+      expect(result.error, contains('Backup entry exceeds limit'));
+      expect(await File(path).readAsBytes(), oldBytes);
+      expect(await stagingRoot.list().toList(), isEmpty);
+    });
+
+    test(
+      'a generated v2 backup always passes the same size admission',
+      () async {
+        await _seedBook(source, url: 'book://small', name: 'small');
+        final path = p.join(tempDir.path, 'same-admission.zip');
+        final backupStorage = storage(entryLimit: 64 * 1024);
+        final result = await BackupService(
+          database: source,
+          settings: FakeSettingsStore(),
+          storage: backupStorage,
+        ).backup(path);
+        expect(result.success, isTrue, reason: result.error);
+
+        final staged = await backupStorage.stageBackup(path);
+        try {
+          expect(
+            staged.files,
+            hasLength(BackupService.requiredDataFiles.length + 1),
+          );
+          expect(
+            staged.files.values.every(
+              (entry) => entry.size <= backupStorage.entryLimitBytes,
+            ),
+            isTrue,
+          );
+        } finally {
+          await staged.dispose();
+        }
+        expect(
+          independentlyReadStoredTestZip(await File(path).readAsBytes()),
+          contains(BackupService.manifestFileName),
+        );
+      },
+    );
+
     test(
       'streaming failures preserve old backup and current database and clean staging',
       () async {
@@ -215,6 +456,23 @@ void main() {
       timeout: const Timeout(Duration(minutes: 2)),
     );
   });
+}
+
+Future<List<Map<String, dynamic>>> _readExportRows(
+  BackupStorage storage,
+  String backupPath,
+  String entryPath,
+) async {
+  final staged = await storage.stageBackup(backupPath);
+  try {
+    final lines = await staged.files[entryPath]!.file.readAsLines();
+    return lines
+        .where((line) => line.isNotEmpty)
+        .map((line) => jsonDecode(line) as Map<String, dynamic>)
+        .toList(growable: false);
+  } finally {
+    await staged.dispose();
+  }
 }
 
 Future<void> _seedLargeChapterContents(

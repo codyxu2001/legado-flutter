@@ -6,4 +6,3 @@ export 'backup_exception.dart';
 export 'backup_manifest.dart';
 export 'backup_result.dart';
 export 'backup_service.dart';
-export 'backup_storage.dart';

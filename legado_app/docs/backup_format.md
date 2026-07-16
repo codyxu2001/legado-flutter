@@ -14,14 +14,14 @@ SHA-256 detects accidental or post-creation content changes. It is not a signatu
 
 ## Streaming and memory limits
 
-- Database export uses bounded queries: 32 rows for ordinary tables and one row for `book_chapter_contents`. Serialized page data may not exceed 8 MiB and one NDJSON row may not exceed 4 MiB.
-- ZIP I/O uses 64 KiB chunks. The ZIP encoder reads staged files and writes a target-directory temporary file; it does not build an in-memory `Archive` or complete ZIP byte list.
-- Restore parses only the central directory in memory, then stages each STORE entry under a generated neutral filename. Entry names are never used as filesystem paths.
+- Database export uses bounded queries: 32 rows for ordinary tables and one row for `book_chapter_contents`. Every query has a complete unique primary-key order (all columns for composite keys) and runs inside the single SQLite snapshot. Serialized page data may not exceed 8 MiB and one NDJSON row may not exceed 4 MiB.
+- The application copies extracted entry data in chunks of at most 64 KiB. The `archive` package controls its own bounded encoder buffering; C11 does not claim that its internal chunk size is 64 KiB. The encoder reads staged files and writes a target-directory temporary file without building an in-memory `Archive` or complete ZIP byte list.
+- Restore parses only central-directory metadata in memory, then stages each STORE entry under a generated neutral filename. Entry names are never used as filesystem paths.
 - NDJSON restore reads one bounded line at a time and inserts at most 64 rows or 4 MiB of serialized data per batch. Batches are cleared after insertion.
-- Manifest and settings entries are each limited to 1 MiB. The archive file is limited to 512 MiB, each entry to 256 MiB, the sum of actual staged entry bytes to 512 MiB, and the entry count to 32.
-- Declared ZIP sizes are only a preliminary check. Restore counts bytes actually read, enforces entry and total limits during the copy, and verifies actual size, CRC32, and SHA-256 before parsing content. A forged central-directory size therefore cannot bypass validation.
+- Manifest and settings entries are each limited to 1 MiB. The archive file is limited to 512 MiB, each entry to the same 256 MiB limit on write and restore, the sum of actual staged entry bytes to 512 MiB, and the entry count to 32.
+- Declared ZIP sizes are only a preliminary check. Restore counts bytes actually read, enforces entry and total limits during the copy, verifies local and central header agreement, and verifies actual size, CRC32, and SHA-256 before parsing content. A forged central-directory size therefore cannot bypass validation.
 
-The explicit serialized-data working budget is 8 MiB. Platform/runtime object overhead is additional but does not grow with the number of books or chapters.
+Serialized database pages, NDJSON rows, restore batches, and application copy chunks have explicit bounds and do not grow with total backup size. Dart, Drift, ZIP metadata, and runtime object overhead is additional, so the implementation does not claim a strict 8 MiB total process-memory ceiling.
 
 ## Value protocol
 

@@ -341,5 +341,5 @@ R2 Cronet（待确认书源依赖度，默认退化 dio）、R6 前台服务/保
 - 描述：初始实现允许 ZIP entry 覆盖、路径碰撞和大归档全量驻留内存，并且数据库提交后 settings 失败会留下半恢复。
 - 影响：用户全量数据可能半恢复，恶意或大型归档可能耗尽移动端内存或利用路径语义。
 - 五平台：五平台，Windows 文件替换行为单独处理。
-- 缓解：v2 NDJSON 分页导出、STORE ZIP 逐 entry 写入/受控落地、64 KiB 实际字节计数、4 MiB 行与恢复批次上限；严格路径/清单/CRC/checksum/大小限制；数据库事务协调 settings 快照补偿；Windows rollback rename；大数据和故障测试覆盖。
-- 状态：已关闭（C11 streaming review fix）。处理缓冲有硬上限且不随书库大小增长；SHA-256 仅用于完整性，不宣称认证或防篡改。
+- 缓解：v2 NDJSON 在单一快照内按完整唯一主键分页导出，STORE ZIP 逐 entry 写入/受控落地，写入和恢复统一 256 MiB 单 entry 上限，应用层最多 64 KiB 分块校验，4 MiB 行与恢复批次上限；严格路径/清单/local-central header/CRC/checksum/大小限制；数据库事务协调 settings 快照补偿；Windows rollback rename；分页边界、大数据和故障测试覆盖。
+- 状态：已关闭（C11 final backup safety fix）。序列化数据有界且不随总备份规模线性增长；Dart/Drift/archive 对象开销不宣称严格小于 8 MiB；SHA-256 仅用于完整性，不宣称认证或防篡改。

@@ -2200,9 +2200,9 @@
 
 ## C11 执行记录（done）
 - 备份格式：ZIP v2，精确包含 manifest、16 张表 NDJSON 和 normal settings；所有 entry 使用 STORE，格式见 `legado_app/docs/backup_format.md`。
-- 内存：数据库分页导出（正文每页 1 行）、ZIP 逐 entry 写入、64 KiB 实际字节校验、NDJSON 逐行/最多 64 行或 4 MiB 分批恢复；处理内存不随书库大小线性增长。
+- 内存：16 表按完整唯一主键稳定分页导出（正文每页 1 行）、ZIP 逐 entry 写入、应用层最多 64 KiB 分块校验、NDJSON 逐行/最多 64 行或 4 MiB 分批恢复；序列化数据有界且不随书库大小线性增长，不对 Dart/Drift/archive 对象总内存作 8 MiB 上限声明。
 - 快照：16 张表在同一 Drift/SQLite transaction snapshot 导出，settings 在该事务末尾读取。
 - 恢复：完整替换；反向 FK 删除、正向插入、settings 写入均由一个数据库事务协调，settings 使用原状态补偿回滚。
-- 安全：拒绝路径穿越、绝对路径、重复/大小写碰撞、特殊/压缩/加密 entry、未声明文件、checksum 错误及声明或实际流式字节尺寸/数量越界。
+- 安全：写入和恢复统一 256 MiB 单 entry 上限；拒绝路径穿越、绝对路径、重复/大小写碰撞、特殊/压缩/加密 entry、local/central header 不一致、未声明文件、checksum 错误及声明或实际流式字节尺寸/数量越界。
 - 数据协议：BigInt 使用十进制字符串；DateTime、bool、enum、nullable、Unicode、空字符串均有 round-trip 测试。
 - 范围：不实现 WebDAV/UI，不修改 schemaVersion，不备份 secure/outOfScope/deferred/deprecated 设置。

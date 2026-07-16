@@ -16,6 +16,8 @@ import 'package:legado_app/data/prefs/prefer_keys.dart';
 import 'package:legado_app/data/prefs/theme_store.dart';
 import 'package:path/path.dart' as p;
 
+import 'backup_test_support.dart';
+
 void main() {
   late Directory tempDir;
   late AppDatabase sourceDb;
@@ -129,16 +131,14 @@ void main() {
 
     test('duplicate and case-colliding entries are rejected', () async {
       final bytes = await File(backupPath).readAsBytes();
-      final archive = ZipDecoder().decodeBytes(bytes);
+      final archive = decodeTestArchive(bytes);
       archive.addFile(ArchiveFile('MANIFEST.JSON', 1, <int>[1]));
-      await File(backupPath).writeAsBytes(_encodeStored(archive));
+      await File(backupPath).writeAsBytes(encodeStoredTestArchive(archive));
       expect(await _restoreFresh(backupPath), isFalse);
     });
 
     test('duplicate path inside manifest JSON is rejected', () async {
-      final archive = ZipDecoder().decodeBytes(
-        await File(backupPath).readAsBytes(),
-      );
+      final archive = decodeTestArchive(await File(backupPath).readAsBytes());
       final manifestFile = archive.firstWhere(
         (entry) => entry.name == 'manifest.json',
       );
@@ -150,7 +150,7 @@ void main() {
       archive.addFile(
         ArchiveFile('manifest.json', changed.length, utf8.encode(changed)),
       );
-      await File(backupPath).writeAsBytes(_encodeStored(archive));
+      await File(backupPath).writeAsBytes(encodeStoredTestArchive(archive));
       expect(await _restoreFresh(backupPath), isFalse);
     });
 
@@ -173,14 +173,80 @@ void main() {
       expect(await _restoreFresh(backupPath), isFalse);
     });
 
-    test('oversized ZIP entry is rejected before extraction', () {
-      final archive = Archive()
-        ..addFile(
-          ArchiveFile('large.bin', BackupStorage.maxEntryBytes + 1, <int>[1]),
-        );
-      final bytes = _encodeStored(archive);
-      expect(() => BackupStorage.extractZip(bytes), throwsException);
+    test('truncated ZIP is rejected', () async {
+      final bytes = await File(backupPath).readAsBytes();
+      await File(
+        backupPath,
+      ).writeAsBytes(bytes.sublist(0, bytes.length - 10), flush: true);
+      expect(await _restoreFresh(backupPath), isFalse);
     });
+
+    test('raw entry CRC mismatch is rejected', () async {
+      final bytes = await File(backupPath).readAsBytes();
+      final offsets = locateTestZipEntry(bytes, 'database/books.ndjson');
+      bytes[offsets.localData] ^= 0x01;
+      await File(backupPath).writeAsBytes(bytes, flush: true);
+      expect(await _restoreFresh(backupPath), isFalse);
+    });
+
+    for (final mutation
+        in <String, void Function(List<int>, TestZipEntryOffsets)>{
+          'filename': (bytes, offsets) =>
+              bytes[offsets.localHeader + 30] ^= 0x01,
+          'flags': (bytes, offsets) =>
+              _writeUint16Le(bytes, offsets.localHeader + 6, 1),
+          'CRC': (bytes, offsets) =>
+              _writeUint32Le(bytes, offsets.localHeader + 14, 0),
+          'size': (bytes, offsets) =>
+              _writeUint32Le(bytes, offsets.localHeader + 18, 0),
+        }.entries) {
+      test('local and central ${mutation.key} mismatch is rejected', () async {
+        final bytes = await File(backupPath).readAsBytes();
+        final offsets = locateTestZipEntry(bytes, 'database/books.ndjson');
+        mutation.value(bytes, offsets);
+        await File(backupPath).writeAsBytes(bytes, flush: true);
+        expect(await _restoreFresh(backupPath), isFalse);
+      });
+    }
+
+    test('formatVersion 1 is explicitly rejected', () async {
+      await _rewriteEntry(backupPath, 'manifest.json', (bytes) {
+        final manifest = jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>;
+        manifest['formatVersion'] = 1;
+        return utf8.encode(jsonEncode(manifest));
+      }, updateManifest: false);
+      expect(await _restoreFresh(backupPath), isFalse);
+    });
+
+    test(
+      'generated v2 archive is readable by an independent STORE reader',
+      () async {
+        final names = independentlyReadStoredTestZip(
+          await File(backupPath).readAsBytes(),
+        );
+        expect(names, containsAll(BackupService.requiredDataFiles));
+        expect(names, contains(BackupService.manifestFileName));
+      },
+    );
+
+    test(
+      'writer and restore use the same entry size admission limit',
+      () async {
+        final input = File(p.join(tempDir.path, 'oversized.bin'));
+        await input.writeAsBytes(List<int>.filled(17, 1));
+        final path = p.join(tempDir.path, 'oversized.zip');
+        final storage = BackupStorage(streamEntryLimitBytes: 16);
+
+        await expectLater(
+          storage.writeStagedBackupAtomic(
+            targetPath: path,
+            entries: <String, File>{'large.bin': input},
+          ),
+          throwsA(isA<Exception>()),
+        );
+        expect(await File(path).exists(), isFalse);
+      },
+    );
   });
 
   test(
@@ -259,7 +325,7 @@ void main() {
       if (!committedDuringSnapshot) {
         await _seedBook(second, url: 'book://during', name: 'during');
       }
-      final entries = BackupStorage.extractZip(await File(path).readAsBytes());
+      final entries = extractTestEntries(await File(path).readAsBytes());
       final books = utf8
           .decode(entries['database/books.ndjson']!)
           .trim()
@@ -286,9 +352,7 @@ void main() {
         database: sourceDb,
         settings: sourceSettings,
       ).backup(backupPath);
-      final entries = BackupStorage.extractZip(
-        await File(backupPath).readAsBytes(),
-      );
+      final entries = extractTestEntries(await File(backupPath).readAsBytes());
       final text = utf8.decode(entries['database/read_records.ndjson']!);
       expect(text, contains('"9223372036854775807"'));
       expect(text, contains('"-9223372036854775808"'));
@@ -364,7 +428,7 @@ void main() {
       'secure keys and secret payload never enter archive entries',
       () async {
         const secret = 'webdav-secret-never-backup';
-        final entries = BackupStorage.extractZip(
+        final entries = extractTestEntries(
           await File(backupPath).readAsBytes(),
         );
         for (final entry in entries.entries) {
@@ -390,8 +454,13 @@ void main() {
         },
       );
 
+      final input = File(p.join(tempDir.path, 'windows-input.bin'));
+      await input.writeAsBytes(<int>[1, 2, 3]);
       await expectLater(
-        storage.writeBackupAtomic(targetPath: path, zipBytes: <int>[1, 2, 3]),
+        storage.writeStagedBackupAtomic(
+          targetPath: path,
+          entries: <String, File>{'payload.bin': input},
+        ),
         throwsA(isA<FileSystemException>()),
       );
       expect(await File(path).readAsBytes(), <int>[9, 9, 9]);
@@ -457,9 +526,9 @@ Future<void> _addArchiveEntry(
   String name,
   List<int> content,
 ) async {
-  final archive = ZipDecoder().decodeBytes(await File(path).readAsBytes());
+  final archive = decodeTestArchive(await File(path).readAsBytes());
   archive.addFile(ArchiveFile(name, content.length, content));
-  await File(path).writeAsBytes(_encodeStored(archive));
+  await File(path).writeAsBytes(encodeStoredTestArchive(archive));
 }
 
 Future<void> _rewriteEntry(
@@ -468,7 +537,7 @@ Future<void> _rewriteEntry(
   List<int> Function(List<int>) transform, {
   bool updateManifest = true,
 }) async {
-  final archive = ZipDecoder().decodeBytes(await File(path).readAsBytes());
+  final archive = decodeTestArchive(await File(path).readAsBytes());
   final file = archive.firstWhere((entry) => entry.name == entryName);
   final changed = transform(file.content as List<int>);
   archive.removeFile(file);
@@ -483,20 +552,24 @@ Future<void> _rewriteEntry(
     final files = manifest['files'] as Map<String, dynamic>;
     files[entryName] = <String, dynamic>{
       'size': changed.length,
-      'sha256': BackupStorage.sha256OfBytes(changed),
+      'sha256': testSha256(changed),
     };
     final encoded = utf8.encode(jsonEncode(manifest));
     archive.removeFile(manifestFile);
     archive.addFile(ArchiveFile('manifest.json', encoded.length, encoded));
   }
-  await File(path).writeAsBytes(_encodeStored(archive));
+  await File(path).writeAsBytes(encodeStoredTestArchive(archive));
 }
 
-List<int> _encodeStored(Archive archive) {
-  for (final file in archive) {
-    file.compress = false;
+void _writeUint16Le(List<int> bytes, int offset, int value) {
+  bytes[offset] = value & 0xff;
+  bytes[offset + 1] = (value >> 8) & 0xff;
+}
+
+void _writeUint32Le(List<int> bytes, int offset, int value) {
+  for (var index = 0; index < 4; index++) {
+    bytes[offset + index] = (value >> (index * 8)) & 0xff;
   }
-  return ZipEncoder().encode(archive, level: 0)!;
 }
 
 class _ReloadTrackingSettingsStore extends FakeSettingsStore {
