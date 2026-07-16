@@ -16,13 +16,90 @@ String normalizeLegacyCharset(String? value) {
 
 String decodeLegacyCharset(List<int> bytes, String? charset) {
   return switch (normalizeLegacyCharset(charset)) {
-    'utf-8' => utf8.decode(bytes),
+    'utf-8' => utf8.decode(bytes, allowMalformed: true),
     'iso-8859-1' => latin1.decode(bytes),
-    'gbk' => gbk.decode(bytes),
+    'gbk' => const GbkDecoder(allowInvalid: true).convert(bytes),
     'gb18030' => _decodeGb18030(bytes),
-    'big5' => big5.decode(bytes),
+    'big5' => const Big5Decoder(allowInvalid: true).convert(bytes),
     _ => throw StateError('unreachable charset'),
   };
+}
+
+/// Detects the response charset when neither AnalyzeUrl nor Content-Type
+/// specifies one. Android uses ICU CharsetDetector after checking HTML meta.
+/// This pure-Dart equivalent is limited to the E5-supported charset set.
+String detectLegacyCharset(List<int> bytes) {
+  if (bytes.length >= 3 &&
+      bytes[0] == 0xEF &&
+      bytes[1] == 0xBB &&
+      bytes[2] == 0xBF) {
+    return 'utf-8';
+  }
+  final asciiView = latin1.decode(bytes, allowInvalid: true);
+  final meta = RegExp(
+    r'''<meta[^>]+(?:charset\s*=\s*["']?\s*([^\s"'/>;]+)|content\s*=\s*["'][^"']*charset\s*=\s*([^\s"'/>;]+))''',
+    caseSensitive: false,
+  ).firstMatch(asciiView);
+  final declared = meta?.group(1) ?? meta?.group(2);
+  if (declared != null) {
+    try {
+      return normalizeLegacyCharset(declared);
+    } on FormatException {
+      // Match Android: an unusable meta declaration falls through to ICU.
+    }
+  }
+  try {
+    utf8.decode(bytes);
+    return 'utf-8';
+  } on FormatException {
+    // Continue with the legacy East Asian candidates.
+  }
+  if (_containsGb18030FourByteSequence(bytes)) return 'gb18030';
+  final candidates = <String, String>{
+    'gbk': const GbkDecoder(allowInvalid: true).convert(bytes),
+    'big5': const Big5Decoder(allowInvalid: true).convert(bytes),
+  };
+  return candidates.entries.reduce((best, candidate) {
+    final bestScore = _decodedTextScore(best.value);
+    final candidateScore = _decodedTextScore(candidate.value);
+    return candidateScore > bestScore ? candidate : best;
+  }).key;
+}
+
+bool _containsGb18030FourByteSequence(List<int> bytes) {
+  for (var index = 0; index + 3 < bytes.length; index++) {
+    if (bytes[index] >= 0x81 &&
+        bytes[index] <= 0xFE &&
+        bytes[index + 1] >= 0x30 &&
+        bytes[index + 1] <= 0x39 &&
+        bytes[index + 2] >= 0x81 &&
+        bytes[index + 2] <= 0xFE &&
+        bytes[index + 3] >= 0x30 &&
+        bytes[index + 3] <= 0x39) {
+      return true;
+    }
+  }
+  return false;
+}
+
+int _decodedTextScore(String value) {
+  const frequentHan =
+      '的一是不了人我在有他这为之大来以个中上们到说国和地也子时道出而要于就下得可你年生自会那后能对着事其里所去行过家十用发天如然作方成者多日都三小军二无同么经法当起与好看学进种将还分此心前面又定见只主没公从知全工己使情明性长现最间新加话几保开但重被文網頁章書源資料請求繁體網路與為個來會說時後裡這';
+  var score = 0;
+  for (final rune in value.runes) {
+    if (rune == 0xFFFD) {
+      score -= 100;
+    } else if (rune < 0x20 && rune != 0x09 && rune != 0x0A && rune != 0x0D) {
+      score -= 20;
+    } else if (rune >= 0x4E00 && rune <= 0x9FFF) {
+      score += 2;
+      if (frequentHan.contains(String.fromCharCode(rune))) score += 4;
+    } else if ((rune >= 0x3040 && rune <= 0x30FF) ||
+        (rune >= 0xAC00 && rune <= 0xD7AF)) {
+      score -= 3;
+    }
+  }
+  return score;
 }
 
 List<int> encodeLegacyCharset(String value, String? charset) {
@@ -47,27 +124,42 @@ String _decodeGb18030(List<int> bytes) {
       continue;
     }
     if (first < 0x81 || first > 0xFE || index + 1 >= bytes.length) {
-      throw FormatException('Invalid GB18030 sequence at byte $index');
+      output.writeCharCode(0xFFFD);
+      index++;
+      continue;
     }
     final second = bytes[index + 1];
     if (second >= 0x30 && second <= 0x39) {
       if (index + 3 >= bytes.length) {
-        throw FormatException('Truncated GB18030 sequence at byte $index');
+        output.writeCharCode(0xFFFD);
+        index++;
+        continue;
       }
       final third = bytes[index + 2];
       final fourth = bytes[index + 3];
       if (third < 0x81 || third > 0xFE || fourth < 0x30 || fourth > 0x39) {
-        throw FormatException('Invalid GB18030 sequence at byte $index');
+        output.writeCharCode(0xFFFD);
+        index++;
+        continue;
       }
       final pointer =
           (((first - 0x81) * 10 + second - 0x30) * 126 + third - 0x81) * 10 +
           fourth -
           0x30;
-      output.writeCharCode(_pointerToRune(pointer));
-      index += 4;
+      try {
+        output.writeCharCode(_pointerToRune(pointer));
+        index += 4;
+      } on FormatException {
+        output.writeCharCode(0xFFFD);
+        index++;
+      }
       continue;
     }
-    output.write(gbk.decode(bytes.sublist(index, index + 2)));
+    output.write(
+      const GbkDecoder(
+        allowInvalid: true,
+      ).convert(bytes.sublist(index, index + 2)),
+    );
     index += 2;
   }
   return output.toString();

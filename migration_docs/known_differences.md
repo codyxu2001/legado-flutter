@@ -876,16 +876,16 @@ D01 Cronet、D02 Firebase 桌面、D03 QS 磁贴、D04 S Pen、D05 电池白名�
 - 状态：已确认（E4-fix 实现）
 
 ### [D112] E5 host I/O 异步、Android 同步脚本语义兼容
-- 差异点：Android `JsExtensions` 的 E5 方法为同步签名并在内部 `runBlocking`；Dart/Dio host I/O 必须异步。Flutter 执行层对已注册 E5 调用做字符串、注释、模板和正则字面量感知的词法转换，在 async IIFE 中等待真实 host 结果，不改变书源脚本的同步调用写法。
+- 差异点：Android `JsExtensions` 的 E5 方法为同步签名并在内部 `runBlocking`；Dart/Dio host I/O 必须异步。Flutter 执行层使用固定版本 Acorn 解析 ESTree、Astring 生成代码，并按作用域传播 async/await；只对已注册 E5 调用做结构化转换，不再依赖词法或正则近似扫描。无法证明语义安全的方法引用在执行前返回 `unsupportedSyntax`。
 - 影响平台：五平台
-- 影响：`java.connect(...).body()`、`java.ajaxAll(...).map(...)`、`java.ajax(...)` 和 `java.getCookie(...)` 可按 Android/Rhino 写法直接执行；显式 Promise 链和已有 `await` 仍保持原语义。
+- 影响：`java.connect(...).body()`、`java.ajaxAll(...).map(...)`、嵌套调用、普通/箭头函数、模板表达式、静态别名/计算属性及短路、三元、try/catch 可按 Android/Rhino 写法执行；显式 Promise 链和已有 `await` 保持原语义。
 - 降级/替代方案：未注册的 E6/E7 方法仍明确失败，不提供占位值或假同步结果。
-- 状态：同步兼容问题已关闭（默认书源同形片段已在真实 QuickJS + 本地 HTTP server 执行）。
+- 状态：同步兼容问题已关闭（复杂脚本矩阵和默认书源原始调用形态已在真实 QuickJS + 本地 HTTP server 执行）。
 
 ### [D113] ajax/connect 使用 AnalyzeUrl + dio，非 OkHttp AnalyzeUrl.getStrResponse（E5）
 - 差异点：Android `ajax`/`connect` 通过 `AnalyzeUrl.getStrResponseAwait`（OkHttp）执行。E5 使用 D6 `AnalyzeUrl.parseAsync()` + 真实 QuickJS evaluator 解析 URL 规则，再由共享 D1 `dio.fetch()` 执行。行为对齐但不完全相同：OkHttp 与 dio 在连接池、重试、拦截器链上存在差异。
 - 影响平台：五平台
-- 影响：JS URL、option.js 和 bodyJs 已真实执行；代理和任意非 UTF-8 编码仍受各自差异项约束。
+- 影响：JS URL、option.js 和 bodyJs 已真实执行；UTF-8、ISO-8859-1、GBK、GB18030、Big5 已覆盖，其他 JVM charset 仍受 D61 约束。
 - 降级/替代方案：无 JS stub 降级。
 - 状态：JS 执行差异已关闭；保留 dio/OkHttp 底层差异。
 
@@ -911,7 +911,7 @@ D01 Cronet、D02 Firebase 桌面、D03 QS 磁贴、D04 S Pen、D05 电池白名�
 - 状态：已确认（E5 实现）
 
 ### [D117] ajaxAll/ajaxTestAll 使用有界 worker（E5）
-- 差异点：Android `mapAsync(AppConfig.threadCount)` 使用有界 worker；E5 使用保持输入顺序的有界 worker（默认 32）并复用 `ConcurrentRateLimiter`，`skipRateLimit` 仅跳过频率限制。
+- 差异点：Android `mapAsync(AppConfig.threadCount)` 使用有界 worker；E5 使用保持输入顺序的有界 worker（默认 32）并复用 `ConcurrentRateLimiter`，`skipRateLimit` 仅跳过频率限制。`ajaxAll` 首个网络异常向上传播并取消剩余请求；只有 `ajaxTestAll` 将逐项错误包装为 `StrResponse`。
 - 影响平台：五平台
 - 影响：无已知无界并发风险。
 - 降级/替代方案：无。

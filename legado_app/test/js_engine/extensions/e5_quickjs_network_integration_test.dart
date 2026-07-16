@@ -42,6 +42,8 @@ class LocalServer {
         request.response
           ..statusCode = HttpStatus.found
           ..headers.set(HttpHeaders.locationHeader, '/echo?redirected=1');
+      } else if (request.uri.path == '/next-url') {
+        request.response.write('$base/echo?nested=ok');
       } else if (request.uri.path == '/latin1') {
         request.response
           ..headers.contentType = ContentType(
@@ -50,13 +52,34 @@ class LocalServer {
             charset: 'iso-8859-1',
           )
           ..add(latin1.encode('café'));
-      } else if (request.uri.path.startsWith('/charset/')) {
+      } else if (request.uri.path.startsWith('/charset/') ||
+          request.uri.path.startsWith('/charset-auto/')) {
         final name = request.uri.pathSegments.last;
         final fixtures = <String, List<int>>{
           'utf-8': const [228, 184, 173, 230, 150, 135],
           'gbk': const [214, 208, 206, 196],
           'gb18030': const [149, 50, 130, 54],
           'big5': const [164, 164, 164, 229],
+        };
+        if (request.uri.path.startsWith('/charset/')) {
+          request.response.headers.set(
+            'Content-Type',
+            'text/plain; charset=$name',
+          );
+        } else {
+          request.response.headers.set(
+            'Content-Type',
+            'application/octet-stream',
+          );
+        }
+        request.response.add(fixtures[name]!);
+      } else if (request.uri.path.startsWith('/malformed/')) {
+        final name = request.uri.pathSegments.last;
+        final fixtures = <String, List<int>>{
+          'utf-8': const [0xE4, 0xB8],
+          'gbk': const [0x81],
+          'gb18030': const [0x81, 0x30, 0x81],
+          'big5': const [0x81],
         };
         request.response
           ..headers.set('Content-Type', 'text/plain; charset=$name')
@@ -121,13 +144,17 @@ class CancellationRecorder extends Interceptor {
 
 class PendingBridge implements ScriptHostBridge {
   final started = Completer<void>();
+  int cancelled = 0;
 
   @override
   Set<String> get methodNames => const {'wait'};
   @override
   Set<String> get asyncMethodNames => const {'wait'};
   @override
-  void cancelAsyncInvocations(String reason) {}
+  void cancelAsyncInvocations(String reason) {
+    cancelled++;
+  }
+
   @override
   Object? invokeForJs(String method, List<Object?> args) =>
       throw UnsupportedError('async only');
@@ -308,7 +335,7 @@ void main() {
       );
       final partialValues = jsonDecode(partial as String) as List<dynamic>;
       expect(partialValues[0], [200, isA<int>(), true]);
-      expect(partialValues[1], [200, -4, false]);
+      expect(partialValues[1], [200, -4, true]);
       expect(partialValues[2], [200, isA<int>(), true]);
     });
 
@@ -359,6 +386,124 @@ void main() {
       },
     );
 
+    test(
+      'AST compatibility preserves complex Android script semantics',
+      () async {
+        expect(
+          await rule.evalJS(
+            'JSON.parse(java.ajax(java.ajax("${server.base}/next-url")))'
+            '.query.nested',
+          ),
+          'ok',
+        );
+        expect(
+          await rule.evalJS(
+            'function f(){ return java.ajax("${server.base}/echo?fn=ok"); }'
+            'JSON.parse(f()).query.fn',
+          ),
+          'ok',
+        );
+        expect(
+          await rule.evalJS(
+            '["one","two"].map(x => java.ajax('
+            '"${server.base}/echo?arrow=" + x))'
+            '.map(x => JSON.parse(x).query.arrow).join(",")',
+          ),
+          'one,two',
+        );
+        expect(
+          await rule.evalJS(
+            r'`${JSON.parse(java.ajax("' +
+                server.base +
+                r'/echo?template=ok")).query.template}!`',
+          ),
+          'ok!',
+        );
+        expect(
+          await rule.evalJS(
+            'const f = java.ajax; JSON.parse(f('
+            '"${server.base}/echo?alias=ok")).query.alias',
+          ),
+          'ok',
+        );
+        expect(
+          await rule.evalJS(
+            'JSON.parse(java["ajax"]('
+            '"${server.base}/echo?computed=ok")).query.computed',
+          ),
+          'ok',
+        );
+        expect(
+          await rule.evalJS(
+            'JSON.stringify([false && java.ajax("${server.base}/echo?bad=1"),'
+            'true || java.ajax("${server.base}/echo?bad=2"),'
+            'true ? JSON.parse(java.ajax("${server.base}/echo?ternary=ok"))'
+            '.query.ternary : "bad"])',
+          ),
+          '[false,true,"ok"]',
+        );
+        expect(
+          await rule.evalJS(
+            'try { java.get("http://127.0.0.1:1/fail", {}); "bad"; } '
+            'catch (e) { "caught"; }',
+          ),
+          'caught',
+        );
+        expect(
+          await rule.evalJS(
+            'const id = x => x\nid\n(java.ajax('
+            '"${server.base}/echo?asi=ok"))',
+          ),
+          contains('"asi":"ok"'),
+        );
+        expect(
+          await rule.evalJS(
+            '(async () => await java.ajax('
+            '"${server.base}/echo?await=ok"))()',
+          ),
+          contains('"await":"ok"'),
+        );
+        expect(
+          await rule.evalJS(
+            'java.ajax("${server.base}/echo?then=ok")'
+            '.then(x => JSON.parse(x).query.then)',
+          ),
+          'ok',
+        );
+        final order = await rule.evalJS(
+          'JSON.stringify(['
+          'JSON.parse(java.ajax("${server.base}/delay?ms=30&order=first"))'
+          '.query.order,'
+          'JSON.parse(java.ajax("${server.base}/delay?ms=1&order=second"))'
+          '.query.order])',
+        );
+        expect(order, '["first","second"]');
+        await expectLater(
+          rule.evalJS('const callbacks = [java.ajax]; callbacks.length'),
+          throwsA(
+            isA<AnalyzeRuleException>().having(
+              (error) => error.message,
+              'message',
+              contains('unsupportedSyntax'),
+            ),
+          ),
+        );
+        await expectLater(
+          rule.evalJS(
+            'const f = java.ajax; function shadow(f) { return f(1); } '
+            'shadow(x => x)',
+          ),
+          throwsA(
+            isA<AnalyzeRuleException>().having(
+              (error) => error.message,
+              'message',
+              contains('unsupportedSyntax'),
+            ),
+          ),
+        );
+      },
+    );
+
     test('UTF-8 Latin1 GBK GB18030 and Big5 decode without fallback', () async {
       expect(
         await rule.evalJS('java.ajax("${server.base}/charset/utf-8")'),
@@ -383,6 +528,58 @@ void main() {
       );
       expect(unknown, contains('charset decoding failed'));
     });
+
+    test('StrResponse methods match Android safe wrappers', () async {
+      final response = await rule.evalJS(
+        'var r = java.connect("${server.base}/status?code=503");'
+        'JSON.stringify(['
+        'r.body(), r.code(), r.message(), r.isSuccessful(), r.errorBody(),'
+        'r.headers().get("content-type"),'
+        'r.headers().values("content-type").length,'
+        'r.headers().names().has("content-type"),'
+        'r.headers().toMultimap()["content-type"].length,'
+        'r.raw().code, r.raw.code])',
+      );
+      final values = jsonDecode(response as String) as List<dynamic>;
+      expect(values[0], 'status-body');
+      expect(values[1], 503);
+      expect(values[3], isFalse);
+      expect(values[4], isNull);
+      expect(values.sublist(6), [1, true, 1, 503, 503]);
+
+      final failed = await rule.evalJS(
+        'var r = java.connect("http://127.0.0.1:1/fail");'
+        'JSON.stringify([r.code(), r.isSuccessful(), r.errorBody(),'
+        'r.raw().code, r.body().length > 0])',
+      );
+      expect(jsonDecode(failed as String), [200, true, null, 200, true]);
+    });
+
+    test(
+      'headerless detection and malformed bytes follow Android semantics',
+      () async {
+        for (final entry in const <String, String>{
+          'utf-8': '中文',
+          'gbk': '中文',
+          'gb18030': '𠀀',
+          'big5': '中文',
+        }.entries) {
+          expect(
+            await rule.evalJS(
+              'java.ajax("${server.base}/charset-auto/${entry.key}")',
+            ),
+            entry.value,
+            reason: entry.key,
+          );
+        }
+        for (final name in const ['utf-8', 'gbk', 'gb18030', 'big5']) {
+          final value = await rule.evalJS(
+            'java.ajax("${server.base}/malformed/$name")',
+          );
+          expect(value, contains('�'), reason: name);
+        }
+      },
+    );
 
     test('structured POST bodies use JSON and strings remain raw', () async {
       Future<Map<String, dynamic>> post(
@@ -440,6 +637,27 @@ void main() {
         final evaluation = rule.evalJS(
           'java.ajaxAll(${jsonEncode(slowUrls)}).map(r => r.body())',
         );
+        final queuedRule = AnalyzeRule(
+          AnalyzeRuleContext(
+            source: const SimpleAnalyzeRuleSource(
+              bookSourceUrl: 'http://queued.invalid',
+              bookSourceName: 'E5 queued',
+            ),
+            baseUrl: server.base,
+            scriptEngine: engine,
+            networkClient: dio,
+            cookieStore: cookies,
+          ),
+        );
+        Object? queuedError;
+        final queuedSettled = queuedRule
+            .evalJS('java.ajax("${server.base}/delay?ms=2000&queued=1")')
+            .then<void>(
+              (_) => fail('queued evaluation unexpectedly succeeded'),
+              onError: (Object error) {
+                queuedError = error;
+              },
+            );
         final waitUntil = DateTime.now().add(const Duration(seconds: 2));
         while (server.active == 0 && DateTime.now().isBefore(waitUntil)) {
           await Future<void>.delayed(const Duration(milliseconds: 5));
@@ -458,8 +676,15 @@ void main() {
         stopwatch.stop();
         expect(stopwatch.elapsed, lessThan(const Duration(seconds: 1)));
         await settled;
+        await queuedSettled;
+        expect(queuedError, isA<AnalyzeRuleException>());
         expect(evaluationError, isA<AnalyzeRuleException>());
         expect(cancellationRecorder.cancelled, greaterThanOrEqualTo(2));
+        final drainedUntil = DateTime.now().add(const Duration(seconds: 3));
+        while (server.active != 0 && DateTime.now().isBefore(drainedUntil)) {
+          await Future<void>.delayed(const Duration(milliseconds: 5));
+        }
+        expect(server.active, 0);
       },
     );
 
@@ -513,6 +738,30 @@ void main() {
         expect(result.isFailure, isTrue);
         expect(result.error!.message, contains('runtimeUnavailable'));
       }
+    });
+
+    test('dispose cancels running and rejects queued evaluation', () async {
+      final engine = const ScriptEngineFactory().create();
+      final runningBridge = PendingBridge();
+      final queuedBridge = PendingBridge();
+      final running = engine.eval('java.wait()', hostBridge: runningBridge);
+      await runningBridge.started.future.timeout(const Duration(seconds: 2));
+      final queued = engine.eval('java.wait()', hostBridge: queuedBridge);
+
+      await engine.dispose().timeout(const Duration(seconds: 1));
+      final results = await Future.wait([running, queued]);
+      expect(results, everyElement(isA<ScriptResult>()));
+      expect(
+        results,
+        everyElement(predicate<ScriptResult>((r) => r.isFailure)),
+      );
+      expect(
+        results.map((result) => result.error?.code),
+        everyElement(ScriptErrorCode.runtimeUnavailable),
+      );
+      expect(runningBridge.cancelled, 1);
+      expect(queuedBridge.started.isCompleted, isFalse);
+      expect(queuedBridge.cancelled, 0);
     });
 
     test('timeout clears pending request before dispose', () async {

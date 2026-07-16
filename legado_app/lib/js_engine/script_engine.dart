@@ -119,6 +119,7 @@ class ScriptEngineException implements Exception {
 /// ScriptEngine 错误码。
 enum ScriptErrorCode {
   syntax,
+  unsupportedSyntax,
   runtime,
   runtimeUnavailable,
   timeout,

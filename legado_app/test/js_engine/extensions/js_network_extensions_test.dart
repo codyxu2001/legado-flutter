@@ -461,17 +461,15 @@ void main() {
       expect(results.length, 2);
     });
 
-    test('ajaxAll partial failure does not affect other requests', () async {
-      final results = await extensions.ajaxAll([
-        '${testServer.base}/get?n=1',
-        'http://127.0.0.1:1/nonexistent', // Will fail
-        '${testServer.base}/get?n=3',
-      ]);
-
-      expect(results.length, 3);
-      expect(results[0]['code'], 200);
-      expect(results[1]['code'], 200); // Android error StrResponse
-      expect(results[2]['code'], 200);
+    test('ajaxAll propagates a request failure', () async {
+      await expectLater(
+        extensions.ajaxAll([
+          '${testServer.base}/slow?ms=1000&n=1',
+          'http://127.0.0.1:1/nonexistent',
+          '${testServer.base}/slow?ms=1000&n=3',
+        ]),
+        throwsA(isA<JsExtensionError>()),
+      );
     });
 
     test('connect returns StrResponse with url, body, code', () async {

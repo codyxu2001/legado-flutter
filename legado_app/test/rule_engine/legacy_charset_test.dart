@@ -12,6 +12,24 @@ void main() {
     expect(() => decodeLegacyCharset([65], 'x-unknown'), throwsFormatException);
   });
 
+  test('charset detection uses fixed external byte fixtures', () {
+    expect(detectLegacyCharset(utf8Bytes), 'utf-8');
+    expect(detectLegacyCharset([214, 208, 206, 196]), 'gbk');
+    expect(detectLegacyCharset([149, 50, 130, 54]), 'gb18030');
+    expect(detectLegacyCharset([164, 164, 164, 229]), 'big5');
+    expect(
+      detectLegacyCharset('<meta charset=big5>'.codeUnits + [164, 164]),
+      'big5',
+    );
+  });
+
+  test('malformed input uses the Unicode replacement character', () {
+    expect(decodeLegacyCharset([0xE4, 0xB8], 'utf-8'), '�');
+    expect(decodeLegacyCharset([0x81], 'gbk'), '�');
+    expect(decodeLegacyCharset([0x81, 0x30, 0x81], 'gb18030'), '�0�');
+    expect(decodeLegacyCharset([0x81], 'big5'), '�');
+  });
+
   test('legacy request charsets percent-encode with exact bytes', () {
     expect(
       AnalyzeUrl('http://example.test/?q=中文,{"charset":"gbk"}').parse().url,

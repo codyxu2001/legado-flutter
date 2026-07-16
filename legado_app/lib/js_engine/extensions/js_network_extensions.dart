@@ -218,23 +218,22 @@ class JsNetworkExtensions implements ScriptHostBridge {
   /// 对齐 Android `JsExtensions.ajaxAll`：
   /// 1. 并发执行所有 URL
   /// 2. 返回 StrResponse 数组
-  /// 3. 部分失败不影响其他请求
+  /// 3. 任一请求失败时传播异常并取消同批剩余请求
   Future<List<Map<String, Object?>>> ajaxAll(
     List<String> urlList, [
     bool skipRateLimit = false,
   ]) async {
-    return _mapConcurrentOrdered(urlList, (url) async {
-      try {
-        return await _executeAnalyzeUrl(
-          url,
-          null,
-          skipRateLimit: skipRateLimit,
-        );
-      } catch (error) {
-        if (_isLifecycleCancellation(error)) rethrow;
-        return _errorStrResponse(url, error);
-      }
-    });
+    final cancellationGroup = _RequestCancellationGroup();
+    return _mapConcurrentOrdered(
+      urlList,
+      (url) => _executeAnalyzeUrl(
+        url,
+        null,
+        skipRateLimit: skipRateLimit,
+        cancellationGroup: cancellationGroup,
+      ),
+      cancelOnError: cancellationGroup,
+    );
   }
 
   Future<Object?> _invokeAjaxAll(List<Object?> args) async {
@@ -498,6 +497,7 @@ class JsNetworkExtensions implements ScriptHostBridge {
     int? callTimeoutMs, {
     String? headerJson,
     bool skipRateLimit = false,
+    _RequestCancellationGroup? cancellationGroup,
   }) async {
     final sourceHeaders = _context.source?.headerMap;
     final explicitHeaders = _parseHeaderJson(headerJson);
@@ -519,6 +519,7 @@ class JsNetworkExtensions implements ScriptHostBridge {
       final headers = <String, Object?>{...result.headerMap};
       final data = result.encodedForm ?? result.body;
       final cancelToken = _newCancelToken('ajax/connect');
+      cancellationGroup?.add(cancelToken);
       if (result.encodedForm != null && !_hasContentType(headers)) {
         headers['Content-Type'] = 'application/x-www-form-urlencoded';
       } else if (result.body != null &&
@@ -579,6 +580,7 @@ class JsNetworkExtensions implements ScriptHostBridge {
       } on DioException catch (error) {
         throw _classifyDioException(error, 'ajax/connect');
       } finally {
+        cancellationGroup?.remove(cancelToken);
         _activeCancelTokens.remove(cancelToken);
       }
     }
@@ -681,7 +683,9 @@ class JsNetworkExtensions implements ScriptHostBridge {
       ...raw,
       'raw': raw,
       'body': body,
-      'errorBody': isSuccessful ? null : body,
+      // Android newCallStrResponse(raw, raw.body.text()) uses the body
+      // constructor for every HTTP status. errorBody therefore stays null.
+      'errorBody': null,
       'callTime': callTime,
     };
   }
@@ -718,11 +722,7 @@ class JsNetworkExtensions implements ScriptHostBridge {
       if (charset != null && charset.trim().isNotEmpty) {
         return decodeLegacyCharset(bytes, charset);
       }
-      try {
-        return utf8.decode(bytes);
-      } on FormatException {
-        return decodeLegacyCharset(bytes, 'gbk');
-      }
+      return decodeLegacyCharset(bytes, detectLegacyCharset(bytes));
     } on FormatException catch (error) {
       throw JsExtensionError(
         JsExtensionErrorKind.conversionError,
@@ -770,16 +770,26 @@ class JsNetworkExtensions implements ScriptHostBridge {
 
   Future<List<Map<String, Object?>>> _mapConcurrentOrdered(
     List<String> values,
-    Future<Map<String, Object?>> Function(String value) action,
-  ) async {
+    Future<Map<String, Object?>> Function(String value) action, {
+    _RequestCancellationGroup? cancelOnError,
+  }) async {
     if (values.isEmpty) return <Map<String, Object?>>[];
     final results = List<Map<String, Object?>?>.filled(values.length, null);
+    Object? firstError;
+    StackTrace? firstStackTrace;
     var next = 0;
     Future<void> worker() async {
-      while (true) {
+      while (cancelOnError?.isCancelled != true) {
         final index = next++;
         if (index >= values.length) return;
-        results[index] = await action(values[index]);
+        try {
+          results[index] = await action(values[index]);
+        } catch (error, stackTrace) {
+          firstError ??= error;
+          firstStackTrace ??= stackTrace;
+          cancelOnError?.cancel('ajaxAll cancelled after a request failed');
+          return;
+        }
       }
     }
 
@@ -787,18 +797,29 @@ class JsNetworkExtensions implements ScriptHostBridge {
         ? values.length
         : _maxConcurrency;
     await Future.wait(List<Future<void>>.generate(workers, (_) => worker()));
+    if (firstError case final error?) {
+      Error.throwWithStackTrace(error, firstStackTrace!);
+    }
     return results.cast<Map<String, Object?>>();
   }
 
-  Map<String, Object?> _errorStrResponse(String url, Object error) => {
-    'url': url,
-    'body': _sanitizedFailure(error),
-    'code': 200,
-    'message': 'OK',
-    'headers': <String, List<String>>{},
-    'callTime': _errorCallTime(error),
-    'isSuccessful': false,
-  };
+  Map<String, Object?> _errorStrResponse(String url, Object error) {
+    final headers = <String, List<String>>{};
+    final raw = <String, Object?>{
+      'url': url,
+      'code': 200,
+      'message': 'OK',
+      'headers': headers,
+      'isSuccessful': true,
+    };
+    return <String, Object?>{
+      ...raw,
+      'raw': raw,
+      'body': _sanitizedFailure(error),
+      'errorBody': null,
+      'callTime': _errorCallTime(error),
+    };
+  }
 
   int _errorCallTime(Object error) {
     final cause = error is JsExtensionError ? error.cause : error;
@@ -996,5 +1017,31 @@ class JsNetworkExtensions implements ScriptHostBridge {
       methodName: method,
       cause: e,
     );
+  }
+}
+
+final class _RequestCancellationGroup {
+  final Set<CancelToken> _tokens = <CancelToken>{};
+  String? _reason;
+
+  bool get isCancelled => _reason != null;
+
+  void add(CancelToken token) {
+    final reason = _reason;
+    if (reason != null) {
+      token.cancel(reason);
+      return;
+    }
+    _tokens.add(token);
+  }
+
+  void remove(CancelToken token) => _tokens.remove(token);
+
+  void cancel(String reason) {
+    _reason ??= reason;
+    for (final token in _tokens.toList()) {
+      if (!token.isCancelled) token.cancel(reason);
+    }
+    _tokens.clear();
   }
 }

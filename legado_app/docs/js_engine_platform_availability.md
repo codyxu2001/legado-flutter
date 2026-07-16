@@ -170,7 +170,7 @@ E4 实现了 4 个 core methods，不依赖 flutter_js runtime，纯 Dart 实现
 
 ## E5 JsExtensions 网络与 Cookie 方法
 
-E5 实现了 8 个网络与 Cookie 方法。Dart host 调用保持异步并由 `ScriptHostBridge.asyncMethodNames` 管理；执行层对 Android/Rhino 风格的同步 E5 调用做词法兼容转换，因此书源脚本可直接使用 `java.connect(...).body()`、`java.ajaxAll(...).map(...)`、`java.ajax(...)` 和 `java.getCookie(...)`，无需改写为 `await`。
+E5 实现了 8 个网络与 Cookie 方法。Dart host 调用保持异步并由 `ScriptHostBridge.asyncMethodNames` 管理；执行层使用固定版本 Acorn/Astring 做 ESTree 结构化转换和 async 传播，因此书源脚本可直接使用 `java.connect(...).body()`、`java.ajaxAll(...).map(...)`、`java.ajax(...)` 和 `java.getCookie(...)`，无需改写为 `await`。
 
 ### 实现文件
 - `lib/js_engine/extensions/js_network_extensions.dart`：JsNetworkExtensions 类
@@ -198,10 +198,10 @@ E5 实现了 8 个网络与 Cookie 方法。Dart host 调用保持异步并由 `
 
 ### QuickJS bridge
 - `ScriptHostBridge` 提供 async invoke 与 per-evaluation cancel lifecycle
-- `FlutterJsScriptEngine` 以 Promise 承载 host I/O，并通过 E5 词法转换保持 Android 同步脚本语义和最后表达式结果
+- `FlutterJsScriptEngine` 以 Promise 承载 host I/O，并通过 Acorn/Astring ESTree 转换保持 Android 同步脚本语义、作用域和最后表达式结果；无法安全转换的语法在执行前返回 `unsupportedSyntax`
 - StrResponse/Connection.Response 在 JS 侧提供 `body()`/`code()`/`headers()` 等可调用兼容接口
-- timeout、runtime dispose 和 channel 注销均 reject pending Promise 并取消对应 Dio `CancelToken`
-- Linux 实测：真实 QuickJS runtime 加载成功；默认书源同形同步脚本、五种 charset、结构化 POST 和真实慢请求取消均通过
+- evaluation 入队和实际启动均检查生命周期；timeout、runtime dispose 和 channel 注销均 reject 已运行及排队任务，并取消同批全部 Dio `CancelToken`
+- Linux 实测：真实 QuickJS runtime 加载成功；复杂 Android 同步脚本矩阵、默认书源原始调用形态、五种 charset 固定字节/自动检测、结构化 POST 和真实慢请求/排队任务取消均通过
 - Android/iOS/macOS/Windows runtime 状态仍为 pending，未用 Linux 结果替代目标平台实测
 
 ### 错误模型
@@ -214,22 +214,22 @@ E5 实现了 8 个网络与 Cookie 方法。Dart host 调用保持异步并由 `
 
 ### 测试覆盖
 - 本地 `dart:io HttpServer` 测试服务器
-- 30 个测试用例：GET/POST/HEAD/redirect/query/form/JSON body/自定义 header/timeout/非 2xx/connection failure/Cookie 写入/Cookie 回传/按 URL 获取 Cookie/ajaxAll 多请求/请求顺序/部分失败/QuickJS 真实调用/上下文隔离/敏感信息不泄露/未实现方法失败
+- 聚焦测试覆盖：GET/POST/HEAD/redirect/query/form/JSON body/自定义 header/timeout/非 2xx/connection failure/Cookie；ajaxAll 首错传播/取消与 ajaxTestAll 逐项包装；复杂 AST 同步语义；五种 charset 固定字节、自动检测与非法字节；运行中/排队 evaluation 取消；上下文隔离、脱敏及未实现方法失败
 - 真实 QuickJS 测试执行：`LIBQUICKJSC_TEST_PATH` 设置后 flutter test 通过
-- 全量测试：1346 passed, 1 skipped
+- 全量测试结果以本分支最终验证记录为准；Linux 真实 QuickJS 聚焦测试不得跳过
 
 ### 差异记录
-- D112：host I/O 内部异步，执行层兼容 Android 同步调用语法
+- D112：host I/O 内部异步，执行层以 Acorn/Astring ESTree 转换兼容 Android 同步调用语法
 - D113：ajax/connect 使用 AnalyzeUrl + dio，非 OkHttp
 - D114：get/head/post 使用 dio，非 Jsoup.connect
 - D115：dio ResponseType.plain 自动解析 JSON 问题
 - D116：getCookie 无 CookieStore 时抛 cookieError
-- D117：ajaxAll/ajaxTestAll 已改为有界 worker
+- D117：ajaxAll/ajaxTestAll 使用有界 worker；ajaxAll 首错传播并取消剩余请求
 
 ### 风险记录
 - R43：dio 自动 JSON 解析行为差异
 - R44：已关闭（有界 worker + ConcurrentRateLimiter）
-- R45：已关闭（dispose/timeout/channel cleanup 明确 reject，并通过 CancelToken 取消底层请求）
+- R45：已关闭（dispose/timeout/channel cleanup 明确 reject 运行中与排队任务，并通过 CancelToken 取消底层请求）
 
 ### E6-E7 仍未实现
 - E6：文件/编码/加解密 40+ 方法

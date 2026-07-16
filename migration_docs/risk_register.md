@@ -348,12 +348,12 @@ R2 Cronet（待确认书源依赖度，默认退化 dio）、R6 前台服务/保
 - 描述：原 E5 使用无界 `Future.wait`，大量 URL 可能触发站点限流或本地资源耗尽。
 - 影响：书源调用 `ajaxAll` 传入大量 URL 时可能触发目标站点限流（429）或本地端口耗尽。
 - 五平台：五平台
-- 缓解：改为保持输入顺序的有界 worker（默认 32），并复用 `ConcurrentRateLimiter`；`skipRateLimit` 仅绕过书源频率限制。
+- 缓解：改为保持输入顺序的有界 worker（默认 32），并复用 `ConcurrentRateLimiter`；`skipRateLimit` 仅绕过书源频率限制；`ajaxAll` 首错传播并取消剩余请求，`ajaxTestAll` 才逐项包装错误。
 - 状态：已关闭（E5 review fix，差异记录在 D117）
 
 ### R45. ScriptHostBridge pending Promise 与底层请求生命周期（已关闭）
 - 描述：旧实现仅处理 JS Promise，runtime dispose/channel cleanup 时可能丢弃回调，且 timeout 不会停止底层 Dio 请求。
 - 影响：请求可能永久 pending，或 JS 已失败但 socket、timer 和 response buffer 仍继续占用资源。
 - 五平台：五平台
-- 缓解：runtime 按 channel 跟踪 pending request；timeout、evaluation cleanup 与 dispose 均先 reject Promise，并通过 `ScriptHostBridge.cancelAsyncInvocations` 取消对应及并发中的全部 Dio `CancelToken`，随后注销 channel/pending map。
-- 状态：已关闭（真实 QuickJS + 本地慢速 HTTP server 覆盖 timeout、channel cleanup、dispose 和多个并发请求取消）。
+- 缓解：runtime 按 evaluation/channel 跟踪独立取消状态；入队和实际启动均检查生命周期。timeout、evaluation cleanup 与 dispose 会立即 reject 已运行及排队任务，通过 `ScriptHostBridge.cancelAsyncInvocations` 取消同批全部 Dio `CancelToken`，并幂等清理 channel、pending map 与 timer。
+- 状态：已关闭（真实 QuickJS + 本地慢速 HTTP server 覆盖 timeout、channel cleanup、运行中/排队 evaluation dispose 和多个并发请求取消）。
