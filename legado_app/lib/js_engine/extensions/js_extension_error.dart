@@ -1,16 +1,15 @@
-// JsExtensions 调用错误模型（E4）。
+// JsExtensions 调用错误模型（E4 + E5）。
 //
 // 对应 Android 端 Rhino / WebView JS bridge 中 JS 调用 JsExtensions 方法时
-// 可能抛出的异常。Android 端未做错误分类，这里按 E4 要求做最小分类。
+// 可能抛出的异常。Android 端未做错误分类，这里按 batch 要求做最小分类。
 //
 // E4 范围：
 // - unknownMethod / invalidArguments / missingContext / conversionError
 // - 错误消息不包含 Cookie、密码、敏感 header、全文内容
 //
-// 非 E4 范围：
-// - runtimeUnavailable（E5+，JS 运行时未加载）
-// - networkFailure（E5，ajax/connect 失败）
-// - webViewUnavailable（E7，BackstageWebView 不可用）
+// E5 范围新增：
+// - networkError / timeout / httpError / cookieError
+// - 网络错误不暴露 Cookie/密码/Authorization/正文
 
 /// JsExtensions 调用错误类型。
 enum JsExtensionErrorKind {
@@ -28,6 +27,18 @@ enum JsExtensionErrorKind {
 
   /// JS 运行时不可用（E5+ 才会触发，E4 不产生）。
   runtimeUnavailable,
+
+  /// 网络请求失败（连接错误、DNS 失败等）。
+  networkError,
+
+  /// 请求超时。
+  timeout,
+
+  /// HTTP 错误（非 2xx 状态码）。
+  httpError,
+
+  /// Cookie 操作失败。
+  cookieError,
 }
 
 /// JsExtensions 调用异常。

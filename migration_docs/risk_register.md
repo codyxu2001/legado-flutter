@@ -204,7 +204,7 @@
 7. **Web 服务 / ExternalApi**——书源编辑/调试/导入导出。
 8. **书源编辑器 / 代码编辑器**——sora→re_editor + textmate。
 9. **网络兼容性**——cookie/proxy/TLS/cleartext/ATS + AnalyzeUrl + crypto 对齐。
-   - D6 记录：AnalyzeUrl 抽象 + 基础解析模型已就绪（method/header/body/charset/retry/webView 等）；JS 执行为 stub（待 F1 接入 ScriptEngine）；getSubDomain 简化（待 D3 补充 PublicSuffixDatabase）；非 UTF-8 charset 暂回退 UTF-8（待 F 阶段实测）。ConcurrentRateLimiter 已就绪。
+   - D6 记录：AnalyzeUrl 抽象 + 基础解析模型已就绪（method/header/body/charset/retry/webView 等）；E5 review 已接入真实 QuickJS evaluator；getSubDomain 简化差异单独保留；UTF-8、ISO-8859-1、GBK、GB18030、Big5 的请求编码和响应解码已真实验证。ConcurrentRateLimiter 已就绪。
 
 ## 仍有效风险（保留）
 R2 Cronet（待确认书源依赖度，默认退化 dio）、R6 前台服务/保活（仅下载/缓存/Web）、R7 文件路径、R8 ContentProvider、R9 Firebase 桌面、R10 本地书格式(txt/epub/pdf/mobi/azw3)、R11 阅读排版(=reader_engine)、R12-R20 中网络/解析/加解密/编辑器/二维码/AVIF封面/简繁/字符集/平台增强/悬浮(移除)/自更新/R21-R25。
@@ -328,7 +328,7 @@ R2 Cronet（待确认书源依赖度，默认退化 dio）、R6 前台服务/保
 - 影响：安全字段和 `source.getTag()` 可用；E5-E7 方法在实现前明确失败。
 - 五平台：五平台
 - 缓解：Proxy 仅白名单 `getTag`，捕获当前 host channel 并在执行后注销；未知方法明确抛错，测试覆盖敏感字段和跨上下文隔离。
-- 状态：P2 常见调用已关闭；E5-E7 API 仍按计划 pending（差异记录在 D108/D111）
+- 状态：P2 常见调用已关闭；E6-E7 API 仍按计划 pending（差异记录在 D108/D111）
 
 ### R42. getTag fallback 错误（E4-fix 已修复）
 - 描述：E4 原实现中 `getTag()` 的 fallback 顺序错误地使用 `source.bookSourceUrl` 替代 Android 的 `ruleName`，导致当 source 为 null 且 ruleName 非空时行为与 Android 不一致。
@@ -336,3 +336,24 @@ R2 Cronet（待确认书源依赖度，默认退化 dio）、R6 前台服务/保
 - 五平台：五平台
 - 缓解：E4-fix 对齐 Android `AnalyzeRule.getTag() = source?.getTag() ?: ruleName`，新增 `AnalyzeRuleContext.ruleName` 和 `JsExtensionContext.ruleName` 字段，新增 `AnalyzeRuleSource.bookSourceName` 字段。测试覆盖了所有 fallback 路径。
 - 状态：已修复（E4-fix 实现，差异记录在 D109，原风险已消除）
+
+### R43. dio 自动 JSON 解析与 ResponseType.plain 行为差异（E5）
+- 描述：dio 设置 `ResponseType.plain` 旨在返回 String body，但在某些 dio 版本/配置下，当响应 `Content-Type: application/json` 时仍可能自动解析为 Map/List。E5 通过 `_extractResponseBody` 统一处理，但该行为依赖 dio 内部实现，可能随版本变化。
+- 影响：若未来升级 dio 版本导致 `ResponseType.plain` 行为变化，可能需要调整 `_extractResponseBody`。
+- 五平台：五平台
+- 缓解：`_extractResponseBody` 统一处理 String/Map/List 三种类型，测试覆盖 JSON 响应场景。
+- 状态：已缓解（E5 实现，差异记录在 D115）
+
+### R44. ajaxAll/ajaxTestAll 无界并发（已关闭）
+- 描述：原 E5 使用无界 `Future.wait`，大量 URL 可能触发站点限流或本地资源耗尽。
+- 影响：书源调用 `ajaxAll` 传入大量 URL 时可能触发目标站点限流（429）或本地端口耗尽。
+- 五平台：五平台
+- 缓解：改为保持输入顺序的有界 worker（默认 32），并复用 `ConcurrentRateLimiter`；`skipRateLimit` 仅绕过书源频率限制；`ajaxAll` 首错传播并取消剩余请求，`ajaxTestAll` 才逐项包装错误。
+- 状态：已关闭（E5 review fix，差异记录在 D117）
+
+### R45. ScriptHostBridge pending Promise 与底层请求生命周期（已关闭）
+- 描述：旧实现仅处理 JS Promise，runtime dispose/channel cleanup 时可能丢弃回调，且 timeout 不会停止底层 Dio 请求。
+- 影响：请求可能永久 pending，或 JS 已失败但 socket、timer 和 response buffer 仍继续占用资源。
+- 五平台：五平台
+- 缓解：runtime 按 evaluation/channel 跟踪独立取消状态；入队和实际启动均检查生命周期。timeout、evaluation cleanup 与 dispose 会立即 reject 已运行及排队任务，通过 `ScriptHostBridge.cancelAsyncInvocations` 取消同批全部 Dio `CancelToken`，并幂等清理 channel、pending map 与 timer。
+- 状态：已关闭（真实 QuickJS + 本地慢速 HTTP server 覆盖 timeout、channel cleanup、运行中/排队 evaluation dispose 和多个并发请求取消）。

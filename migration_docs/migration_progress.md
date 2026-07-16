@@ -56,7 +56,7 @@
 | D3 | cookie 持久化 | P0 | done | C4,D1 | E5,H5 | migration_progress,known_diff | 完成 2026-07-10；CookieStore + CookieInterceptor + domain_utils |
 | D4 | proxy/TLS/cleartext/ATS | P0 | done | D1 | F | migration_progress,known_diff | D17,D18 |
 | D5 | crypto/encode | P0 | done | A3 | E6 | migration_progress | 完成 2026-07-10；CryptoService（AES/DES/RSA/Base64/MD5/SHA/HMAC）+ JsEncodeUtils 委托 CryptoService；hutool 对齐 |
-| D6 | AnalyzeUrl | P0 | done | D1,D5 | F1 | migration_progress | 完成 2026-07-10；AnalyzeUrl + UrlOption + ConcurrentRateLimiter + url_utils；JS stub |
+| D6 | AnalyzeUrl | P0 | done | D1,D5 | F1 | migration_progress | 完成 2026-07-10；AnalyzeUrl + UrlOption + ConcurrentRateLimiter + url_utils；E5 review 已接入 parseAsync + 真实 QuickJS evaluator |
 | D7 | parser 抽象 | P0 | done | A4 | D8-D11 | migration_progress | 完成 2026-07-10；Parser 抽象 + 前缀分发；parserFor stub 待 D8-D11 |
 | D8 | JSoup parser | P0 | done | D7 | F1 | migration_progress,known_diff | D20 |
 | D9 | XPath parser | P1 | done | D7 | F1 | migration_progress,known_diff | 完成 2026-07-10；xpath_selector_html_parser + 规则分割(&&/||/%%)；D20 方言差异 |
@@ -70,7 +70,7 @@
 | E2 | flutter_js 五平台实测 | P0 | done-partial | E1 | E3-E9 | migration_progress,known_diff,risk,plugin | 完成 2026-07-10；flutter_js 0.8.7 接入 + FlutterJsScriptEngine + capability 探测 + factory；仅 Linux runtime 真实验证通过（LIBQUICKJSC_TEST_PATH 指向预编译 .so，QuickJsRuntime2 + eval 1+1=2 + JSON/function/error 全通过，825 passed 2 skipped）；Android/iOS/macOS/Windows 待对应环境验证 |
 | E3 | JsExtensions 102 方法范围重判 | P0 | done | E1 | E4-E7 | migration_progress,known_diff,api_contract | 完成 2026-07-10；94 唯一方法 catalog（67 JsExtensions + 27 JsEncodeUtils）；openVideoPlayer outOfScope；t2s/s2t inScope（非听书 TTS）；E4(4)/E5(8)/E6(40+)/E7(13+)/later(8)/excluded(1) |
 | E4 | JsExtensions 接口分类 | P0 | done | E3 | E5-E7 | migration_progress | 4 core methods 实现；@JavascriptInterface 复核完成；getSource 返回 map 快照 |
-| E5 | JsExtensions 实现1(网络/cookie) | P0 | pending | E4,D1,D3 | E8,F2 | migration_progress,known_diff | |
+| E5 | JsExtensions 实现1(网络/cookie) | P0 | done | E4,D1,D3 | E8,F2 | migration_progress,known_diff | 完成 2026-07-16；Acorn/Astring AST 同步语义兼容、五种 charset 检测、排队/运行 evaluation CancelToken 全生命周期、结构化 POST 已真实验证 |
 | E6 | JsExtensions 实现2(文件/编码/加解密) | P0 | pending | E4,B2,D5 | E8 | migration_progress | |
 | E7 | JsExtensions 实现3(解析/日志/调试/WebView登录) | P0 | pending | E4 | E8,F8,H3 | migration_progress,known_diff | D09 |
 | E8 | JS 异步/异常/日志/超时/取消/Int64 | P0 | pending | E5-E7 | E9,F | migration_progress,known_diff | D34,D35 |
@@ -1359,7 +1359,7 @@
 - 原项目影响：未修改/删除原 Android 项目任何文件（仅只读参考 AnalyzeUrl.kt / CustomUrl.kt / NetworkUtils.kt / ConcurrentRateLimiter.kt / RequestMethod.kt）
 - 新增依赖：无
 - 回滚方式：删除 4 个新源文件（request_method/url_utils/concurrent_rate_limiter/analyze_url）+ 3 个测试文件；还原 rule_engine.dart barrel；还原 migration_docs 3 个文档
-- 风险：低（纯解析 + stub，无网络副作用）；JS stub 需 F1 接入 ScriptEngine 后才能完整工作
+- 风险：原 D6 批次仅完成同步纯解析；E5 review 已通过 `parseAsync` + 真实 QuickJS evaluator 补齐网络链路的 JS 执行
 
 ## D8 执行记录（done）
 - 完成时间：2026-07-10
@@ -2195,5 +2195,106 @@
 - `git diff --check`（成功）
 - D 编号重复检查：`grep -oE '^### \[D[0-9]+\]' | sort | uniq -d` 无输出
 - R 编号重复检查：`grep -oE '^### R[0-9]+\.' | sort | uniq -d` 无输出
+- 未修改原 Android 项目
+- 未生成二进制报告
+
+## E5 执行记录（done）
+
+- 完成时间：2026-07-16
+- 范围：JsExtensions 网络与 Cookie 方法（8 方法含重载）
+- base：79c29569b（Merge branch 'fix/review-remaining-p2' into dev-0.1.0）
+
+### Android 方法复核
+
+只读核对原 Android 源码，记录全部签名与重载：
+
+| 方法 | Android 签名 | @JavascriptInterface | E5 实现 |
+|---|---|---|---|
+| ajax | `fun ajax(url: Any): String?` / `fun ajax(url: Any, callTimeout: Long?): String?` | 无（Rhino 暴露所有 public） | 异步，通过 AnalyzeUrl + dio |
+| ajaxAll | `fun ajaxAll(urlList: Array<String>): Array<StrResponse>` / `fun ajaxAll(urlList: Array<String>, skipRateLimit: Boolean): Array<StrResponse>` | 无 | 有界 worker + ConcurrentRateLimiter，保持输入顺序 |
+| ajaxTestAll | `fun ajaxTestAll(urlList: Array<String>, timeout: Int): Array<StrResponse>` / `fun ajaxTestAll(urlList: Array<String>, timeout: Int, skipRateLimit: Boolean): Array<StrResponse>` | 无 | 有界 worker + per-request timeout/callTime 错误码 |
+| connect | `fun connect(urlStr: String): StrResponse` / `fun connect(urlStr: String, header: String?): StrResponse` / `fun connect(urlStr: String, header: String?, callTimeout: Long?): StrResponse` | 无 | AnalyzeUrl + dio，返回完整 StrResponse |
+| get | `fun get(urlStr: String, headers: Map<String, String>): Connection.Response` / `fun get(urlStr: String, headers: Map<String, String>, timeout: Int?): Connection.Response` | 无 | dio GET，对齐 Jsoup.connect |
+| head | `fun head(urlStr: String, headers: Map<String, String>): Connection.Response` / `fun head(urlStr: String, headers: Map<String, String>, timeout: Int?): Connection.Response` | 无 | dio HEAD |
+| post | `fun post(urlStr: String, body: String, headers: Map<String, String>): Connection.Response` / `fun post(urlStr: String, body: String, headers: Map<String, String>, timeout: Int?): Connection.Response` | 无 | dio POST |
+| getCookie | `fun getCookie(tag: String): String` / `fun getCookie(tag: String, key: String?): String` | 有 | CookieStore.getCookie / getKey |
+
+### 网络层复用
+
+- D1 dio 网络骨架：`createDio()` 创建预配置 Dio 实例
+- D2 interceptors：NetworkLogInterceptor / ExceptionInterceptor / RetryInterceptor / HeaderInterceptor / DecompressInterceptor / CookieInterceptor
+- D3 CookieStore：`CookieStore.getCookie(tag)` / `CookieStore.getKey(tag, key)`
+- D4 proxy/TLS：`ProxyConfig` + `TlsConfig.defaultConfig`（信任所有证书）
+- D6 AnalyzeUrl：`AnalyzeUrl.parseAsync()` 通过真实 QuickJS 解析含 JS 的 URL 规则
+
+### Cookie 行为
+
+- `enabledCookieJar = true` 时，dio 请求自动注入 CookieInterceptor
+- CookieInterceptor 从 CookieStore 读取 cookie 并注入到请求 header
+- 响应 Set-Cookie 自动保存到 CookieStore
+- `getCookie(tag)` 读取 tag 对应 URL 的 cookie
+- `getCookie(tag, key)` 读取指定 cookie 值
+- 无 CookieStore 时 `getCookie` 抛 `cookieError`
+
+### QuickJS bridge
+
+- `ScriptHostBridge` 提供 async invoke 与 per-evaluation cancel lifecycle
+- `FlutterJsScriptEngine` 使用 Promise 承载 Dart/Dio I/O；执行前用固定版本 Acorn + Astring 做 ESTree 结构化转换和 async 传播，不再使用词法/正则近似转换
+- `StrResponse`/`Connection.Response` 在 JS 侧提供 `body()`/`code()`/`headers()` 等可调用接口
+- evaluation 入队与启动均检查生命周期；timeout、channel cleanup 和 runtime dispose 会 reject 已运行及排队任务，并取消同批全部 Dio `CancelToken`
+- 未经改写的默认书源同形脚本已在真实 QuickJS 执行
+
+### 错误模型
+
+新增 `JsExtensionErrorKind`：
+- `networkError`：连接失败
+- `timeout`：超时
+- `httpError`：非 2xx 响应
+- `cookieError`：Cookie 操作失败
+- 错误消息不包含 Cookie/密码/Authorization/正文
+
+### 本地 HTTP 测试
+
+使用 `dart:io HttpServer` 创建本地测试服务器，覆盖：
+- GET / POST / HEAD / redirect / 非 2xx
+- query / form / JSON body
+- 自定义 header
+- timeout / connection failure
+- Cookie 写入 / 回传 / 按 URL 获取
+- ajaxAll 多请求 / 顺序 / 首错传播并取消剩余请求；ajaxTestAll 逐项错误包装
+- QuickJS 真实调用 java.ajax/get/post/getCookie
+- Android 同步调用：connect().body()、ajaxAll().map(...)、ajax、getCookie；覆盖嵌套、函数/箭头函数、模板表达式、别名、静态计算属性、短路/三元、try/catch、ASI 与已有 Promise/await
+- 固定字节 fixture 与真实 HTTP 覆盖 UTF-8/ISO-8859-1/GBK/GB18030/Big5 检测、非法/截断字节替换及非 UTF-8 请求参数
+- Map/嵌套 Map/List/null/raw/form POST body
+- timeout/channel cleanup/dispose 对真实慢请求的 CancelToken 取消
+- 两个上下文 Cookie/参数不串数据
+- 敏感信息不进入错误文本
+- 未实现方法明确失败
+
+### 修改文件
+- `legado_app/lib/js_engine/script_engine.dart`：ScriptHostBridge 接口扩展 async 方法
+- `legado_app/lib/js_engine/impl/flutter_js_script_engine.dart`：Promise 桥接、AST 转换与 evaluation 生命周期实现
+- `legado_app/lib/js_engine/extensions/js_core_extensions.dart`：asyncMethodNames 空集
+- `legado_app/lib/js_engine/extensions/js_extension_context.dart`：enabledCookieJar 字段
+- `legado_app/lib/js_engine/extensions/js_extension_error.dart`：新增 network/timeout/http/cookie 错误类型
+- `legado_app/lib/js_engine/extensions/extensions.dart`：导出 js_network_extensions
+- `legado_app/migration_docs/known_differences.md`：D112-D117
+- `legado_app/migration_docs/risk_register.md`：R43-R45
+- `legado_app/docs/js_engine_platform_availability.md`：E5 实测记录
+
+### 新增文件
+- `legado_app/lib/js_engine/extensions/js_network_extensions.dart`：JsNetworkExtensions 实现
+- `legado_app/assets/js_runtime/`：固定版本 Acorn/Astring 与 E5 ESTree 转换器（含许可证）
+- `legado_app/lib/js_engine/impl/js_ast_runtime_sources.dart`：构建时内嵌的 AST runtime 源码
+- `legado_app/test/js_engine/extensions/js_network_extensions_test.dart`：单元测试
+
+### 验证结果
+- `flutter pub get`（成功）
+- `dart format lib test integration_test tool`（1 changed: test file）
+- `flutter analyze`（No issues found!）
+- `flutter test`（1346 passed, 1 skipped）
+- `dart run tool/check_module_boundaries.dart`（module boundaries: OK）
+- `git diff --check`（成功）
+- 真实 QuickJS 网络 bridge 测试已执行（LIBQUICKJSC_TEST_PATH 设置）
 - 未修改原 Android 项目
 - 未生成二进制报告

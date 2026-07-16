@@ -119,6 +119,27 @@ List<_EvalToken> _scanEvalTokens(String input) {
   return tokens;
 }
 
+Future<String> replaceInlineJsBlocks(
+  String input,
+  Future<String> Function(String expression) evaluate,
+) async {
+  final tokens = _scanEvalTokens(
+    input,
+  ).where((token) => token.kind == _EvalTokenKind.js).toList();
+  if (tokens.isEmpty) return input;
+  final output = StringBuffer();
+  var cursor = 0;
+  for (final token in tokens) {
+    output.write(input.substring(cursor, token.start));
+    output.write(
+      await evaluate(input.substring(token.start + 2, token.end - 2)),
+    );
+    cursor = token.end;
+  }
+  output.write(input.substring(cursor));
+  return output.toString();
+}
+
 int _scanInlineJsEnd(String input, int start) {
   final brackets = <_BracketFrame>[];
   var quote = 0;

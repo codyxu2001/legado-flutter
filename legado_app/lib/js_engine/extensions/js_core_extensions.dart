@@ -56,6 +56,17 @@ class JsCoreExtensions implements ScriptHostBridge {
   };
 
   @override
+  Set<String> get asyncMethodNames => const <String>{};
+
+  @override
+  Future<Object?> invokeForJsAsync(String method, List<Object?> args) async {
+    return invokeForJs(method, args);
+  }
+
+  @override
+  void cancelAsyncInvocations(String reason) {}
+
+  @override
   Object? invokeForJs(String method, List<Object?> args) {
     final value = invoke(method, args);
     return value is JsUrl ? value.toMap() : value;

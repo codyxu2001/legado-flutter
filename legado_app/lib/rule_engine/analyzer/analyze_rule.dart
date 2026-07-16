@@ -39,9 +39,13 @@
 import 'dart:async';
 import 'dart:convert';
 
+import '../../js_engine/extensions/composite_script_host_bridge.dart';
 import '../../js_engine/extensions/js_core_extensions.dart';
 import '../../js_engine/extensions/js_extension_context.dart';
+import '../../js_engine/extensions/js_extension_error.dart';
+import '../../js_engine/extensions/js_network_extensions.dart';
 import '../../js_engine/script_engine.dart';
+import '../../js_engine/script_engine_factory.dart';
 import '../parser/parser_mode.dart';
 import '../parser/rule_prefix.dart';
 import '../url_utils.dart';
@@ -900,11 +904,13 @@ class AnalyzeRule {
   /// - catch (e) 引擎不可用（StateError/MissingPluginException/NotImplementedError）→ runtimeUnavailable
   /// - catch (e) 其他 → scriptError（保守归类为 JS 执行失败）
   Future<Object?> _evalJsAsync(String jsStr, Object? result) async {
-    final extensions = JsCoreExtensions(
-      JsExtensionContext.fromAnalyzeRuleContext(_context),
+    final extensionContext = JsExtensionContext.fromAnalyzeRuleContext(
+      _context,
     );
+    final coreExtensions = JsCoreExtensions(extensionContext);
+    final extensions = _buildHostBridge(extensionContext);
     final bindings = <String, Object?>{
-      'source': extensions.getSource(),
+      'source': coreExtensions.getSource(),
       'tag': _context.tag,
       'baseUrl': baseUrl,
       'page': _context.page,
@@ -958,6 +964,59 @@ class AnalyzeRule {
         cause: e,
         stackTrace: st,
       );
+    }
+  }
+
+  ScriptHostBridge _buildHostBridge(JsExtensionContext extensionContext) {
+    return CompositeScriptHostBridge([
+      JsCoreExtensions(extensionContext),
+      JsNetworkExtensions(
+        context: extensionContext,
+        networkClient: _context.networkClient,
+        cookieStore: _context.cookieStore,
+        evaluateJs: _evaluateAnalyzeUrlJs,
+        maxConcurrency: _context.networkConcurrency,
+      ),
+    ]);
+  }
+
+  Future<Object?> _evaluateAnalyzeUrlJs(String script, Object? result) async {
+    final engine = const ScriptEngineFactory().create();
+    final extensionContext = JsExtensionContext.fromAnalyzeRuleContext(
+      _context,
+    );
+    final coreExtensions = JsCoreExtensions(extensionContext);
+    final bindings = <String, Object?>{
+      'source': coreExtensions.getSource(),
+      'tag': _context.tag,
+      'baseUrl': baseUrl,
+      'page': _context.page,
+      'result': result,
+      'src': _content,
+      'variables': _context.variables.snapshotWithLocal(
+        _invocation?.variables ?? _context.variables.localSnapshot,
+      ),
+    };
+    try {
+      final evaluated = await engine.eval(
+        script,
+        bindings: bindings,
+        hostBridge: _buildHostBridge(extensionContext),
+      );
+      if (evaluated.isFailure) {
+        final error = evaluated.error!;
+        throw JsExtensionError(
+          error.code == ScriptErrorCode.runtimeUnavailable
+              ? JsExtensionErrorKind.runtimeUnavailable
+              : JsExtensionErrorKind.conversionError,
+          'AnalyzeUrl JavaScript failed (${error.code.name})',
+          methodName: 'AnalyzeUrl',
+          cause: error,
+        );
+      }
+      return evaluated.value;
+    } finally {
+      await engine.dispose();
     }
   }
 

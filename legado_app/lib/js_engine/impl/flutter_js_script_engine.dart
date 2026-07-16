@@ -6,6 +6,7 @@ import 'package:flutter_js/flutter_js.dart';
 
 import '../script_engine.dart';
 import '../script_engine_capability.dart';
+import 'js_ast_runtime_sources.dart';
 
 /// 基于 flutter_js 的 ScriptEngine 实现。
 ///
@@ -29,7 +30,16 @@ class FlutterJsScriptEngine implements ScriptEngine {
   final Map<String, String> _compiledHandles = {};
   int _compileCounter = 0;
   int _hostBridgeCounter = 0;
+  int _asyncRequestId = 0;
+  final Map<int, String> _pendingAsyncRequests = {};
+  final Map<String, ScriptHostBridge> _hostBridges = {};
+  final Set<String> _cancelledHostChannels = {};
+  final Set<Future<ScriptResult>> _activeEvaluations = {};
   Future<void> _evalTail = Future<void>.value();
+  bool _disposing = false;
+  bool _disposed = false;
+  bool _astTransformerInstalled = false;
+  final Set<_QueuedEvaluation> _queuedEvaluations = {};
 
   void _setupConsoleLog() {
     // flutter_js 已内置 console.log/warn/error → onMessage('ConsoleLog')。
@@ -57,7 +67,20 @@ class FlutterJsScriptEngine implements ScriptEngine {
     ScriptHostBridge? hostBridge,
     Duration? timeout,
   }) {
-    return _serializeEval(
+    if (_disposed || _disposing) {
+      return Future<ScriptResult>.value(
+        const ScriptResult.failure(
+          ScriptEngineException(
+            'ScriptEngine runtime is disposed',
+            code: ScriptErrorCode.runtimeUnavailable,
+          ),
+        ),
+      );
+    }
+    final node = _QueuedEvaluation();
+    _queuedEvaluations.add(node);
+    final operation = _serializeEval(
+      node,
       () => _evalInternal(
         script,
         bindings: bindings,
@@ -65,17 +88,40 @@ class FlutterJsScriptEngine implements ScriptEngine {
         timeout: timeout,
       ),
     );
+    _activeEvaluations.add(operation);
+    operation.then<void>(
+      (_) {
+        _activeEvaluations.remove(operation);
+        _queuedEvaluations.remove(node);
+      },
+      onError: (_) {
+        _activeEvaluations.remove(operation);
+        _queuedEvaluations.remove(node);
+      },
+    );
+    return operation;
   }
 
-  Future<T> _serializeEval<T>(Future<T> Function() action) async {
+  Future<ScriptResult> _serializeEval(
+    _QueuedEvaluation node,
+    Future<ScriptResult> Function() action,
+  ) async {
     final previous = _evalTail;
     final release = Completer<void>();
     _evalTail = release.future;
-    await previous;
+    final canStart = await Future.any<bool>([
+      previous.then((_) => true),
+      node.cancelled.future.then((_) => false),
+    ]);
+    if (!canStart || _disposing || _disposed) {
+      if (!release.isCompleted) release.complete();
+      return _disposedResult(node.reason);
+    }
+    node.started = true;
     try {
       return await action();
     } finally {
-      release.complete();
+      if (!release.isCompleted) release.complete();
     }
   }
 
@@ -87,6 +133,7 @@ class FlutterJsScriptEngine implements ScriptEngine {
   }) async {
     String? hostChannel;
     try {
+      if (_disposing || _disposed) return _disposedResult(null);
       if (hostBridge != null) {
         hostChannel = _installHostBridge(hostBridge);
       }
@@ -101,24 +148,28 @@ class FlutterJsScriptEngine implements ScriptEngine {
         _installSafeSourceWrapper();
       }
 
-      final JsEvalResult result;
-      if (timeout != null) {
-        result = await _runtime
-            .evaluateAsync(script)
-            .timeout(
+      Future<JsEvalResult> evaluateToCompletion() async {
+        final compatibleScript = await _transformAsyncHostCalls(
+          script,
+          asyncMethods: hostBridge?.asyncMethodNames ?? const <String>{},
+        );
+        final result = await _runtime.evaluateAsync(compatibleScript);
+        // QuickJsRuntime2 converts a JavaScript Promise to a Dart Future and
+        // does not set JsEvalResult.isPromise. handlePromise supports both
+        // representations, so detect the raw Future as well.
+        return result.isPromise || result.rawResult is Future
+            ? _runtime.handlePromise(result)
+            : result;
+      }
+
+      final result = timeout == null
+          ? await evaluateToCompletion()
+          : await evaluateToCompletion().timeout(
               timeout,
               onTimeout: () {
                 throw TimeoutException('JS eval timeout', timeout);
               },
             );
-      } else {
-        result = await _runtime.evaluateAsync(script);
-      }
-
-      if (result.isPromise) {
-        final promiseResult = await _runtime.handlePromise(result);
-        return _toScriptResult(promiseResult);
-      }
       return _toScriptResult(result);
     } on TimeoutException catch (error) {
       return ScriptResult.failure(
@@ -134,19 +185,89 @@ class FlutterJsScriptEngine implements ScriptEngine {
       return ScriptResult.failure(
         ScriptEngineException(
           message,
-          code: _classifyError(message, script),
+          code: _disposing || message.contains('runtimeUnavailable')
+              ? ScriptErrorCode.runtimeUnavailable
+              : _classifyError(message, script),
           cause: error,
         ),
       );
     } finally {
       if (hostChannel != null) {
+        _rejectChannelRequests(
+          hostChannel,
+          'Host bridge evaluation completed before request resolution',
+        );
         _removeHostBridge(hostChannel);
       }
     }
   }
 
+  Future<String> _transformAsyncHostCalls(
+    String script, {
+    required Set<String> asyncMethods,
+  }) async {
+    if (asyncMethods.isEmpty) return script;
+    await _installAstTransformer();
+    final result = _runtime.evaluate(
+      '__legadoTransformE5(${jsonEncode(script)}, '
+      '${jsonEncode(asyncMethods.toList())})',
+    );
+    if (result.isError) {
+      throw ScriptEngineException(
+        'E5 AST transformation failed: ${result.stringResult}',
+        code: ScriptErrorCode.unsupportedSyntax,
+      );
+    }
+    final decoded = jsonDecode(result.stringResult) as Map<String, dynamic>;
+    if (decoded['ok'] != true) {
+      throw ScriptEngineException(
+        decoded['error']?.toString() ?? 'unsupportedSyntax',
+        code: ScriptErrorCode.unsupportedSyntax,
+      );
+    }
+    return decoded['code'] as String;
+  }
+
+  Future<void> _installAstTransformer() async {
+    if (_astTransformerInstalled) return;
+    const sources = <(String, String)>[
+      ('acorn', acornRuntimeBase64),
+      ('astring', astringRuntimeBase64),
+      ('transformer', e5AstTransformerBase64),
+    ];
+    for (final (name, encoded) in sources) {
+      final source = utf8.decode(base64Decode(encoded));
+      final result = _runtime.evaluate(source);
+      if (result.isError) {
+        throw ScriptEngineException(
+          'Failed to install E5 AST transformer ($name): '
+          '${result.stringResult}',
+          code: ScriptErrorCode.runtime,
+        );
+      }
+    }
+    _astTransformerInstalled = true;
+  }
+
+  ScriptResult _disposedResult(String? reason) => ScriptResult.failure(
+    ScriptEngineException(
+      reason ?? 'ScriptEngine runtime is unavailable',
+      code: ScriptErrorCode.runtimeUnavailable,
+    ),
+  );
+
   String _installHostBridge(ScriptHostBridge bridge) {
-    final channelName = 'legado_e4_${_hostBridgeCounter++}';
+    if (_disposing || _disposed) {
+      throw const ScriptEngineException(
+        'ScriptEngine runtime is unavailable',
+        code: ScriptErrorCode.runtimeUnavailable,
+      );
+    }
+    final channelName = 'legado_host_${_hostBridgeCounter++}';
+    _hostBridges[channelName] = bridge;
+    final asyncMethods = bridge.asyncMethodNames;
+    final asyncSet = asyncMethods.toSet();
+
     _runtime.onMessage(channelName, (dynamic message) {
       if (message is! Map) {
         return <String, Object?>{
@@ -164,6 +285,20 @@ class FlutterJsScriptEngine implements ScriptEngine {
         };
       }
 
+      // Async methods: return a pending marker and resolve later.
+      if (asyncSet.contains(method)) {
+        final requestId = _asyncRequestId++;
+        _pendingAsyncRequests[requestId] = channelName;
+        bridge
+            .invokeForJsAsync(method, rawArgs.cast<Object?>())
+            .then((value) => _resolveAsyncRequest(requestId, value, null))
+            .catchError((Object error) {
+              _resolveAsyncRequest(requestId, null, _safeHostError(error));
+            });
+        return <String, Object?>{'async': true, 'id': requestId};
+      }
+
+      // Sync methods
       try {
         return <String, Object?>{
           'ok': true,
@@ -178,15 +313,20 @@ class FlutterJsScriptEngine implements ScriptEngine {
     });
 
     final methods = bridge.methodNames
-        .map(
-          (method) =>
-              '${jsonEncode(method)}: (...args) => '
-              'callHost(${jsonEncode(method)}, args)',
-        )
+        .map((method) {
+          if (asyncSet.contains(method)) {
+            return '${jsonEncode(method)}: (...args) => '
+                'callHostAsync(${jsonEncode(method)}, args)';
+          }
+          return '${jsonEncode(method)}: (...args) => '
+              'callHost(${jsonEncode(method)}, args)';
+        })
         .join(', ');
     final bootstrap =
         '''
 (() => {
+  const _pending = {};
+  globalThis.__legadoPending = _pending;
   const callHost = (method, args) => {
     const response = sendMessage(
       ${jsonEncode(channelName)},
@@ -199,6 +339,139 @@ class FlutterJsScriptEngine implements ScriptEngine {
       throw new Error(message);
     }
     return response.value;
+  };
+  const scalarMethod = (value) => {
+    const callable = () => value;
+    if (value && typeof value === 'object') {
+      Object.assign(callable, value);
+    }
+    callable.toJSON = () => value;
+    callable.toString = () => value == null ? '' : String(value);
+    callable.valueOf = () => value;
+    return callable;
+  };
+  const findHeader = (headers, name) => {
+    if (!headers || typeof headers !== 'object') return null;
+    const wanted = String(name).toLowerCase();
+    return Object.keys(headers).find(key => key.toLowerCase() === wanted) || null;
+  };
+  const adaptHeaders = (headers) => {
+    const snapshot = {};
+    for (const [key, values] of Object.entries(headers || {})) {
+      snapshot[key] = Object.freeze(Array.isArray(values) ? [...values] : [String(values)]);
+    }
+    Object.freeze(snapshot);
+    return Object.freeze({
+      get: (name) => {
+        const key = findHeader(snapshot, name);
+        return key ? (snapshot[key][0] ?? null) : null;
+      },
+      values: (name) => {
+        const key = findHeader(snapshot, name);
+        return key ? [...snapshot[key]] : [];
+      },
+      names: () => new Set(Object.keys(snapshot)),
+      size: () => Object.keys(snapshot).length,
+      toMultimap: () => Object.fromEntries(
+        Object.entries(snapshot).map(([key, values]) => [key, [...values]]),
+      ),
+      toString: () => Object.entries(snapshot)
+        .flatMap(([key, values]) => values.map(value => `\${key}: \${value}`))
+        .join('\\n'),
+      toJSON: () => snapshot,
+    });
+  };
+  const adaptRaw = (raw) => {
+    if (!raw || typeof raw !== 'object') return null;
+    const headers = adaptHeaders(raw.headers);
+    const request = Object.freeze({
+      url: scalarMethod(raw.url),
+      toString: () => String(raw.url || ''),
+    });
+    return Object.freeze({
+      url: raw.url,
+      code: raw.code,
+      message: raw.message,
+      headers: () => headers,
+      isSuccessful: raw.isSuccessful,
+      request: () => request,
+      toJSON: () => raw,
+      toString: () => `Response{code=\${raw.code}, message=\${raw.message}, url=\${raw.url}}`,
+    });
+  };
+  const adaptErrorBody = (value) => value == null ? null : Object.freeze({
+    string: () => String(value),
+    contentLength: () => String(value).length,
+    toString: () => String(value),
+  });
+  const responseMethods = Object.freeze({
+    callTime: 'callTime',
+    url: 'url',
+    body: 'body',
+    code: 'code',
+    statusCode: 'statusCode',
+    message: 'message',
+    isSuccessful: 'isSuccessful',
+  });
+  const adaptResponse = (value) => {
+    if (!value || typeof value !== 'object') return value;
+    const headers = adaptHeaders(value.headers);
+    const raw = adaptRaw(value.raw);
+    const errorBody = adaptErrorBody(value.errorBody);
+    return new Proxy(value, {
+      get(target, property, receiver) {
+        if (property === 'putCallTime') {
+          return (value) => { target.callTime = Number(value); };
+        }
+        if (property === 'headers') return () => headers;
+        if (property === 'raw') return scalarMethod(raw);
+        if (property === 'errorBody') return () => errorBody;
+        if (Object.prototype.hasOwnProperty.call(responseMethods, property)) {
+          const key = responseMethods[property];
+          const value = Object.prototype.hasOwnProperty.call(target, key)
+            ? target[key]
+            : property === 'code' ? target.statusCode
+            : property === 'statusCode' ? target.code
+            : undefined;
+          return scalarMethod(value);
+        }
+        return Reflect.get(target, property, receiver);
+      },
+    });
+  };
+  const adaptHostValue = (method, value) => {
+    if (method === 'connect' || method === 'get' ||
+        method === 'post' || method === 'head') {
+      return adaptResponse(value);
+    }
+    if (method === 'ajaxAll' || method === 'ajaxTestAll') {
+      return Array.isArray(value) ? value.map(adaptResponse) : value;
+    }
+    return value;
+  };
+  const callHostAsync = (method, args) => {
+    const response = sendMessage(
+      ${jsonEncode(channelName)},
+      JSON.stringify({ method, args }),
+    );
+    if (!response) {
+      return Promise.reject(new Error(`java.\${method} failed`));
+    }
+    if (response.ok === false) {
+      return Promise.reject(new Error(response.error || `java.\${method} failed`));
+    }
+    if (response.async !== true) {
+      return Promise.resolve(response.value);
+    }
+    const id = response.id;
+    const promise = new Promise((resolve, reject) => {
+      _pending[id] = {
+        resolve: (value) => resolve(adaptHostValue(method, value)),
+        reject,
+      };
+    });
+    promise.catch(() => {});
+    return promise;
   };
   const implemented = Object.freeze({ $methods });
   globalThis.java = new Proxy(implemented, {
@@ -264,8 +537,74 @@ class FlutterJsScriptEngine implements ScriptEngine {
   }
 
   void _removeHostBridge(String channelName) {
+    _hostBridges.remove(channelName);
+    _cancelledHostChannels.remove(channelName);
     JavascriptRuntime.channelFunctionsRegistered[_runtime.getEngineInstanceId()]
         ?.remove(channelName);
+  }
+
+  /// Resolve a pending async host bridge request.
+  ///
+  /// Called when [invokeForJsAsync] completes. Evaluates JS to
+  /// resolve/reject the Promise stored in `globalThis.__legadoPending[id]`.
+  void _resolveAsyncRequest(int id, Object? value, String? error) {
+    if (_pendingAsyncRequests.remove(id) == null || _disposed) return;
+    try {
+      final guard =
+          'globalThis.__legadoPending && globalThis.__legadoPending[$id]';
+      if (error != null) {
+        final safeError = jsonEncode(error);
+        _runtime.evaluate(
+          'if ($guard) { globalThis.__legadoPending[$id]'
+          '.reject(new Error($safeError));'
+          'delete globalThis.__legadoPending[$id]; }',
+        );
+      } else {
+        final jsonValue = jsonEncode(value);
+        _runtime.evaluate(
+          'if ($guard) { globalThis.__legadoPending[$id].resolve($jsonValue);'
+          'delete globalThis.__legadoPending[$id]; }',
+        );
+      }
+    } catch (_) {
+      // dispose() rejects pending promises before closing the runtime.
+    }
+  }
+
+  void _rejectChannelRequests(String channel, String reason) {
+    _cancelHostBridge(channel, reason);
+    final ids = _pendingAsyncRequests.entries
+        .where((entry) => entry.value == channel)
+        .map((entry) => entry.key)
+        .toList();
+    for (final id in ids) {
+      _rejectPendingRequest(id, reason);
+    }
+  }
+
+  void _cancelHostBridge(String channel, String reason) {
+    if (!_cancelledHostChannels.add(channel)) return;
+    _hostBridges[channel]?.cancelAsyncInvocations(reason);
+  }
+
+  void _rejectPendingRequest(int id, String reason) {
+    if (_pendingAsyncRequests.remove(id) == null || _disposed) return;
+    try {
+      final safeReason = jsonEncode(reason);
+      _runtime.evaluate(
+        '(() => { const pending = globalThis.__legadoPending && '
+        'globalThis.__legadoPending[$id];'
+        'if (pending) { pending.reject(new Error($safeReason));'
+        'delete globalThis.__legadoPending[$id]; } })();',
+      );
+    } catch (_) {
+      // Platform teardown may make the runtime unavailable.
+    }
+  }
+
+  String _safeHostError(Object error) {
+    if (error is ScriptEngineException) return error.message;
+    return error.toString();
   }
 
   ScriptResult _toScriptResult(JsEvalResult result) {
@@ -364,6 +703,40 @@ class FlutterJsScriptEngine implements ScriptEngine {
 
   @override
   Future<void> dispose() async {
+    if (_disposed || _disposing) return;
+    _disposing = true;
+    const reason =
+        'runtimeUnavailable: ScriptEngine disposed during async host call';
+    for (final node in _queuedEvaluations.toList()) {
+      node.cancel(reason);
+    }
+    for (final channel in _hostBridges.keys.toList()) {
+      _cancelHostBridge(channel, reason);
+    }
+    for (final id in _pendingAsyncRequests.keys.toList()) {
+      _rejectPendingRequest(id, reason);
+    }
+    _runtime.executePendingJob();
+    final active = _activeEvaluations.toList();
+    if (active.isNotEmpty) {
+      await Future.wait(
+        active.map((evaluation) async {
+          try {
+            await evaluation;
+          } catch (_) {
+            // The caller receives the original evaluation error.
+          }
+        }),
+      ).timeout(const Duration(seconds: 5), onTimeout: () => <Null>[]);
+    }
+    for (final channel in _hostBridges.keys.toList()) {
+      _removeHostBridge(channel);
+    }
+    _pendingAsyncRequests.clear();
+    _queuedEvaluations.clear();
+    _activeEvaluations.clear();
+    _cancelledHostChannels.clear();
+    _disposed = true;
     _runtime.dispose();
   }
 
@@ -402,5 +775,16 @@ class FlutterJsScriptEngine implements ScriptEngine {
     } catch (_) {
       return null;
     }
+  }
+}
+
+final class _QueuedEvaluation {
+  final Completer<void> cancelled = Completer<void>();
+  bool started = false;
+  String? reason;
+
+  void cancel(String value) {
+    reason ??= value;
+    if (!started && !cancelled.isCompleted) cancelled.complete();
   }
 }

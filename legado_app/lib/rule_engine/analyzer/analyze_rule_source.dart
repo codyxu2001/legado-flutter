@@ -59,6 +59,12 @@ abstract class AnalyzeRuleSource {
   ///
   /// 返回 null 或空 Map 表示无源级变量。
   Map<String, String>? get variableMap;
+
+  bool get enabledCookieJar => false;
+
+  String? get concurrentRate => null;
+
+  Map<String, String>? get headerMap => null;
 }
 
 /// 简单的不可变 [AnalyzeRuleSource] 实现，用于测试和默认场景。
@@ -69,6 +75,9 @@ class SimpleAnalyzeRuleSource implements AnalyzeRuleSource {
     this._tag,
     this.key,
     this.variableMap,
+    this.enabledCookieJar = false,
+    this.concurrentRate,
+    this.headerMap,
   });
 
   @override
@@ -93,4 +102,13 @@ class SimpleAnalyzeRuleSource implements AnalyzeRuleSource {
 
   @override
   final Map<String, String>? variableMap;
+
+  @override
+  final bool enabledCookieJar;
+
+  @override
+  final String? concurrentRate;
+
+  @override
+  final Map<String, String>? headerMap;
 }
