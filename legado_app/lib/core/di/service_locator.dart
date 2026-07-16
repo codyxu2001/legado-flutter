@@ -2,6 +2,7 @@ import 'package:dio/dio.dart';
 import 'package:get_it/get_it.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../data/backup/backup_service.dart';
 import '../../data/database/app_database.dart';
 import '../../data/database/database_connection.dart';
 import '../../data/prefs/app_config.dart';
@@ -163,6 +164,16 @@ Future<void> configureDependencies() async {
   if (!getIt.isRegistered<ThemeStore>()) {
     getIt.registerSingleton<ThemeStore>(
       ThemeStore(settings: getIt<SettingsStore>()),
+    );
+  }
+
+  // C11: 备份恢复服务
+  if (!getIt.isRegistered<BackupService>()) {
+    getIt.registerLazySingleton<BackupService>(
+      () => BackupService(
+        database: getIt<AppDatabase>(),
+        settings: getIt<SettingsStore>(),
+      ),
     );
   }
 }

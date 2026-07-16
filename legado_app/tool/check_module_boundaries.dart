@@ -46,6 +46,7 @@ final Set<String> _knownBarrels = <String>{
   'lib/network/network.dart',
   'lib/data/database/database.dart',
   'lib/data/prefs/prefs.dart',
+  'lib/data/backup/backup.dart',
 };
 
 /// 判定文件是否为 public barrel 文件。

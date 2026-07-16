@@ -46,7 +46,7 @@
 | C8 | schema diff/migration test | P0 | done | C7 | C9,J7 | migration_progress | 完成 2026-07-10；schema diff/validator；22 legacy relations 完整 diff；0 errors；不读取旧库、不修改 schema |
 | C9 | LegacyDbImporter | P0 | done | B2,C8 | J7 | migration_progress,known_diff,model_map | 完成 2026-07-13；LegacyDbImporter + dryRun/execute + bookmarks 特殊转换 + 16 测试 |
 | C10 | SharedPreferences/settings | P0 | done | B1 | G8,I14 | migration_progress,known_diff,model_map | 完成 2026-07-13；PreferKey 常量映射 + SettingsStore/SecureSettingsStore + AppConfig + ReadBookConfig + ThemeStore + DI + 112 测试；TTS/音视频/漫画/RSS key 标 outOfScope；WebDAV 密码走 secure storage；不修改 drift schema |
-| C11 | 备份恢复数据兼容 | P1 | pending | C4,B2 | I13 | migration_progress | |
+| C11 | 备份恢复数据兼容 | P1 | done | C4,B2 | I13 | migration_progress,known_diff,risk | 完成 2026-07-14；16 表单快照、完整替换、settings 补偿事务、严格 ZIP/manifest、跨平台安全替换 |
 
 ## D. 网络与解析基础阶段
 | Batch | 名称 | 优先级 | 状态 | 依赖 | 阻塞项 | 产出文档 | 备注 |
@@ -2298,3 +2298,12 @@
 - 真实 QuickJS 网络 bridge 测试已执行（LIBQUICKJSC_TEST_PATH 设置）
 - 未修改原 Android 项目
 - 未生成二进制报告
+
+## C11 执行记录（done）
+- 备份格式：ZIP v2，精确包含 manifest、16 张表 NDJSON 和 normal settings；所有 entry 使用 STORE，格式见 `legado_app/docs/backup_format.md`。
+- 内存：16 表按完整唯一主键稳定分页导出（正文每页 1 行）、ZIP 逐 entry 写入、应用层最多 64 KiB 分块校验、NDJSON 逐行/最多 64 行或 4 MiB 分批恢复；序列化数据有界且不随书库大小线性增长，不对 Dart/Drift/archive 对象总内存作 8 MiB 上限声明。
+- 快照：16 张表在同一 Drift/SQLite transaction snapshot 导出，settings 在该事务末尾读取。
+- 恢复：完整替换；反向 FK 删除、正向插入、settings 写入均由一个数据库事务协调，settings 使用原状态补偿回滚。
+- 安全：写入和恢复统一 256 MiB 单 entry 上限；拒绝路径穿越、绝对路径、重复/大小写碰撞、特殊/压缩/加密 entry、local/central header 不一致、未声明文件、checksum 错误及声明或实际流式字节尺寸/数量越界。
+- 数据协议：BigInt 使用十进制字符串；DateTime、bool、enum、nullable、Unicode、空字符串均有 round-trip 测试。
+- 范围：不实现 WebDAV/UI，不修改 schemaVersion，不备份 secure/outOfScope/deferred/deprecated 设置。

@@ -357,3 +357,10 @@ R2 Cronet（待确认书源依赖度，默认退化 dio）、R6 前台服务/保
 - 五平台：五平台
 - 缓解：runtime 按 evaluation/channel 跟踪独立取消状态；入队和实际启动均检查生命周期。timeout、evaluation cleanup 与 dispose 会立即 reject 已运行及排队任务，通过 `ScriptHostBridge.cancelAsyncInvocations` 取消同批全部 Dio `CancelToken`，并幂等清理 channel、pending map 与 timer。
 - 状态：已关闭（真实 QuickJS + 本地慢速 HTTP server 覆盖 timeout、channel cleanup、运行中/排队 evaluation dispose 和多个并发请求取消）。
+
+### R46. C11 不可信归档与跨存储恢复（已关闭）
+- 描述：初始实现允许 ZIP entry 覆盖、路径碰撞和大归档全量驻留内存，并且数据库提交后 settings 失败会留下半恢复。
+- 影响：用户全量数据可能半恢复，恶意或大型归档可能耗尽移动端内存或利用路径语义。
+- 五平台：五平台，Windows 文件替换行为单独处理。
+- 缓解：v2 NDJSON 在单一快照内按完整唯一主键分页导出，STORE ZIP 逐 entry 写入/受控落地，写入和恢复统一 256 MiB 单 entry 上限，应用层最多 64 KiB 分块校验，4 MiB 行与恢复批次上限；严格路径/清单/local-central header/CRC/checksum/大小限制；数据库事务协调 settings 快照补偿；Windows rollback rename；分页边界、大数据和故障测试覆盖。
+- 状态：已关闭（C11 final backup safety fix）。序列化数据有界且不随总备份规模线性增长；Dart/Drift/archive 对象开销不宣称严格小于 8 MiB；SHA-256 仅用于完整性，不宣称认证或防篡改。
